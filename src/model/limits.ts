@@ -1,0 +1,109 @@
+import { bearingForShaft } from './catalog/hardware';
+import type { Config } from './config';
+
+/**
+ * Allowed range of the parameters whose sensible range depends on other
+ * parameters, with a human reason per side, so the UI can paint forbidden
+ * zones red. Formulas mirror `src/assembly/build.ts`; this module must not
+ * import from `src/assembly`.
+ */
+export interface Limit {
+  min?: number;
+  max?: number;
+  whyMin?: string;
+  whyMax?: string;
+}
+
+const mm = (n: number): number => Math.round(n);
+
+/** Round down to a whole 0.05 module step without float noise. */
+function floorModule(x: number): number {
+  const k = Math.floor(x / 0.05 + 1e-9);
+  return (k * 5) / 100;
+}
+
+/**
+ * Bounds keyed by config path, e.g. 'wheels.d'. Only paths with at least one
+ * bound appear. When several rules bound the same side of a path, the tightest
+ * bound and its reason win.
+ */
+export function paramLimits(c: Config): Record<string, Limit> {
+  const out: Record<string, Limit> = {};
+  const setMin = (path: string, v: number, why: string): void => {
+    const l = (out[path] ??= {});
+    if (l.min === undefined || v > l.min) {
+      l.min = v;
+      l.whyMin = why;
+    }
+  };
+  const setMax = (path: string, v: number, why: string): void => {
+    const l = (out[path] ??= {});
+    if (l.max === undefined || v < l.max) {
+      l.max = v;
+      l.whyMax = why;
+    }
+  };
+
+  const wheeled = c.type !== 'tank';
+  const steered = c.type === 'buggy' || c.type === 'truck' || c.type === 'crawler';
+  const buggy = c.type === 'buggy';
+  const shaftAxle = c.type === 'truck' || c.type === 'crawler';
+
+  if (wheeled) {
+    const R = c.wheels.d / 2;
+    const wb = c.body.wheelbase;
+
+    // 1. Tyres must not touch front-to-rear.
+    setMax('wheels.d', wb - 12, `Передние и задние колёса заденут друг друга при базе ${mm(wb)} мм`);
+    setMin('body.wheelbase', c.wheels.d + 12, `Колёса Ø${mm(c.wheels.d)} заденут друг друга`);
+
+    // 2. Chassis must reach both axles.
+    setMin('body.length', wb + 30, `Короче базы ${mm(wb)} мм + 30: оси окажутся вне шасси`);
+    setMax('body.wheelbase', c.body.length - 30, `Длина шасси ${mm(c.body.length)} мм`);
+
+    // 3. Chassis must fit between the wheels.
+    const trackPlain = c.body.width + c.wheels.w + 6;
+    setMax('body.width', c.body.track - c.wheels.w - 6, `Шире пространства между колёсами (колея ${mm(c.body.track)}, шина ${mm(c.wheels.w)})`);
+    const whyTrack = `Шасси ${mm(c.body.width)} мм не помещается между колёсами`;
+    setMin('body.track', trackPlain, whyTrack);
+
+    // 4. Steered wheels: the front tyre swings about the kingpin.
+    if (steered) {
+      const swing = 2 * R * Math.sin((c.steering.maxAngle * Math.PI) / 180) * 0.5;
+      setMin('body.track', trackPlain + swing, `${whyTrack} с поворотом ±${mm(c.steering.maxAngle)}°`);
+    }
+
+    if (buggy) {
+      // 5. Spur gear on the rear axle at height R must keep a ground gap.
+      const g = Math.max(5, c.body.clearance * 0.5);
+      const whyGear = `Ведомая шестерня больше колеса: её край опустится ниже ${mm(g)} мм над землёй`;
+      if (c.drive.module > 0) setMax('drive.spur', Math.floor((2 * (R - g)) / c.drive.module - 2), whyGear);
+      if (c.drive.spur + 2 > 0) setMax('drive.module', floorModule((2 * (R - g)) / (c.drive.spur + 2)), whyGear);
+
+      // 6. The axle (on its bearing/kingpin carrier) must stay above the plate.
+      const t = c.body.thickness;
+      const b = bearingForShaft(c.drive.axleD);
+      const kingR = Math.max(5, c.drive.axleD / 2 + 3.5);
+      const gap = Math.max(14, 2 * kingR + 4);
+      const maxClear = Math.floor(Math.min(R - t - b.D / 2 - 5, R - gap / 2 - 4 - t - 2));
+      setMax('body.clearance', maxClear, `Колёса Ø${mm(c.wheels.d)}: ось должна быть выше плиты`);
+    }
+
+    // 7. The axle ring gear must not drag on the ground.
+    if (shaftAxle) {
+      const ringR = (c.drive.module * (c.drive.ring + 2)) / 2;
+      setMin('wheels.d', 2 * (ringR + 10), 'Коронная шестерня моста цепляет землю');
+    }
+  }
+
+  return out;
+}
+
+/** Value outside [min, max] for a config path -> the reason, else null. */
+export function limitViolation(c: Config, path: string, value: number): string | null {
+  const l = paramLimits(c)[path];
+  if (!l) return null;
+  if (l.min !== undefined && value < l.min) return l.whyMin ?? null;
+  if (l.max !== undefined && value > l.max) return l.whyMax ?? null;
+  return null;
+}
