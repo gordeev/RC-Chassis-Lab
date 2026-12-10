@@ -21,7 +21,7 @@ function makeConfig(): Config {
     type: 'buggy',
     body: { frame: 'plate', wheelbase: 250, track: 220, clearance: 25, length: 300, width: 160, thickness: 2, lightening: 'none', bumpers: false },
     drive: { layout: 'rwd', axle: 'spool', transfer: 'direct', module: 0.5, pinion: 11, spur: 55, ring: 40, ringPinion: 12, axleD: 4, motorsPerSide: 1 },
-    steering: { kind: 'servo', maxAngle: 35, ackermann: true },
+    steering: { kind: 'servo', maxAngle: 35, ackermann: true, servoMount: 'bridge' },
     suspension: { kind: 'rigid', travel: 0, spring: { id: 'spring-12', name: '12 mm soft', wireD: 1.2, od: 12, freeLen: 42, rate: 1.8 }, leaves: 3, leafWidth: 12, leafThickness: 2 },
     wheels: { d: 110, w: 40, rim: 'spoke5', tread: 'knobby', rimRatio: 0.65, hub: 'hex12', bearing: '' },
     tracks: { width: 60, pitch: 12, sprocketTeeth: 12, roadWheels: 5, roadWheelD: 40, linkThickness: 4, pinD: 2 },

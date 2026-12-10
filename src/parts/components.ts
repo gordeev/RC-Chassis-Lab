@@ -201,6 +201,30 @@ export function servoShelf(s: ServoSpec, o: { tol: number; screw: number; drop: 
   return { node: move(rotate(node, 180, 0, 0), 0, 0, T), toShelf: Tf.of().move(0, 0, -T).rot(180, 0, 0), bodyY, holeX, L, out };
 }
 
+/**
+ * Bridge that hangs a servo upside down over a front beam: a roof at the ear
+ * plane with a window for the body, two legs down to the beam bar beside the
+ * body. Vehicle frame: servo body centred on x=0, y=0, ear plane z=0 (roof
+ * above it), legs at x = legX ± 5 down to z = -drop, one screw down each leg
+ * at y = ±legY. Printed roof down (`node` is turned, `toVehicle` maps back).
+ */
+export function servoBridge(s: ServoSpec, o: { tol: number; screw: number; drop: number; legX: number }): { node: S3; toVehicle: Tf; legY: number; L: number } {
+  const T = 3;
+  const legT = 6;
+  const legY = s.bodyW / 2 + 1 + legT / 2;
+  const L = s.flangeL + 8;
+  const W = 2 * (legY + legT / 2);
+  const roof = box(L, W, T, 'xy');
+  const legs = [-1, 1].map((sy) => move(box(10, legT, o.drop, true), o.legX, sy * legY, -o.drop / 2));
+  const node = diff(
+    union(roof, ...legs),
+    move(box(s.bodyL + 2 * o.tol + 1, s.bodyW + 2 * o.tol + 1, 20, true), 0, 0, 0),
+    ...earHoles(s).map(([x, y]) => move(screwTap(s.holeD >= 2.4 ? 3 : 2, 12), x, y, 0)),
+    ...[-1, 1].map((sy) => move(screwClear(o.screw, o.tol, 200), o.legX, sy * legY, 0)),
+  );
+  return { node: move(rotate(node, 180, 0, 0), 0, 0, T), toVehicle: Tf.of().move(0, 0, -T).rot(180, 0, 0), legY, L };
+}
+
 // ------------------------------------------------------------------ battery
 
 export interface PackLayout { cols: number; layers: number; l: number; w: number; h: number }

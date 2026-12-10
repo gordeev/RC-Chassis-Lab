@@ -59,6 +59,8 @@ export interface Config {
     /** max wheel lock, degrees */
     maxAngle: number;
     ackermann: boolean;
+    /** plate chassis: servo hung over the front beam driving a one-piece tie rod, or on the plate with two links */
+    servoMount: 'bridge' | 'plate';
   };
 
   suspension: {
@@ -207,6 +209,7 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   if (typeof w.bearing !== 'string' || bearing(w.bearing)?.d !== d.axleD) w.bearing = '';
 
   c.steering.maxAngle = clamp(c.steering.maxAngle, 10, 45);
+  if (c.steering.servoMount !== 'plate') c.steering.servoMount = 'bridge';
   c.battery.series = Math.round(clamp(c.battery.series, 1, 6));
   c.battery.parallel = Math.round(clamp(c.battery.parallel, 1, 4));
   c.print.tol = clamp(c.print.tol, 0, 0.8);

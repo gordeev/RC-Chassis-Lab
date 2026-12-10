@@ -18,7 +18,7 @@ export function baseConfig(): Config {
     type: 'buggy',
     body: { frame: 'plate', wheelbase: 200, track: 160, clearance: 18, length: 250, width: 96, thickness: 4, lightening: 'hex', bumpers: true },
     drive: { layout: 'rwd', axle: 'spool', transfer: 'direct', module: 1, pinion: 10, spur: 48, ring: 30, ringPinion: 10, axleD: 5, motorsPerSide: 1 },
-    steering: { kind: 'servo', maxAngle: 30, ackermann: true },
+    steering: { kind: 'servo', maxAngle: 30, ackermann: true, servoMount: 'bridge' },
     suspension: { kind: 'rigid', travel: 10, spring: must(getSpring('std-35-med'), 'spring'), leaves: 3, leafWidth: 10, leafThickness: 1.6 },
     wheels: { d: 80, w: 34, rim: 'spoke5', tread: 'knobby', rimRatio: 0.62, hub: 'hex12', bearing: '' },
     tracks: { width: 36, pitch: 12, sprocketTeeth: 11, roadWheels: 4, roadWheelD: 30, linkThickness: 4, pinD: 1.75 },

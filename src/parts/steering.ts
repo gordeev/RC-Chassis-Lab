@@ -57,41 +57,61 @@ export function knuckle(g: KnuckleGeom, o: { axleD: number; tol: number; kingpin
   return diff(union(body, stub, arm, armBoss), ...cuts);
 }
 
-/** Front beam for plate chassis: bar along Y with C-hub forks at both ends, mounting pad down to the plate. */
-export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; padDown: number; padL: number; padX?: number; tol: number; m: number; kingpinM: number }): { node: S3; holes: [number, number][] } {
-  const barH = o.gap + 2 * o.tab;
+/**
+ * Front beam for a plate chassis: a flat C-hub profile in the YZ plane (bar,
+ * forks above and below each knuckle, post down to the pad) extruded `barW`
+ * along X, plus the mounting pad that runs forward from the bar's back face.
+ * Vehicle frame: kingpins at (0, ±kp), knuckle centre height z=0. The part
+ * prints lying on that back face (`node` is already turned, `toVehicle` maps
+ * it back): forks, holes and pad all grow up from the bed without supports.
+ * `notch` lowers the bar top between ±halfW (room for a servo horn above);
+ * `topHoles` are tapped holes along Z into the bar top at those y.
+ */
+export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; padDown: number; padL: number; padW: number; tol: number; m: number; kingpinM: number; notch?: { halfW: number; top: number }; topHoles?: number[]; topM?: number }): { node: S3; toVehicle: Tf; holes: [number, number][]; barW: number; top: number } {
   const barW = 10;
+  const barH = o.gap + 2 * o.tab;
+  const zb = -barH / 2;
   // the knuckle (body + arm root) swings within `swing` of the kingpin between the forks
   const swing = o.r + 6;
-  const bar = box(barW, 2 * o.kp - 2 * swing, barH, true);
-  const forks: S3[] = [];
+  const parts: S3[] = [box(barW, 2 * (o.kp - swing), barH, true)];
   for (const s of [-1, 1]) {
-    for (const z of [o.gap / 2 + o.tab / 2, -o.gap / 2 - o.tab / 2]) {
-      forks.push(move(box(barW, swing + 1, o.tab, true), 0, s * (o.kp - (swing + 1) / 2), z));
-      forks.push(move(cyl(o.r + 1, o.tab, { center: true }), 0, s * o.kp, z));
-    }
+    const y0 = s * (o.kp - swing - 1);
+    const y1 = s * (o.kp + o.r + 2);
+    for (const z of [o.gap / 2 + o.tab / 2, -o.gap / 2 - o.tab / 2]) parts.push(move(box(barW, Math.abs(y1 - y0), o.tab, true), 0, (y0 + y1) / 2, z));
   }
-  // the pad may sit ahead of the bar (padX) to leave room for the servo behind it
-  const px = o.padX ?? 0;
-  const pad = move(box(o.padL, 2 * o.kp * 0.55, 4, 'xy'), px, 0, -barH / 2 - o.padDown);
-  const post = move(box(barW, 2 * o.kp * 0.4, o.padDown + 1, 'xy'), 0, 0, -barH / 2 - o.padDown);
-  const holes: [number, number][] = [[px - o.padL / 2 + 5, -o.kp * 0.35], [px - o.padL / 2 + 5, o.kp * 0.35], [px + o.padL / 2 - 5, -o.kp * 0.35], [px + o.padL / 2 - 5, o.kp * 0.35]];
-  const node = diff(
-    union(bar, ...forks, o.padDown > 0 ? union(pad, post) : move(box(o.padL, 2 * o.kp * 0.55, 4, 'xy'), px, 0, -barH / 2)),
+  const postW = Math.min(2 * o.kp * 0.4, o.padW);
+  parts.push(move(box(barW, postW, o.padDown + 1, 'xy'), 0, 0, zb - o.padDown));
+  const padX0 = -barW / 2;
+  parts.push(move(box(o.padL, o.padW, 4, 'y'), padX0, 0, zb - o.padDown));
+  const hx = [padX0 + 5, padX0 + o.padL - 5];
+  const holes: [number, number][] = hx.flatMap((x) => [[x, -o.padW / 2 + 5], [x, o.padW / 2 - 5]] as [number, number][]);
+  const cuts: S3[] = [
     ...[-1, 1].map((s) => move(holeZ(screwSpec(o.kingpinM).clearance + o.tol, 200), 0, s * o.kp, 0)),
     // clearance for the knuckle between the forks
-    ...[-1, 1].map((s) => move(cyl(swing, o.gap, { center: true }), 0, s * o.kp, 0)),
-    ...holes.map(([x, y]) => move(screwClear(o.m, o.tol), x, y, -barH / 2 - o.padDown)),
-  );
-  return { node, holes };
+    ...[-1, 1].map((s) => move(box(barW + 2, 2 * swing, o.gap, true), 0, s * o.kp, 0)),
+    ...holes.map(([x, y]) => move(screwClear(o.m, o.tol), x, y, zb - o.padDown)),
+  ];
+  let top = barH / 2;
+  if (o.notch) {
+    cuts.push(move(box(barW + 2, 2 * o.notch.halfW, barH, 'xy'), 0, 0, o.notch.top));
+  }
+  for (const y of o.topHoles ?? []) cuts.push(move(screwTap(o.topM ?? 3, 16), 0, y, barH / 2 - 8));
+  const node = diff(union(...parts), ...cuts);
+  return { node: move(rotate(node, 0, -90, 0), 0, 0, barW / 2), toVehicle: Tf.of().move(0, 0, -barW / 2).rot(0, 90, 0), holes, barW, top };
 }
 
-/** Flat link with two eyes, centre distance `len` along X from the origin. Base z=0. */
-export function link(len: number, o: { eyeR: number; hole: number; t: number; w?: number; hole2?: number }): S3 {
+/**
+ * Flat link along X from 0 to len, eyes at both ends, base z=0. `mid` adds a
+ * boss in the middle with a short slot along X (the servo horn pin of a
+ * one-piece tie rod: the slot takes up the Ackermann mismatch).
+ */
+export function link(len: number, o: { eyeR: number; hole: number; t: number; w?: number; hole2?: number; mid?: { r: number; hole: number; slot: number } }): S3 {
   const w = o.w ?? o.eyeR * 1.3;
   const bar = move(box(len, w, o.t, 'y'), 0, 0, 0);
-  const eyes = union(cyl(o.eyeR, o.t), move(cyl(o.eyeR, o.t), len, 0, 0));
-  return diff(union(bar, eyes), holeZ(o.hole), move(holeZ(o.hole2 ?? o.hole), len, 0, 0));
+  const eyes = union(cyl(o.eyeR, o.t), move(cyl(o.eyeR, o.t), len, 0, 0), ...(o.mid ? [move(cyl(o.mid.r, o.t), len / 2, 0, 0)] : []));
+  const cuts = [holeZ(o.hole), move(holeZ(o.hole2 ?? o.hole), len, 0, 0)];
+  if (o.mid) cuts.push(move(union(move(holeZ(o.mid.hole), -o.mid.slot / 2, 0, 0), move(holeZ(o.mid.hole), o.mid.slot / 2, 0, 0), box(o.mid.slot, o.mid.hole, 100, true)), len / 2, 0, 0));
+  return diff(union(bar, eyes), ...cuts);
 }
 
 /** Threaded rod with ball ends (bought), along X from 0 to len. */
