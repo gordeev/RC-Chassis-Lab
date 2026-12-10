@@ -12,6 +12,7 @@ import { gearSizes, trackOf, type Config } from '../model/config';
 import { Ctx } from './ctx';
 import type { Assembly, Finish, PartDef } from './types';
 import { bumper, chassisPlate, crossMember, frameRail, type Keepout, type MountHole } from '../parts/chassis';
+import { KEY, buttSplit, cutPlan, dovetailSpan, dovetailSplit, maxPieceLen, railSplice, spliceScrews } from '../parts/split';
 import {
   batteryHolder, batteryMock, boardMock, collarMock, collarSize, deckPost, electronicsDeck, hornMock, motorMock, motorMount, motorOutput, packBoards, packLayout, servoMock, servoBridge, servoMount, servoShelf,
 } from '../parts/components';
@@ -36,6 +37,24 @@ interface Surface {
 
 function printPart(ctx: Ctx, id: string, name: string, group: PartDef['group'], node: S3, opts: { finish?: Finish; note?: string; material?: PartDef['material'] } = {}): string {
   return ctx.part({ id, name, role: 'print', group, node, finish: opts.finish ?? 'plastic', ...(opts.material ? { material: opts.material } : {}), ...(opts.note ? { note: opts.note } : {}) });
+}
+
+/**
+ * A flat printed part (long along X, centred, z ∈ [0, t]) that may be longer than the bed:
+ * cut into pieces joined by glued dovetail keys, clear of the holes at `holesX` and of the
+ * `avoid` x-intervals (cut-outs). Returns the piece ids; the caller places each one with
+ * the transform it would give the whole part.
+ */
+function printFlat(ctx: Ctx, id: string, name: string, group: PartDef['group'], node: S3, o: { L: number; W: number; t: number; holesX: number[]; avoid?: [number, number][] }, opts: { finish?: Finish; note?: string } = {}): string[] {
+  const c = ctx.cfg;
+  const [a, b] = dovetailSpan(o.W, 4 + screwSpec(c.print.screw).headD / 2);
+  const avoid: [number, number][] = [...o.holesX.map((x): [number, number] => [x - b, x - a]), ...(o.avoid ?? [])];
+  const cuts = cutPlan(o.L, maxPieceLen(o.W, c.print.bedX, c.print.bedY) - KEY.depth, avoid);
+  if (!cuts.length) return [printPart(ctx, id, name, group, node, opts)];
+  const n = cuts.length + 1;
+  const note = `${opts.note ? `${opts.note}. ` : ''}Длиннее стола: ${n} части на ласточкиных хвостах, склеить (эпоксидка или суперклей)`;
+  return dovetailSplit(node, cuts, { w: o.W, zLo: 0, zHi: o.t, fit: Math.max(0.1, c.print.tol * 0.75) })
+    .map((piece, i) => printPart(ctx, `${id}-${i + 1}`, `${name}, часть ${i + 1} из ${n}`, group, piece, { ...opts, note }));
 }
 
 function buyPart(ctx: Ctx, id: string, name: string, group: PartDef['group'], node: S3, finish: Finish, spec?: string): string {
@@ -605,8 +624,8 @@ function buildBuggy(ctx: Ctx): void {
     chassisPlate({ L: c.body.length, W: plateW, t, r: 8, pattern: c.body.lightening, holes: s.holes.map((h) => ({ ...h })), keepouts: s.keepouts, tol, noseTaper: plateW * 0.16 }),
     ...s.extraCuts.map((cut) => move(cut, 0, 0, -clear)),
   );
-  const pid = printPart(ctx, 'chassis-plate', 'Плита шасси', 'chassis', plate, { note: 'Заполнение 30–40 %, 4 периметра' });
-  ctx.place(pid, T().move(0, 0, clear), [0, 0, -0.6]);
+  const axleZones: [number, number][] = [frontX, rearX].map((x) => [x - 30, x + 30]);
+  for (const pid of printFlat(ctx, 'chassis-plate', 'Плита шасси', 'chassis', plate, { L: c.body.length, W: plateW, t, holesX: s.holes.map((h) => h.x), avoid: axleZones }, { note: 'Заполнение 30–40 %, 4 периметра' })) ctx.place(pid, T().move(0, 0, clear), [0, 0, -0.6]);
   ctx.dim('Колёсная база', [rearX, ht + g.w / 2 + 8, 0.5], [frontX, ht + g.w / 2 + 8, 0.5]);
   ctx.dim('Клиренс', [0, -plateW / 2 - 4, 0], [0, -plateW / 2 - 4, clear]);
   ctx.stats.gearRatio = fwd.ratio;
@@ -1038,8 +1057,7 @@ function buildSolidAxle(ctx: Ctx): void {
     for (const sy of [-1, 1]) deckS.holes.push({ x: lx, y: sy * flangeY, m: c.print.screw });
   }
   const deck = chassisPlate({ L: d1 - d0, W, t, r: 4, pattern: c.body.lightening, holes: deckS.holes, keepouts: deckS.keepouts, tol });
-  const deckId = printPart(ctx, 'top-deck', 'Верхняя площадка', 'chassis', deck, { note: 'На верхних полках лонжеронов' });
-  ctx.place(deckId, T().move(deckCx, 0, frameTop), [0, 0, 1.6]);
+  for (const deckId of printFlat(ctx, 'top-deck', 'Верхняя площадка', 'chassis', deck, { L: d1 - d0, W, t, holesX: deckS.holes.map((h) => h.x) }, { note: 'На верхних полках лонжеронов' })) ctx.place(deckId, T().move(deckCx, 0, frameTop), [0, 0, 1.6]);
   ctx.screw(c.print.screw, t + railT + 4, 4, 'площадка к лонжеронам');
   ctx.nut(c.print.screw, 4, true);
   s.keepouts.push({ x: transX, y: 0, w: trans.len + 30, h: 40 });
@@ -1052,8 +1070,8 @@ function buildSolidAxle(ctx: Ctx): void {
   ctx.screw(c.print.screw, t + railT + 4, 4, 'нижняя площадка к лонжеронам');
   ctx.nut(c.print.screw, 4, true);
   const tray = diff(chassisPlate({ L: trayL, W: W + 2, t, r: 4, pattern: c.body.lightening, holes: s.holes, keepouts: s.keepouts, tol }), ...trayCuts.map((k) => move(k, 0, 0, -(frameBottom - t))));
-  const trayId = printPart(ctx, 'tray', 'Площадка рамы', 'chassis', tray, { note: 'Крепится к нижним полкам лонжеронов' });
-  ctx.place(trayId, T().move(0, 0, frameBottom - t), [0, 0, -0.8]);
+  const trayAvoid = s.keepouts.map((k): [number, number] => [k.x - k.w / 2 - 12, k.x + k.w / 2 + 6]);
+  for (const trayId of printFlat(ctx, 'tray', 'Площадка рамы', 'chassis', tray, { L: trayL, W: W + 2, t, holesX: s.holes.map((h) => h.x), avoid: trayAvoid }, { note: 'Крепится к нижним полкам лонжеронов' })) ctx.place(trayId, T().move(0, 0, frameBottom - t), [0, 0, -0.8]);
   // cross members sit between the flanges, screwed through the web
   const xmH = railH - 2 * railT - 0.4;
   // behind the bumper tabs, or inboard of the axle when the overhang is short
@@ -1063,11 +1081,34 @@ function buildSolidAxle(ctx: Ctx): void {
     return sx * (out - 7 > wb / 2 + geo.rp + 4 ? out : wb / 2 - geo.rp - 4 - 7);
   });
   for (const cx of xmXs) railHoles.push({ x: cx, z: railT + 0.2 + xmH * 0.6, m: c.print.screw });
+  // a rail longer than the bed: butt joints, each with a splice bar bolted inside the channel,
+  // away from every hole and cross member
+  const splice = railSplice({ w: railH - 2 * railT - 0.6, thick: F - railT - 0.4, m: c.print.screw, tol });
+  const railAvoid = [...railHoles.map((h) => h.x), ...flangeHoles.map((h) => h.x), ...xmXs].map((x): [number, number] => [x - splice.len / 2 - 7, x + splice.len / 2 + 7]);
+  const railCuts = cutPlan(L, maxPieceLen(railH, c.print.bedX, c.print.bedY), railAvoid);
+  for (const xj of railCuts) for (const dx of spliceScrews(c.print.screw)) railHoles.push({ x: xj + dx, z: railH / 2, m: c.print.screw });
   const railNode = frameRail({ L, H: railH, F, t: railT, holes: railHoles, flangeHoles, tol, pattern: true });
-  const railId = printPart(ctx, 'frame-rail', `Лонжерон ${L} мм`, 'chassis', railNode, { finish: 'accent', note: L > Math.hypot(c.print.bedX, c.print.bedY) - 10 ? 'Длиннее стола — печать из двух частей' : 'Печать стенкой вниз' });
   // print frame: web on bed (z ∈ [0,t]), flanges up; vehicle: web vertical at y = ±railY, flanges inward
-  ctx.place(railId, T().move(0, 0, -railT / 2).rot(90, 0, 0).move(0, railY, frameBottom + railH / 2), [0, 1, 0]);
-  ctx.place(railId, T().move(0, 0, -railT / 2).rot(-90, 0, 0).move(0, -railY, frameBottom + railH / 2), [0, -1, 0]);
+  const railTfs: [Tf, V3][] = [
+    [T().move(0, 0, -railT / 2).rot(90, 0, 0).move(0, railY, frameBottom + railH / 2), [0, 1, 0]],
+    [T().move(0, 0, -railT / 2).rot(-90, 0, 0).move(0, -railY, frameBottom + railH / 2), [0, -1, 0]],
+  ];
+  const railPieces = buttSplit(railNode, railCuts, { w: railH, zLo: 0, zHi: F, gap: 0.3 });
+  const nR = railPieces.length;
+  railPieces.forEach((piece, i) => {
+    const where = i === 0 ? 'задняя' : i === nR - 1 ? 'передняя' : 'средняя';
+    const id = nR > 1
+      ? printPart(ctx, `frame-rail-${i + 1}`, `Лонжерон ${L} мм, часть ${i + 1} из ${nR} (${where})`, 'chassis', piece, { finish: 'accent', note: 'Печать стенкой вниз; части стыкуются накладкой на 4 винтах' })
+      : printPart(ctx, 'frame-rail', `Лонжерон ${L} мм`, 'chassis', piece, { finish: 'accent', note: 'Печать стенкой вниз' });
+    for (const [tf, ex] of railTfs) ctx.place(id, tf, ex);
+  });
+  if (railCuts.length) {
+    const spId = printPart(ctx, 'rail-splice', 'Накладка стыка лонжерона', 'chassis', splice.node, { finish: 'accent', note: 'В швеллере поперёк стыка, винты снаружи через стенку, гайки в карманах накладки' });
+    for (const xj of railCuts) for (const [tf, ex] of railTfs) ctx.place(spId, T().move(xj, 0, railT).then(tf), ex);
+    const n = 4 * railCuts.length * 2;
+    ctx.screw(c.print.screw, Math.ceil(F - 0.4), n, 'стыки лонжеронов');
+    ctx.nut(c.print.screw, n, false);
+  }
   const xmSpan = 2 * railY - railT;
   const xm = crossMember({ span: xmSpan, w: 14, h: xmH, t: 3, tol, m: c.print.screw });
   const xmId = printPart(ctx, 'cross-member', 'Поперечина', 'chassis', xm);
@@ -1199,11 +1240,11 @@ function buildTank(ctx: Ctx): void {
   ];
   const plateMount = [-1, 1].map((k) => ({ x: (k * plateL) / 3, y: zTop - t / 2 - pcz, m: c.print.screw }));
   const sp = sidePlate({ L: plateL, H: plateH, t: sideT, holes: axleHoles, mountHoles: plateMount, tol });
-  const spId = printPart(ctx, 'side-plate', 'Борт (ходовая)', 'chassis', sp, { finish: 'accent' });
+  const spIds = printFlat(ctx, 'side-plate', 'Борт (ходовая)', 'chassis', sp, { L: plateL, W: plateH, t: sideT, holesX: [...axleHoles, ...plateMount].map((h) => h.x) }, { finish: 'accent' });
   for (const sy of [-1, 1]) {
     // same face orientation on both sides so the axle holes keep their heights
     const tf = sy > 0 ? T().rot(90, 0, 0).move(0, W / 2 + sideT, pcz) : T().rot(90, 0, 0).move(0, -W / 2, pcz);
-    ctx.place(spId, tf, [0, sy * 0.6, 0]);
+    for (const spId of spIds) ctx.place(spId, tf, [0, sy * 0.6, 0]);
   }
   // L-brackets join plate and sides: reuse cross member flange idea — the hull plate gets edge lips
   // running gear per side
@@ -1271,8 +1312,8 @@ function buildTank(ctx: Ctx): void {
   // side lips to bolt the side plates
   const lips = [-1, 1].map((sy) => move(diff(box(plateL * 0.8, 3, 12, 'x'), ...[-1, 1].map((k) => move(rotate(cyl((screwSpec(c.print.screw).clearance + tol) / 2, 20, { center: true }), 90, 0, 0), (k * plateL) / 3, 0, t / 2 + 4 - 4))), 0, sy > 0 ? W / 2 - 3 : -W / 2, 0));
   const hull = diff(union(plateNode, ...lips), ...s.extraCuts.map((cut) => move(cut, 0, 0, -clear)));
-  const hid = printPart(ctx, 'hull-plate', 'Днище корпуса', 'chassis', hull, { note: 'Борта крепятся винтами через бортики' });
-  ctx.place(hid, T().move(0, 0, clear), [0, 0, -0.6]);
+  const hullZones: [number, number][] = [rearX, frontX].map((x) => [x - 30, x + 30]);
+  for (const hid of printFlat(ctx, 'hull-plate', 'Днище корпуса', 'chassis', hull, { L: Math.max(Math.min(c.body.length, plateL - 4), plateL * 0.8), W: W + 6, t: 12, holesX: [...s.holes.map((h) => h.x), ...[-1, 1].map((k) => (k * plateL) / 3)], avoid: hullZones }, { note: 'Борта крепятся винтами через бортики' })) ctx.place(hid, T().move(0, 0, clear), [0, 0, -0.6]);
   ctx.screw(c.print.screw, sideT + 8, 4);
   ctx.dim('База (звезда–ленивец)', [rearX, yTrack + tr.width / 2 + 8, hc], [frontX, yTrack + tr.width / 2 + 8, hc]);
   ctx.dim('Клиренс', [0, 0, 0], [0, 0, clear]);
@@ -1396,8 +1437,8 @@ function buildSkid(ctx: Ctx): void {
   else addPayload(ctx, s, zone0 + 4, zone1 - 4, zTop, W - 8);
   if (c.body.bumpers) addBumpers(ctx, L / 2, -L / 2, clear, W, true, s);
   const plate = diff(chassisPlate({ L, W, t, r: 8, pattern: c.body.lightening, holes: s.holes, keepouts: s.keepouts, tol }), ...s.extraCuts.map((cut) => move(cut, 0, 0, -clear)));
-  const pid = printPart(ctx, 'chassis-plate', 'Плита шасси', 'chassis', plate);
-  ctx.place(pid, T().move(0, 0, clear), [0, 0, -0.6]);
+  const axleZones: [number, number][] = [-wb / 2, wb / 2].map((x) => [x - 30, x + 30]);
+  for (const pid of printFlat(ctx, 'chassis-plate', 'Плита шасси', 'chassis', plate, { L, W, t, holesX: s.holes.map((h) => h.x), avoid: axleZones })) ctx.place(pid, T().move(0, 0, clear), [0, 0, -0.6]);
   ctx.dim('Колёсная база', [-wb / 2, ht + g.w / 2 + 8, 0.5], [wb / 2, ht + g.w / 2 + 8, 0.5]);
   ctx.dim('Клиренс', [0, -W / 2 - 4, 0], [0, -W / 2 - 4, clear]);
   ctx.stats.gearRatio = tt || coax ? m.gearbox!.ratio : c.drive.spur / c.drive.pinion;

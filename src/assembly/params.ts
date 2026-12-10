@@ -21,7 +21,7 @@ const RULES: [RegExp, string[]][] = [
   [/^(board-|electronics-deck|deck-post)/, ['boards', 'body.wheelbase', 'body.width']],
   [/^(leaf-spring|spring-hanger|shock)/, ['suspension', 'body.clearance', 'make.leafSprings', 'make.shocks']],
   [/^(track-link|sprocket|idler|road-wheel|side-plate)/, ['tracks', 'body.track', 'body.wheelbase', 'body.clearance']],
-  [/^(chassis-plate|bumper|hull-plate|tray|top-deck|frame-rail|cross-member)/, ['body']],
+  [/^(chassis-plate|bumper|hull-plate|tray|top-deck|frame-rail|rail-splice|cross-member)/, ['body']],
 ];
 
 /** Config path prefixes that shape part `id`; null = not known, show every setting. */

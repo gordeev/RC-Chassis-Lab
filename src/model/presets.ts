@@ -27,7 +27,7 @@ export function baseConfig(): Config {
     battery: { ...must(getBattery('lipo-2s-1000'), 'battery'), series: 2, parallel: 1 },
     boards: boards('esc-brushed-30a', 'rx-4ch'),
     make: { axles: 'buy', tires: 'print', leafSprings: 'print', driveshafts: 'print', links: 'print', gears: 'print', shocks: 'buy' },
-    print: { bedX: 256, bedY: 256, bedZ: 256, tol: 0.2, screw: 3, material: 'PETG', color: '#f2a33a', accent: '#dfe3e6' },
+    print: { bedX: 220, bedY: 220, bedZ: 256, tol: 0.2, screw: 3, material: 'PETG', color: '#f2a33a', accent: '#dfe3e6' },
   };
 }
 
