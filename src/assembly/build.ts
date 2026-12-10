@@ -765,6 +765,8 @@ function buildSolidAxle(ctx: Ctx): void {
   const s: Surface = { holes: [], keepouts: [], extraCuts: [] };
   const railHoles: { x: number; z: number; m: number }[] = [];
   const flangeHoles: { x: number; m: number }[] = [];
+  // x spans of parts bolted to the outside of the rail webs (servo shelf, shock towers): splice plates keep off
+  const webBusy: [number, number][] = [];
   const axleXs = { front: wb / 2, rear: -wb / 2 };
 
   // ---- axles
@@ -825,7 +827,7 @@ function buildSolidAxle(ctx: Ctx): void {
     if (!steer) addAxleRod(ctx, which, ax, R, 2 * stubEndR, d.axleD);
     else {
       const kp = geo.half + kingOff;
-      const [kli, kri] = addSolidSteering(ctx, { ax, R, kp, rt, wi, gap: gapF, jointR, tol, railY, railT, frameBottom, railH, railHoles, ...(driven && journal ? { journal } : {}) });
+      const [kli, kri] = addSolidSteering(ctx, { ax, R, kp, rt, wi, gap: gapF, jointR, tol, railY, railT, frameBottom, railH, railHoles, webBusy, ...(driven && journal ? { journal } : {}) });
       const u = ujK;
       const start = driven && printJoint ? kp + u.off / 2 + u.e + 0.3 : kp + knuckleStubStart({ axleD: d.axleD, tol, kingpinM: 3, jointR });
       if (driven && printJoint) {
@@ -896,6 +898,7 @@ function buildSolidAxle(ctx: Ctx): void {
         ctx.place(tid, T().rot(-90, 0, 0).rot(0, 0, sy > 0 ? 0 : 180).move(ax, sy * yWeb, frameBottom), [0, sy * 0.4, 0.6]);
         if (sy > 0) railHoles.push({ x: ax - 5.5, z: railH / 2, m: 3 }, { x: ax + 5.5, z: railH / 2, m: 3 });
       }
+      webBusy.push([ax - 8, ax + 8]);
       // lower links: under the tube pad and under the tray, vertical bolts
       const linkLen = Math.min(wb * 0.32, 90);
       const linkT = 5;
@@ -1081,10 +1084,11 @@ function buildSolidAxle(ctx: Ctx): void {
     return sx * (out - 7 > wb / 2 + geo.rp + 4 ? out : wb / 2 - geo.rp - 4 - 7);
   });
   for (const cx of xmXs) railHoles.push({ x: cx, z: railT + 0.2 + xmH * 0.6, m: c.print.screw });
-  // a rail longer than the bed: butt joints, each with a splice bar bolted inside the channel,
-  // away from every hole and cross member
-  const splice = railSplice({ w: railH - 2 * railT - 0.6, thick: F - railT - 0.4, m: c.print.screw, tol });
+  // a rail longer than the bed: butt joints, each with a splice plate bolted to the outside of the web
+  // (screws from inside the channel, nuts in the plate), away from every hole and cross member
+  const splice = railSplice({ w: railH - 0.6, thick: 4.5, m: c.print.screw, tol });
   const railAvoid = [...railHoles.map((h) => h.x), ...flangeHoles.map((h) => h.x), ...xmXs].map((x): [number, number] => [x - splice.len / 2 - 7, x + splice.len / 2 + 7]);
+  for (const [a, b] of webBusy) railAvoid.push([a - splice.len / 2 - 2, b + splice.len / 2 + 2]);
   const railCuts = cutPlan(L, maxPieceLen(railH, c.print.bedX, c.print.bedY), railAvoid);
   for (const xj of railCuts) for (const dx of spliceScrews(c.print.screw)) railHoles.push({ x: xj + dx, z: railH / 2, m: c.print.screw });
   const railNode = frameRail({ L, H: railH, F, t: railT, holes: railHoles, flangeHoles, tol, pattern: true });
@@ -1098,15 +1102,16 @@ function buildSolidAxle(ctx: Ctx): void {
   railPieces.forEach((piece, i) => {
     const where = i === 0 ? 'задняя' : i === nR - 1 ? 'передняя' : 'средняя';
     const id = nR > 1
-      ? printPart(ctx, `frame-rail-${i + 1}`, `Лонжерон ${L} мм, часть ${i + 1} из ${nR} (${where})`, 'chassis', piece, { finish: 'accent', note: 'Печать стенкой вниз; части стыкуются накладкой на 4 винтах' })
+      ? printPart(ctx, `frame-rail-${i + 1}`, `Лонжерон ${L} мм, часть ${i + 1} из ${nR} (${where})`, 'chassis', piece, { finish: 'accent', note: 'Печать стенкой вниз; части стыкуются накладкой снаружи на 4 винтах' })
       : printPart(ctx, 'frame-rail', `Лонжерон ${L} мм`, 'chassis', piece, { finish: 'accent', note: 'Печать стенкой вниз' });
     for (const [tf, ex] of railTfs) ctx.place(id, tf, ex);
   });
   if (railCuts.length) {
-    const spId = printPart(ctx, 'rail-splice', 'Накладка стыка лонжерона', 'chassis', splice.node, { finish: 'accent', note: 'В швеллере поперёк стыка, винты снаружи через стенку, гайки в карманах накладки' });
-    for (const xj of railCuts) for (const [tf, ex] of railTfs) ctx.place(spId, T().move(xj, 0, railT).then(tf), ex);
+    const spId = printPart(ctx, 'rail-splice', 'Накладка стыка лонжерона', 'chassis', splice.node, { note: 'Снаружи на стенке лонжерона поперёк стыка, карманами для гаек наружу; винты изнутри швеллера' });
+    // print frame of the rail: web z ∈ [0, railT], outer face at z = 0; the plate lies under it, nut traps outward
+    for (const xj of railCuts) for (const [tf, ex] of railTfs) ctx.place(spId, T().rot(180, 0, 0).move(xj, 0, 0).then(tf), ex);
     const n = 4 * railCuts.length * 2;
-    ctx.screw(c.print.screw, Math.ceil(F - 0.4), n, 'стыки лонжеронов');
+    ctx.screw(c.print.screw, Math.ceil(railT + 4.5), n, 'стыки лонжеронов');
     ctx.nut(c.print.screw, n, false);
   }
   const xmSpan = 2 * railY - railT;
@@ -1125,7 +1130,7 @@ function buildSolidAxle(ctx: Ctx): void {
   if (c.make.axles === 'print') ctx.warn('warn', 'Печатные оси в ведущих мостах быстро изнашиваются — рекомендуется стальной пруток');
 }
 
-function addSolidSteering(ctx: Ctx, o: { ax: number; R: number; kp: number; rt: number; wi: number; gap: number; jointR: number; tol: number; railY: number; railT: number; frameBottom: number; railH: number; railHoles: { x: number; z: number; m: number }[]; journal?: { r: number; len: number } }): [number, number] {
+function addSolidSteering(ctx: Ctx, o: { ax: number; R: number; kp: number; rt: number; wi: number; gap: number; jointR: number; tol: number; railY: number; railT: number; frameBottom: number; railH: number; railHoles: { x: number; z: number; m: number }[]; webBusy: [number, number][]; journal?: { r: number; len: number } }): [number, number] {
   const c = ctx.cfg;
   const { ax, R, kp, gap, tol } = o;
   const la = Math.max(16, Math.min(24, c.body.wheelbase * 0.09));
@@ -1173,6 +1178,7 @@ function addSolidSteering(ctx: Ctx, o: { ax: number; R: number; kp: number; rt: 
   const shId = printPart(ctx, 'servo-mount', `Полка серво ${sv.name}`, 'steering', sh.node, { note: 'Печать полкой вниз; крепится к лонжерону двумя винтами' });
   ctx.place(shId, sh.toShelf.then(T().move(xc, yWeb, zEar)), [0, 0.6, 0.6]);
   for (const hx of [-sh.holeX, sh.holeX]) o.railHoles.push({ x: xc + hx, z: o.railH / 2, m: c.print.screw });
+  o.webBusy.push([xc - sh.L / 2, xc + sh.L / 2]);
   ctx.screw(c.print.screw, o.railT + 3 + 4, 2, 'полка серво к лонжерону');
   ctx.nut(c.print.screw, 2);
   const svId = buyPart(ctx, 'servo', sv.name, 'steering', servoMock(sv), 'servo');

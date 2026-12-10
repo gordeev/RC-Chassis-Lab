@@ -1,7 +1,7 @@
 /**
  * Parts longer than the print bed: where to cut them and how the pieces join.
  * Flat plates get dovetail keys through their whole thickness (glued); frame
- * rails get a butt joint with a bolted splice bar inside the channel.
+ * rails get a butt joint with a splice plate bolted to the outside of the web.
  * Parts are long along X in print orientation and centred on x = 0.
  */
 import type { S3 } from '../cad/csg';
@@ -118,7 +118,7 @@ export function spliceScrews(m: number): number[] {
 }
 
 /**
- * Rail splice bar (fishplate) across a butt joint, lying in the channel on the
+ * Rail splice plate (fishplate) across a butt joint, on the outside of the
  * web: flat on the bed (z ∈ [0, thick]), bolted through the web, nuts in
  * traps on its free face.
  */
