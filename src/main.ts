@@ -7,6 +7,7 @@ import { getPath, setPath } from './model/schema';
 import { decodeConfig, encodeConfig } from './model/share';
 import { download, h, svgEl, toast } from './ui/dom';
 import { CHASSIS_ART, icon } from './ui/icons';
+import { partParams } from './assembly/params';
 import { ParamPanel } from './ui/panel';
 import { SidePanels, partCard, statsStrip, type BuildView } from './ui/sidepanels';
 import { Viewer } from './viewer/viewer';
@@ -139,6 +140,7 @@ const panel = new ParamPanel(params, {
   change: (path, value, commit) => change(path, value, commit),
   catalog: (path, id) => pickCatalog(path, id),
   boards: (next: BoardSpec[]) => apply(normalizeConfig({ ...cfg, boards: next }, cfg), true),
+  clearFilter: () => select(null),
 });
 const sidePanels = new SidePanels(side, {
   select: (id) => select(id),
@@ -373,6 +375,9 @@ function select(id: string | null, fromList = true) {
   sidePanels.highlight(id);
   if (fromList && id) sidePanels.show('parts');
   refreshCard();
+  // the settings panel shows only what shapes the selected part
+  const p = last?.parts.find((x) => x.id === id);
+  panel.filter(p ? partParams(p.id) : null, p?.name ?? '');
 }
 function refreshCard() {
   const p = last?.parts.find((x) => x.id === selected);

@@ -1,5 +1,6 @@
 import type { Config } from '../model/config';
 import type { BoardSpec } from '../model/catalog/types';
+import { pathIn } from '../assembly/params';
 import { paramLimits, type Limit } from '../model/limits';
 import { BOARD_CATALOG, SECTIONS, getPath, type Field, type Section } from '../model/schema';
 import { fmtNum, h, svgEl } from './dom';
@@ -9,6 +10,8 @@ export interface PanelHandlers {
   change(path: string, value: unknown, commit: boolean): void;
   catalog(path: string, id: string): void;
   boards(next: BoardSpec[]): void;
+  /** "show every setting" in the selected-part banner */
+  clearFilter(): void;
 }
 
 interface Bound {
@@ -21,7 +24,12 @@ const OPEN_DEFAULT = new Set(['dims', 'wheels', 'tracks', 'drive']);
 
 export class ParamPanel {
   private bound: Bound[] = [];
-  private sections: { s: Section; el: HTMLElement }[] = [];
+  private sections: { s: Section; el: HTMLDetailsElement }[] = [];
+  /** selected part: only the settings under these path prefixes are shown */
+  private only: { paths: string[]; name: string } | null = null;
+  private openBefore: Map<HTMLElement, boolean> | null = null;
+  private banner: HTMLElement | null = null;
+  private last: Config | null = null;
 
   constructor(private readonly host: HTMLElement, private readonly h0: PanelHandlers) {}
 
@@ -29,6 +37,9 @@ export class ParamPanel {
     this.host.replaceChildren();
     this.bound = [];
     this.sections = [];
+    this.openBefore = null;
+    this.banner = h('div', { class: 'filter-banner', hidden: true });
+    this.host.append(this.banner);
     for (const s of SECTIONS) {
       const body = h('div', { class: 'sec-body' });
       for (const f of s.fields) body.append(this.field(f));
@@ -45,17 +56,50 @@ export class ParamPanel {
       this.sections.push({ s, el });
       this.host.append(el);
     }
-    this.sync(c);
+    this.last = c;
+    this.filter(this.only?.paths ?? null, this.only?.name ?? '');
   }
 
   sync(c: Config) {
+    this.last = c;
     const lim = paramLimits(c);
-    for (const { s, el } of this.sections) el.hidden = s.show ? !s.show(c) : false;
+    const only = this.only;
     for (const b of this.bound) {
-      const vis = 'show' in b.field && b.field.show ? b.field.show(c) : true;
+      let vis = 'show' in b.field && b.field.show ? b.field.show(c) : true;
+      if (only) vis &&= 'path' in b.field && pathIn(b.field.path, only.paths);
       b.row.hidden = !vis;
       if (vis) b.sync(c, lim);
     }
+    for (const { s, el } of this.sections) {
+      el.hidden = (s.show ? !s.show(c) : false) || (!!only && !this.bound.some((b) => !b.row.hidden && el.contains(b.row)));
+      if (only && !el.hidden) {
+        el.open = true;
+        const adv = el.querySelector<HTMLDetailsElement>('details.adv');
+        if (adv) adv.open = this.bound.some((b) => !b.row.hidden && adv.contains(b.row));
+      }
+    }
+  }
+
+  /**
+   * Show only the settings that shape the selected part (`paths` from `partParams`), or all
+   * of them again (`null`). Sections open for the part; their old open state comes back after.
+   */
+  filter(paths: string[] | null, name = '') {
+    if (paths && !this.openBefore) this.openBefore = new Map([...this.host.querySelectorAll('details')].map((d) => [d as HTMLElement, (d as HTMLDetailsElement).open]));
+    this.only = paths ? { paths, name } : null;
+    if (this.banner) {
+      this.banner.hidden = !paths;
+      this.banner.replaceChildren(...(paths
+        ? [h('span', { class: 'filter-name' }, 'Настройки детали ', h('b', {}, `«${name}»`)),
+          h('button', { type: 'button', class: 'btn btn-small', onclick: () => this.h0.clearFilter() }, 'Все настройки')]
+        : []));
+    }
+    if (!paths && this.openBefore) {
+      for (const [d, open] of this.openBefore) (d as HTMLDetailsElement).open = open;
+      this.openBefore = null;
+    }
+    if (this.last) this.sync(this.last);
+    this.host.scrollTop = 0;
   }
 
   /** Rows of a config path (one path may have several rows, e.g. per-bore selects); only visible ones. */
@@ -83,6 +127,8 @@ export class ParamPanel {
 
   /** Open the section with this path, scroll its row into view and flash it. */
   focus(path: string): boolean {
+    // a fix link may point outside the selected part's settings: show them all first
+    if (this.only && !this.rowsOf(path).length) this.h0.clearFilter();
     const row = this.rowsOf(path)[0];
     if (!row) return false;
     for (let el: HTMLElement | null = row; el; el = el.parentElement) if (el instanceof HTMLDetailsElement) el.open = true;

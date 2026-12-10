@@ -1,0 +1,36 @@
+/**
+ * Which settings shape a part: config path prefixes per part id, for the
+ * "selected part -> only its settings" side panel. A prefix matches the path
+ * itself and everything under it ('servo' matches 'servo.bodyL').
+ */
+
+const RULES: [RegExp, string[]][] = [
+  [/^tyre/, ['wheels.d', 'wheels.w', 'wheels.tread', 'wheels.rimRatio', 'make.tires']],
+  [/^(rim|beadlock-ring|hex-hub)/, ['wheels', 'drive.axleD']],
+  [/^collar/, ['drive.axleD', 'wheels.hub']],
+  [/^axle-(front|rear)-(top|bottom)$/, ['drive', 'body.track', 'body.trackRear', 'wheels.w', 'wheels.hub', 'suspension.kind', 'steering.maxAngle']],
+  [/^(c-hub-plate|knuckle|stub-axle|front-beam)/, ['steering', 'body.track', 'wheels.d', 'wheels.w', 'wheels.hub', 'drive.axleD']],
+  [/^(axle-|axle$)/, ['drive.axleD', 'body.track', 'body.trackRear', 'wheels.w', 'wheels.hub', 'make.axles']],
+  [/^(tie-rod|link)/, ['steering', 'servo', 'body.track', 'make.links']],
+  [/^(servo|horn-ext)/, ['steering', 'servo']],
+  [/^(motor|tt-cradle|bearing-block)/, ['motor', 'drive.mountWall', 'drive.motorsPerSide', 'drive.axleD', 'drive.module', 'drive.pinion', 'drive.spur', 'drive.gearWidth', 'body.clearance']],
+  [/^(pinion|spur|ring|bevel-pinion)/, ['drive.module', 'drive.pinion', 'drive.spur', 'drive.ring', 'drive.ringPinion', 'drive.gearWidth', 'drive.bevelModule', 'drive.bevelFace', 'drive.axleD', 'motor.shaftD', 'make.gears']],
+  [/^(transmission|gear-guard)/, ['drive', 'motor', 'make.gears']],
+  [/^(driveshaft|ds-|uj-|drive-joint)/, ['drive.layout', 'drive.axleD', 'body.wheelbase', 'make.driveshafts']],
+  [/^battery/, ['battery']],
+  [/^(board-|electronics-deck|deck-post)/, ['boards', 'body.wheelbase', 'body.width']],
+  [/^(leaf-spring|spring-hanger|shock)/, ['suspension', 'body.clearance', 'make.leafSprings', 'make.shocks']],
+  [/^(track-link|sprocket|idler|road-wheel|side-plate)/, ['tracks', 'body.track', 'body.wheelbase', 'body.clearance']],
+  [/^(chassis-plate|bumper|hull-plate|tray|top-deck|frame-rail|cross-member)/, ['body']],
+];
+
+/** Config path prefixes that shape part `id`; null = not known, show every setting. */
+export function partParams(id: string): string[] | null {
+  for (const [re, paths] of RULES) if (re.test(id)) return paths;
+  return null;
+}
+
+/** Does config path `path` fall under one of `prefixes`? */
+export function pathIn(path: string, prefixes: readonly string[]): boolean {
+  return prefixes.some((p) => path === p || path.startsWith(p + '.'));
+}

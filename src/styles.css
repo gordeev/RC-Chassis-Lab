@@ -420,3 +420,10 @@ input[type='color'] { width: 44px; height: 28px; padding: 2px; border: 1px solid
 .check-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; color: var(--ink-3); }
 .fix-link { font: inherit; font-size: 12px; color: var(--mark); background: none; border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; cursor: pointer; }
 .fix-link:hover { border-color: var(--mark); background: var(--raise); }
+
+/* selected part: the settings panel shows only what shapes it */
+.filter-banner { position: sticky; top: -8px; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -8px 0 4px; padding: 10px 14px; background: var(--raise); border-bottom: 1px solid var(--line); font-size: 12.5px; color: var(--ink-2); }
+.filter-banner[hidden] { display: none; }
+.filter-banner b { color: var(--ink); font-weight: 600; }
+.filter-name { min-width: 0; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.filter-banner .btn { flex: none; }
