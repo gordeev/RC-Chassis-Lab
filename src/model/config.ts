@@ -34,6 +34,8 @@ export interface Config {
     thickness: number;
     lightening: 'none' | 'slots' | 'hex' | 'circles';
     bumpers: boolean;
+    /** super-compact: the electronics deck rides over the battery and the drive stage (buggy) */
+    compact: boolean;
   };
 
   drive: {
@@ -234,6 +236,7 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   b.length = clamp(b.length, 60, 800);
   b.width = clamp(b.width, 30, 400);
   b.thickness = clamp(b.thickness, 2, 10);
+  b.compact = b.compact === true;
 
   const w = c.wheels;
   w.d = clamp(w.d, 30, 250);

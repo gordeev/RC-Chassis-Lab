@@ -315,7 +315,25 @@ export function batteryMock(b: BatterySpec & { series: number; parallel: number 
 }
 
 /** Battery tray/holder: cradles for cells or a walled tray for a flat pack, with strap slots. */
-export function batteryHolder(b: BatterySpec & { series: number; parallel: number }, o: { tol: number; screw: number }): { node: S3; baseHoles: [number, number][]; floor: number } {
+export function batteryHolder(b: BatterySpec & { series: number; parallel: number }, o: { tol: number; screw: number; towers?: number }): { node: S3; baseHoles: [number, number][]; floor: number; towers: [number, number][] } {
+  const inner = batteryHolderInner(b, o);
+  if (!o.towers) return { ...inner, towers: [] };
+  // super-compact: four corner columns carry the electronics deck over the pack (tapped tops)
+  const p = packLayout(b);
+  const L = p.l + 2 * o.tol + 4.8;
+  const W = p.w + 2 * o.tol + 4.8;
+  const towers: [number, number][] = [[-L / 2 - 1, -W / 2 - 1], [L / 2 + 1, -W / 2 - 1], [L / 2 + 1, W / 2 + 1], [-L / 2 - 1, W / 2 + 1]];
+  const node = diff(union(inner.node, ...towers.map(([x, y]) => move(cyl(3.5, o.towers!), x, y, 0))), ...towers.map(([x, y]) => move(screwTap(o.screw, 10), x, y, o.towers! - 8)));
+  return { ...inner, node, towers };
+}
+
+/** Battery tray/holder: footprint (L, W) = pack + tolerance + 2.4 mm walls. */
+export const batteryHolderSize = (b: BatterySpec & { series: number; parallel: number }, tol: number): { L: number; W: number } => {
+  const p = packLayout(b);
+  return { L: p.l + 2 * tol + 4.8, W: p.w + 2 * tol + 4.8 };
+};
+
+function batteryHolderInner(b: BatterySpec & { series: number; parallel: number }, o: { tol: number; screw: number }): { node: S3; baseHoles: [number, number][]; floor: number } {
   const p = packLayout(b);
   const t = 2.4;
   const L = p.l + 2 * o.tol + 2 * t;

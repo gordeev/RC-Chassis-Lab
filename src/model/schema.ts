@@ -47,6 +47,7 @@ export const SECTIONS: Section[] = [
     fields: [
       { kind: 'number', path: 'body.wheelbase', label: 'Колёсная база', unit: 'мм', min: 60, max: 600, step: 1, hint: 'Между осями (танк: звезда–ленивец)' },
       { kind: 'number', path: 'body.track', label: 'Колея', unit: 'мм', min: 50, max: 500, step: 1, hint: 'Между центрами колёс/гусениц' },
+      { kind: 'toggle', path: 'body.compact', label: 'Суперкомпакт', hint: 'Площадка электроники над аккумулятором и мотором с шестернями: шасси можно сделать короче', show: (c) => c.type === 'buggy' },
       { kind: 'number', path: 'body.trackRear', label: 'Колея сзади', unit: 'мм', min: 0, max: 500, step: 1, hint: '0 — как спереди', show: (c) => c.type !== 'skid' && c.type !== 'tank' },
       { kind: 'number', path: 'body.clearance', label: 'Клиренс', unit: 'мм', min: 3, max: 150, step: 1, hint: 'От земли до днища шасси/рамы' },
       { kind: 'number', path: 'body.length', label: 'Длина шасси', unit: 'мм', min: 60, max: 800, step: 1 },

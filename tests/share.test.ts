@@ -21,6 +21,7 @@ function makeBaseConfig(): Config {
       thickness: 3,
       lightening: 'hex',
       bumpers: true,
+      compact: false,
     },
     drive: {
       layout: 'rwd',
