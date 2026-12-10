@@ -1,3 +1,4 @@
+import { problemKey, type Remedy } from '../assembly/remedies';
 import type { BomItem, PartGroup, Warning } from '../assembly/types';
 import type { Config } from '../model/config';
 import type { ChecksPayload, PartMeta } from '../worker/protocol';
@@ -51,6 +52,17 @@ export interface SideHandlers {
   hover(id: string | null): void;
   stl(id: string): void;
   csv(): void;
+  /** look for single-setting fixes of `w` (the other current problems may not get worse) */
+  findFix(w: Warning, baseline: Warning[]): void;
+  /** apply one found fix */
+  applyFix(r: Remedy): void;
+}
+
+/** Fix search for one problem (by `problemKey`). */
+export interface RemedyState {
+  done: boolean;
+  probes: number;
+  items: Remedy[];
 }
 
 export class SidePanels {
@@ -58,6 +70,8 @@ export class SidePanels {
   private readonly bodies: Record<'parts' | 'bom' | 'checks', HTMLElement>;
   private rows = new Map<string, HTMLElement>();
   private selected: string | null = null;
+  private remedies = new Map<string, RemedyState>();
+  private last: BuildView | null = null;
 
   constructor(host: HTMLElement, private readonly hd: SideHandlers) {
     const mk = (id: 'parts' | 'bom' | 'checks', label: string) =>
@@ -80,9 +94,35 @@ export class SidePanels {
   }
 
   render(v: BuildView, cfg: Config) {
+    this.last = v;
     this.renderParts(v, cfg);
     this.renderBom(v);
     this.renderChecks(v);
+  }
+
+  /** Fix search progress for one problem; null clears every search (the config changed). */
+  setRemedies(key: string | null, st?: RemedyState) {
+    if (key === null) this.remedies.clear();
+    else if (st) this.remedies.set(key, st);
+    if (this.last) this.renderChecks(this.last);
+  }
+
+  private remedyBlock(w: Warning, all: Warning[]): HTMLElement | null {
+    if (w.level === 'info' || (!w.paths?.length && !w.scope?.length)) return null;
+    const st = this.remedies.get(problemKey(w));
+    const stop = (e: Event) => e.stopPropagation();
+    if (!st) {
+      return h('div', { class: 'remedy' }, h('button', { type: 'button', class: 'remedy-find', onclick: (e: Event) => { stop(e); this.hd.findFix(w, all); } }, 'Подобрать решение'));
+    }
+    const head = st.done
+      ? st.items.length
+        ? 'Можно так (остальное без изменений):'
+        : `Одной настройкой не исправить (проверено ${st.probes} вариантов) — меняйте отмеченные параметры вместе`
+      : `Подбираю… проверено ${st.probes}`;
+    return h('div', { class: 'remedy', onclick: stop },
+      h('span', { class: st.done ? 'remedy-head' : 'remedy-head remedy-busy' }, st.done ? null : h('span', { class: 'spin' }), head),
+      ...[...st.items].sort((p, q) => Number(!!p.but) - Number(!!q.but)).map((r) => h('button', { type: 'button', class: r.but ? 'remedy-btn remedy-but' : 'remedy-btn', title: 'Применить', onclick: (e: Event) => { stop(e); this.hd.applyFix(r); } },
+        r.label, r.but ? h('span', { class: 'remedy-note' }, `но появится: ${r.but.replace(/\s*[—:].*$/, '')}`) : null)));
   }
 
   private renderParts(v: BuildView, cfg: Config) {
@@ -170,7 +210,7 @@ export class SidePanels {
       const fixRow = fixes.length
         ? h('span', { class: 'check-fix' }, 'Исправить: ', ...fixes.map(([p, label]) => h('button', { type: 'button', class: 'fix-link', onclick: (e: Event) => { e.stopPropagation(); this.hd.focusParam(p); } }, label)))
         : null;
-      const li = h('li', { class: `check check-${w.level}` }, svgEl(icon(w.level === 'error' ? 'error' : w.level === 'warn' ? 'warn' : 'info')), h('span', { class: 'check-body' }, h('span', {}, w.msg), fixRow));
+      const li = h('li', { class: `check check-${w.level}` }, svgEl(icon(w.level === 'error' ? 'error' : w.level === 'warn' ? 'warn' : 'info')), h('span', { class: 'check-body' }, h('span', {}, w.msg), fixRow, v.checks ? this.remedyBlock(w, all) : null));
       // a clash line selects one of the two parts
       const m = /^«(.+?)» пересекается с «(.+?)»/.exec(w.msg);
       const part = w.parts?.length && m ? v.parts.find((p) => p.id === w.parts![0]) : m ? v.parts.find((p) => p.name === m[1]) : undefined;

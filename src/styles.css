@@ -420,6 +420,14 @@ input[type='color'] { width: 44px; height: 28px; padding: 2px; border: 1px solid
 .check-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; color: var(--ink-3); }
 .fix-link { font: inherit; font-size: 12px; color: var(--mark); background: none; border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; cursor: pointer; }
 .fix-link:hover { border-color: var(--mark); background: var(--raise); }
+.remedy { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 6px; }
+.remedy-find { font: inherit; font-size: 12px; color: var(--ink-2); background: var(--raise); border: 1px dashed var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+.remedy-find:hover { border-color: var(--mark); color: var(--mark); }
+.remedy-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-3); }
+.remedy-btn { font: inherit; font-size: 12px; text-align: left; color: var(--ink); background: var(--raise); border: 1px solid var(--line); border-left: 3px solid var(--mark); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.remedy-btn:hover { border-color: var(--mark); }
+.remedy-but { border-left-color: var(--ink-3); }
+.remedy-note { display: block; font-size: 11px; color: var(--ink-3); }
 
 /* selected part: the settings panel shows only what shapes it */
 .filter-banner { position: sticky; top: -8px; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -8px 0 4px; padding: 10px 14px; background: var(--raise); border-bottom: 1px solid var(--line); font-size: 12.5px; color: var(--ink-2); }

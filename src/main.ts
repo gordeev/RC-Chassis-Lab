@@ -3,19 +3,19 @@ import { cloneSpec, getBattery, getMotor, getServo, getSpring } from './model/ca
 import type { BoardSpec } from './model/catalog/types';
 import { normalizeConfig, type ChassisType, type Config } from './model/config';
 import { PRESETS, defaultConfig, presetConfig } from './model/presets';
-import { getPath, setPath } from './model/schema';
+import { editPath, getPath, setPath } from './model/schema';
 import { decodeConfig, encodeConfig } from './model/share';
 import { download, h, svgEl, toast } from './ui/dom';
 import { CHASSIS_ART, icon } from './ui/icons';
 import { partParams } from './assembly/params';
 import { ParamPanel } from './ui/panel';
-import { SidePanels, partCard, statsStrip, type BuildView } from './ui/sidepanels';
+import { SidePanels, partCard, statsStrip, type BuildView, type RemedyState } from './ui/sidepanels';
 import { Viewer } from './viewer/viewer';
 import type { FromWorker, ToWorker } from './worker/protocol';
+import { problemKey } from './assembly/remedies';
+import type { Warning } from './assembly/types';
 
 const STORE_KEY = 'rc-chassis-lab:last';
-const SPEC_PATHS = ['suspension.spring', 'motor', 'servo', 'battery'];
-const NOT_SPEC = new Set(['battery.series', 'battery.parallel']);
 
 // ------------------------------------------------------------------ state
 
@@ -149,6 +149,8 @@ const sidePanels = new SidePanels(side, {
   hover: (id) => viewer.setHover(id),
   stl: (id) => exportFile('stl', id),
   csv: () => exportFile('csv'),
+  findFix: (w, baseline) => findFix(w, baseline),
+  applyFix: (r) => change(r.path, r.value, true),
 });
 viewer.onPick = (id) => select(id, false);
 viewer.onHover = (id) => sidePanels.hoverRow(id);
@@ -223,7 +225,48 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
 };
 worker.onerror = (e) => toast(`Геометрическое ядро остановилось: ${e.message}`, 'error');
 
+// ------------------------------------------------------------------ fix search
+// One problem at a time, in its own worker so builds never wait; a config change stops it.
+
+let fixWorker: Worker | null = null;
+let fixSeq = 0;
+
+function stopFix() {
+  fixWorker?.terminate();
+  fixWorker = null;
+  sidePanels.setRemedies(null);
+}
+
+function findFix(w: Warning, baseline: Warning[]) {
+  fixWorker?.terminate();
+  const s = ++fixSeq;
+  const key = problemKey(w);
+  const st: RemedyState = { done: false, probes: 0, items: [] };
+  sidePanels.setRemedies(key, st);
+  const fw = new Worker(new URL('./worker/geometry.worker.ts', import.meta.url), { type: 'module' });
+  fixWorker = fw;
+  fw.onmessage = (e: MessageEvent<FromWorker>) => {
+    const m = e.data;
+    if (m.type === 'ready' || m.seq !== s || fixWorker !== fw) return;
+    if (m.type === 'remedy') st.items.push(m.remedy);
+    else if (m.type === 'remedy-progress') st.probes = m.probes;
+    else if (m.type === 'remedies-done') {
+      st.done = true;
+      st.probes = m.probes;
+      fw.terminate();
+      fixWorker = null;
+    } else if (m.type === 'error') {
+      st.done = true;
+      fw.terminate();
+      fixWorker = null;
+    } else return;
+    sidePanels.setRemedies(key, st);
+  };
+  fw.postMessage({ type: 'remedies', seq: s, cfg, warning: w, baseline } satisfies ToWorker);
+}
+
 function build() {
+  stopFix();
   if (inFlight) {
     pending = true;
     return;
@@ -259,15 +302,7 @@ function apply(next: Config, commit: boolean) {
 }
 
 function change(path: string, value: unknown, commit: boolean) {
-  let next = setPath(cfg, path, value);
-  const spec = SPEC_PATHS.find((p) => path.startsWith(p + '.'));
-  if (spec && !NOT_SPEC.has(path) && !path.endsWith('.id')) {
-    // a hand-edited catalog spec is no longer the catalog item
-    const cur = getPath(cfg, spec) as { id: string; name: string };
-    next = setPath(next, `${spec}.id`, 'custom');
-    if (!cur.name.endsWith(' (изм.)')) next = setPath(next, `${spec}.name`, `${cur.name} (изм.)`);
-  }
-  apply(normalizeConfig(next, cfg), commit);
+  apply(normalizeConfig(editPath(cfg, path, value), cfg), commit);
 }
 
 function pickCatalog(path: string, id: string) {

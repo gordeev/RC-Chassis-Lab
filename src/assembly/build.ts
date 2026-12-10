@@ -750,7 +750,7 @@ function buildSolidAxle(ctx: Ctx): void {
     const maxArch = leafL / 6;
     if (arch < 2) {
       const need = 2 - arch;
-      ctx.warn('warn', `Клиренс рамы поднят на ${need.toFixed(0)} мм — иначе рессорам не хватает высоты над мостом`);
+      if (need >= 0.5) ctx.warn('warn', `Клиренс рамы поднят на ${need.toFixed(0)} мм — иначе рессорам не хватает высоты над мостом`);
       frameBottom += need;
       arch = 2;
     } else if (arch > maxArch) {

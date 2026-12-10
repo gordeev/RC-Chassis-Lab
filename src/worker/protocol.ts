@@ -1,4 +1,5 @@
 import type { SteerLimit } from '../assembly/check';
+import type { Remedy } from '../assembly/remedies';
 import type { Assembly, PartDef, Warning } from '../assembly/types';
 import type { ExportKind } from '../export/files';
 import type { Config } from '../model/config';
@@ -39,7 +40,9 @@ export interface ChecksPayload {
 
 export type ToWorker =
   | { type: 'build'; seq: number; cfg: Config }
-  | { type: 'export'; seq: number; cfg: Config; what: ExportKind; partId?: string };
+  | { type: 'export'; seq: number; cfg: Config; what: ExportKind; partId?: string }
+  /** search single-setting fixes for `warning` (runs in its own worker: terminate it to cancel) */
+  | { type: 'remedies'; seq: number; cfg: Config; warning: Warning; baseline: Warning[] };
 
 export type FromWorker =
   | { type: 'ready' }
@@ -47,4 +50,7 @@ export type FromWorker =
   | { type: 'result'; seq: number; parts: PartMeta[]; meshes: MeshPayload[]; asm: Omit<Assembly, 'parts'>; ms: number }
   | ({ type: 'checks'; seq: number } & ChecksPayload)
   | { type: 'file'; seq: number; name: string; mime: string; data: Uint8Array }
+  | { type: 'remedy'; seq: number; key: string; remedy: Remedy }
+  | { type: 'remedy-progress'; seq: number; key: string; probes: number }
+  | { type: 'remedies-done'; seq: number; key: string; probes: number }
   | { type: 'error'; seq: number; message: string };

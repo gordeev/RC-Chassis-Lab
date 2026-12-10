@@ -2,8 +2,9 @@
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
 import { buildAssembly } from '../assembly/build';
 import { checkAssembly } from '../assembly/check';
+import { findRemedies, problemKey } from '../assembly/remedies';
 import { makeCheckOps } from '../cad/checkOps';
-import type { Assembly } from '../assembly/types';
+import type { Assembly, Warning } from '../assembly/types';
 import { hashNode } from '../cad/csg';
 import { ManifoldEvaluator, QUALITY_EXPORT, QUALITY_PREVIEW, loadManifold, type MeshData } from '../cad/evalManifold';
 import { exportFile } from '../export/files';
@@ -153,11 +154,32 @@ async function handleExport(seq: number, cfg: Config, what: ToWorker & { type: '
   post({ type: 'file', seq, ...file }, [file.data.buffer]);
 }
 
+/** Single-setting fixes for one problem, streamed as they are found. Meshes come from the preview cache. */
+async function handleRemedies(seq: number, cfg: Config, warning: Warning, baseline: Warning[]) {
+  const key = problemKey(warning);
+  checkEv ??= await evaluator('preview');
+  const ev = checkEv;
+  const probe = async (c: Config): Promise<Warning[]> => {
+    const asm = buildAssembly(c);
+    // a problem the build itself reports needs no meshes
+    if (asm.warnings.some((w) => problemKey(w) === key)) return asm.warnings;
+    const meshes = await evalAll(asm, 'preview');
+    const res = checkAssembly(asm, makeCheckOps(ev, asm, meshes), { clearance: c.body.clearance, maxAngle: c.steering.kind === 'servo' ? c.steering.maxAngle : null, withMeshes: false });
+    return [...asm.warnings, ...res.warnings];
+  };
+  const r = await findRemedies(cfg, warning, baseline, probe, {
+    onFound: (remedy) => post({ type: 'remedy', seq, key, remedy }),
+    onProbe: (probes) => post({ type: 'remedy-progress', seq, key, probes }),
+  });
+  post({ type: 'remedies-done', seq, key, probes: r.probes });
+}
+
 ctx.onmessage = async (e: MessageEvent<ToWorker>) => {
   const msg = e.data;
   try {
     if (msg.type === 'build') await handleBuild(msg.seq, msg.cfg);
     else if (msg.type === 'export') await handleExport(msg.seq, msg.cfg, msg);
+    else if (msg.type === 'remedies') await handleRemedies(msg.seq, msg.cfg, msg.warning, msg.baseline);
   } catch (err) {
     post({ type: 'error', seq: msg.seq, message: (err as Error).message ?? String(err) });
   }

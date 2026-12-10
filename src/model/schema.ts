@@ -273,6 +273,24 @@ export function setPath<T>(obj: T, path: string, value: unknown): T {
   return root as T;
 }
 
+const SPEC_PATHS = ['suspension.spring', 'motor', 'servo', 'battery'];
+const NOT_SPEC = new Set(['battery.series', 'battery.parallel']);
+
+/**
+ * Config after a user edit of one field (not yet normalised): a hand-edited
+ * catalog spec (motor, servo, battery, spring) is no longer the catalog item.
+ */
+export function editPath(cfg: Config, path: string, value: unknown): Config {
+  let next = setPath(cfg, path, value);
+  const spec = SPEC_PATHS.find((p) => path.startsWith(p + '.'));
+  if (spec && !NOT_SPEC.has(path) && !path.endsWith('.id')) {
+    const cur = getPath(cfg, spec) as { id: string; name: string };
+    next = setPath(next, `${spec}.id`, 'custom');
+    if (!cur.name.endsWith(' (изм.)')) next = setPath(next, `${spec}.name`, `${cur.name} (изм.)`);
+  }
+  return next;
+}
+
 /** Every field path in the schema (used by tests). */
 export function allPaths(): string[] {
   const out: string[] = [];
