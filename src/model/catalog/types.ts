@@ -1,0 +1,135 @@
+/**
+ * Catalog record types. All dimensions in millimetres, masses in grams.
+ * Coordinates of holes are documented per field.
+ */
+
+export type MotorKind =
+  | 'can' // brushed can motor (130/180/280/370/380/390/540/550...)
+  | 'brushless' // brushless inrunner (can), face mount like a can
+  | 'n20' // micro metal gearmotor: inline gearbox in front of a flatted can
+  | 'tt'; // yellow "TT" plastic gearmotor: box gearbox, output shaft perpendicular to the motor
+
+export interface MotorSpec {
+  id: string;
+  name: string;
+  kind: MotorKind;
+  /** can diameter (n20/tt: motor can width across the round part) */
+  d: number;
+  /** distance across the two side flats ("срез боковинки"); 0 = fully round can */
+  flat: number;
+  /** can length without shaft and without the front boss */
+  len: number;
+  shaftD: number;
+  /** visible shaft length in front of the boss */
+  shaftLen: number;
+  /** front bearing boss diameter and height (mount needs a relief hole) */
+  bossD: number;
+  bossH: number;
+  /** face-mount screw holes: centre-to-centre spacing (0 = no face holes) */
+  holeSpacing: number;
+  /** a second pair of face holes at 90° with this spacing (0 = none), e.g. 540 has 25 mm / 19 mm pairs... */
+  holeSpacing2: number;
+  /** nominal metric screw for the face holes: 2, 2.5, 3 */
+  screw: number;
+  /**
+   * Gearbox for gearmotors (n20/tt). Box in front of the can.
+   * n20: len along the motor axis, w x h cross-section, output shaft on the motor axis.
+   * tt: len along the motor axis, w x h cross-section; output shaft perpendicular to the
+   *     motor axis (along the box width) at `outX` from the gearbox front end, on centre height.
+   */
+  gearbox?: { len: number; w: number; h: number; outX: number; ratio: number; mountHoles?: { x: number; z: number }[] };
+  voltage: string; // e.g. "3–6 V", "7.4 V"
+  /** unloaded rpm at nominal voltage, or kv for brushless */
+  rpm?: number;
+  kv?: number;
+  mass: number;
+}
+
+export interface ServoSpec {
+  id: string;
+  name: string;
+  /** main body (without ears): length along the ears, width, height from bottom to the top face */
+  bodyL: number;
+  bodyW: number;
+  bodyH: number;
+  /** ear-to-ear overall length, ear thickness and height of the ear's bottom face above the body bottom */
+  flangeL: number;
+  flangeT: number;
+  flangeZ: number;
+  /** ear holes: spacing along the length (centre-to-centre between the two ears), hole diameter */
+  holeSpacing: number;
+  holeD: number;
+  /** distance between hole pairs across the width (0 = one hole per ear) */
+  holeSpacingW: number;
+  /** output spline centre distance from the nearest body end */
+  shaftX: number;
+  /** height of the spline tip above body bottom */
+  shaftTopZ: number;
+  splineD: number;
+  /** spline tooth count, e.g. 21 (SG90), 25 (MG996R) */
+  splineT: number;
+  torque: number; // kg·cm at nominal voltage
+  speed: number; // s/60°
+  mass: number;
+}
+
+export interface BatterySpec {
+  id: string;
+  name: string;
+  kind: 'cyl' | 'flat';
+  /** cyl: cell diameter and length; flat: pack l x w x h */
+  d?: number;
+  len?: number;
+  l?: number;
+  w?: number;
+  h?: number;
+  /** cyl: nominal cell voltage; flat: pack voltage */
+  voltage: number;
+  capacity: number; // mAh (per cell for cyl)
+  mass: number; // per cell for cyl, pack for flat
+  chemistry: 'Li-ion' | 'LiPo' | 'NiMH' | 'LiFePO4';
+}
+
+export type BoardRole = 'esc' | 'rx' | 'mcu' | 'driver' | 'bec' | 'other';
+
+export interface BoardSpec {
+  id: string;
+  name: string;
+  role: BoardRole;
+  l: number;
+  w: number;
+  /** height incl. tallest component */
+  h: number;
+  /** mounting hole centres from the board's lower-left corner (x along l, y along w); empty = no holes */
+  holes: { x: number; y: number }[];
+  holeD: number;
+}
+
+export interface SpringSpec {
+  id: string;
+  name: string;
+  wireD: number;
+  od: number;
+  freeLen: number;
+  /** spring rate N/mm */
+  rate: number;
+}
+
+export interface BearingSpec {
+  id: string; // e.g. "MR105"
+  d: number; // bore
+  D: number; // outer
+  B: number; // width
+}
+
+export interface ScrewSpec {
+  m: number; // nominal, e.g. 3
+  clearance: number; // clearance hole diameter for printing
+  tap: number; // hole diameter to self-tap into plastic
+  headD: number; // socket cap head diameter
+  headH: number;
+  nutAF: number; // nut across flats
+  nutH: number;
+  insertD: number; // heat-set insert hole diameter
+  insertL: number;
+}

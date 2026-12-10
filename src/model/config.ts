@@ -1,0 +1,223 @@
+import type { BatterySpec, BoardSpec, MotorSpec, ServoSpec, SpringSpec } from './catalog/types';
+
+/**
+ * The whole design. JSON-serialisable; persisted in share links and project
+ * files. Component specs are stored by value (copied from the catalog when a
+ * model is picked; `id: 'custom'` after a manual edit), so generators never
+ * need catalog lookups.
+ *
+ * Frame: X forward, Y left, Z up, mm.
+ */
+export type ChassisType = 'buggy' | 'truck' | 'crawler' | 'tank' | 'skid';
+export type Make = 'print' | 'buy';
+
+export interface Config {
+  v: 1;
+  name: string;
+  type: ChassisType;
+
+  body: {
+    frame: 'plate' | 'ladder';
+    /** axle-to-axle; tank: sprocket-to-idler centres */
+    wheelbase: number;
+    /** wheel centre to wheel centre across; tank: track centre to track centre */
+    track: number;
+    /** ground to the underside of the chassis plate / frame rails */
+    clearance: number;
+    /** chassis plate / frame length and width */
+    length: number;
+    width: number;
+    /** plate thickness / rail wall */
+    thickness: number;
+    lightening: 'none' | 'slots' | 'hex' | 'circles';
+    bumpers: boolean;
+  };
+
+  drive: {
+    /** dual: independent left/right motors (skid steering, tanks) */
+    layout: 'rwd' | 'fwd' | 'awd' | 'dual';
+    /** locked solid axle or open differential */
+    axle: 'spool' | 'diff';
+    /** gear directly on the axle (motor at the axle) or chassis motor + driveshafts */
+    transfer: 'direct' | 'shaft';
+    /** spur stage: module, pinion and spur teeth */
+    module: number;
+    pinion: number;
+    spur: number;
+    /** bevel stage in shaft-driven axles: ring and pinion teeth */
+    ring: number;
+    ringPinion: number;
+    /** axle / stub shaft diameter: 3, 4, 5 or 6 */
+    axleD: number;
+    /** dual layout: motors per side (2 = one per wheel) */
+    motorsPerSide: 1 | 2;
+  };
+
+  steering: {
+    kind: 'servo' | 'skid';
+    /** max wheel lock, degrees */
+    maxAngle: number;
+    ackermann: boolean;
+  };
+
+  suspension: {
+    kind: 'rigid' | 'leaf' | 'coil';
+    /** usable wheel travel, mm */
+    travel: number;
+    spring: SpringSpec;
+    leaves: number;
+    leafWidth: number;
+    leafThickness: number;
+  };
+
+  wheels: {
+    d: number;
+    w: number;
+    rim: 'spoke5' | 'dish' | 'beadlock' | 'mesh';
+    tread: 'knobby' | 'slick' | 'crawler' | 'chevron';
+    /** rim diameter / tyre diameter */
+    rimRatio: number;
+    /** wheel hub interface */
+    hub: 'hex12' | 'hex7' | 'bearing';
+  };
+
+  tracks: {
+    width: number;
+    pitch: number;
+    sprocketTeeth: number;
+    roadWheels: number;
+    roadWheelD: number;
+    linkThickness: number;
+    /** pin diameter (filament or steel wire) */
+    pinD: number;
+  };
+
+  motor: MotorSpec;
+  servo: ServoSpec;
+  battery: BatterySpec & { series: number; parallel: number };
+  boards: BoardSpec[];
+
+  /** what gets printed and what is bought */
+  make: {
+    axles: Make;
+    tires: Make;
+    leafSprings: Make;
+    driveshafts: Make;
+    links: Make;
+    gears: Make;
+    shocks: Make;
+  };
+
+  print: {
+    bedX: number;
+    bedY: number;
+    bedZ: number;
+    /** clearance added to fits (holes, pockets), mm */
+    tol: number;
+    /** main screw size: 2.5 or 3 */
+    screw: number;
+    material: 'PLA' | 'PETG' | 'ABS' | 'ASA';
+    color: string;
+    accent: string;
+  };
+}
+
+type DeepPartial<T> = { [K in keyof T]?: T[K] extends (infer U)[] ? U[] : T[K] extends object ? DeepPartial<T[K]> : T[K] };
+export type ConfigPatch = DeepPartial<Config>;
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Deep merge: arrays and primitives from `patch` replace those in `base`. Unknown keys are dropped. */
+export function mergeDeep<T>(base: T, patch: unknown): T {
+  if (!isObj(base) || !isObj(patch)) return (patch === undefined ? base : (patch as T));
+  const out: Record<string, unknown> = { ...base };
+  for (const k of Object.keys(base)) {
+    if (!(k in patch)) continue;
+    const pv = patch[k];
+    const bv = (base as Record<string, unknown>)[k];
+    if (pv === undefined || pv === null) continue;
+    if (isObj(bv)) out[k] = mergeDeep(bv, pv);
+    else if (Array.isArray(bv)) out[k] = Array.isArray(pv) ? pv : bv;
+    else if (typeof pv === typeof bv) out[k] = pv;
+  }
+  return out as T;
+}
+
+const clamp = (v: number, lo: number, hi: number) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo);
+
+/**
+ * Merges `raw` over `base`, clamps ranges and enforces the cross-field rules
+ * (tank => dual + skid, awd => shafts, ...). Always returns a valid Config.
+ */
+export function normalizeConfig(raw: unknown, base: Config): Config {
+  const c = mergeDeep(structuredClone(base), raw);
+  c.v = 1;
+
+  const b = c.body;
+  b.wheelbase = clamp(b.wheelbase, 60, 600);
+  b.track = clamp(b.track, 50, 500);
+  b.clearance = clamp(b.clearance, 3, 150);
+  b.length = clamp(b.length, 60, 800);
+  b.width = clamp(b.width, 30, 400);
+  b.thickness = clamp(b.thickness, 2, 10);
+
+  const w = c.wheels;
+  w.d = clamp(w.d, 30, 250);
+  w.w = clamp(w.w, 8, 120);
+  w.rimRatio = clamp(w.rimRatio, 0.4, 0.9);
+
+  const d = c.drive;
+  d.module = clamp(d.module, 0.3, 2);
+  d.pinion = Math.round(clamp(d.pinion, 8, 40));
+  d.spur = Math.round(clamp(d.spur, 15, 120));
+  d.ring = Math.round(clamp(d.ring, 15, 60));
+  d.ringPinion = Math.round(clamp(d.ringPinion, 6, 20));
+  d.axleD = [3, 4, 5, 6].includes(d.axleD) ? d.axleD : 4;
+
+  const s = c.suspension;
+  s.travel = clamp(s.travel, 0, 80);
+  s.leaves = Math.round(clamp(s.leaves, 1, 6));
+  s.leafWidth = clamp(s.leafWidth, 4, 30);
+  s.leafThickness = clamp(s.leafThickness, 0.6, 4);
+
+  const t = c.tracks;
+  t.width = clamp(t.width, 10, 120);
+  t.pitch = clamp(t.pitch, 6, 30);
+  t.sprocketTeeth = Math.round(clamp(t.sprocketTeeth, 7, 24));
+  t.roadWheels = Math.round(clamp(t.roadWheels, 2, 8));
+  t.roadWheelD = clamp(t.roadWheelD, 10, 100);
+  t.linkThickness = clamp(t.linkThickness, 2, 8);
+  t.pinD = clamp(t.pinD, 1, 4);
+
+  c.steering.maxAngle = clamp(c.steering.maxAngle, 10, 45);
+  c.battery.series = Math.round(clamp(c.battery.series, 1, 6));
+  c.battery.parallel = Math.round(clamp(c.battery.parallel, 1, 4));
+  c.print.tol = clamp(c.print.tol, 0, 0.8);
+  c.print.screw = [2, 2.5, 3, 4].includes(c.print.screw) ? c.print.screw : 3;
+  c.print.bedX = clamp(c.print.bedX, 80, 1000);
+  c.print.bedY = clamp(c.print.bedY, 80, 1000);
+  c.print.bedZ = clamp(c.print.bedZ, 50, 1000);
+
+  // ---- cross-field rules
+  if (c.type === 'tank') {
+    d.layout = 'dual';
+    b.frame = 'plate';
+  }
+  if (c.type === 'skid') d.layout = 'dual';
+  if (d.layout === 'dual') {
+    c.steering.kind = 'skid';
+  } else {
+    c.steering.kind = 'servo';
+    d.motorsPerSide = 1;
+  }
+  if (d.layout === 'awd') d.transfer = 'shaft';
+  if (d.transfer === 'shaft' && b.frame === 'plate' && c.type !== 'buggy') b.frame = 'ladder';
+  if (c.type === 'tank') c.suspension.kind = 'rigid';
+  if (c.suspension.kind === 'leaf' && b.frame === 'plate') b.frame = 'ladder';
+  // chassis must fit between the wheels (wheeled types)
+  if (c.type !== 'tank') {
+    const maxW = b.track - w.w - 6;
+    if (b.width > maxW) b.width = Math.max(30, maxW);
+  }
+  return c;
+}

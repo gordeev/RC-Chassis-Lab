@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.ms-worktrees/
+.agent-handoff/
+.agent-context/
+.DS_Store
+*.log
