@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+import { BEARINGS, SCREWS, bearing, bearingForShaft, bearingLabel, screwSpec } from '../src/model/catalog/hardware';
+
+describe('metric screws', () => {
+  it('lists m1.6..m4 in order', () => {
+    expect(SCREWS.map((s) => s.m)).toEqual([1.6, 2, 2.5, 3, 4]);
+  });
+
+  it('resolves exact, next larger and beyond-range sizes', () => {
+    expect(screwSpec(3).clearance).toBe(3.4);
+    expect(screwSpec(2.2).m).toBe(2.5);
+    expect(screwSpec(10).m).toBe(4);
+    expect(screwSpec(1.6)).toBe(SCREWS[0]);
+    expect(screwSpec(2 + 1e-12).m).toBe(2);
+  });
+
+  it('every screw is dimensionally consistent', () => {
+    for (const s of SCREWS) {
+      expect(s.clearance).toBeGreaterThan(s.m);
+      expect(s.m).toBeGreaterThan(s.tap);
+      expect(s.headD).toBeGreaterThan(s.clearance);
+      expect(s.nutAF).toBeGreaterThan(s.m);
+      expect(s.headH).toBeGreaterThan(0);
+      expect(s.nutH).toBeGreaterThan(0);
+      expect(s.insertD).toBeGreaterThan(s.tap);
+      expect(s.insertL).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('ball bearings', () => {
+  it('lists the catalogue in order', () => {
+    expect(BEARINGS.map((b) => b.id)).toEqual([
+      '683', '693', '623', 'MR74', 'MR84', 'MR104', '624', 'MR85', 'MR105', '685', '625', 'MR106', '686', '626',
+    ]);
+  });
+
+  it('every bearing is a valid size with a unique id', () => {
+    for (const b of BEARINGS) {
+      expect(b.D).toBeGreaterThan(b.d);
+      expect(b.B).toBeGreaterThan(0);
+      expect(b.id.length).toBeGreaterThan(0);
+    }
+    expect(new Set(BEARINGS.map((b) => b.id)).size).toBe(BEARINGS.length);
+  });
+
+  it('finds a bearing by id', () => {
+    expect(bearing('MR105')).toEqual({ id: 'MR105', d: 5, D: 10, B: 4 });
+    expect(bearing('693')).toBe(BEARINGS[1]);
+    expect(bearing('MR1234')).toBeUndefined();
+  });
+
+  it('picks the default bearing for standard shafts', () => {
+    expect(bearingForShaft(3).id).toBe('693');
+    expect(bearingForShaft(4).id).toBe('MR104');
+    expect(bearingForShaft(5).id).toBe('MR105');
+    expect(bearingForShaft(6).id).toBe('686');
+  });
+
+  it('picks the smallest fitting bearing for other shafts, else the largest bore', () => {
+    expect(bearingForShaft(3.5).d).toBeGreaterThanOrEqual(3.5);
+    expect(bearingForShaft(5.5).id).toBe('MR106');
+    expect(bearingForShaft(20).id).toBe('626');
+    for (let d = 1; d <= 6; d += 0.5) expect(bearingForShaft(d).d).toBeGreaterThanOrEqual(d);
+  });
+
+  it('labels bearings with bore x outer x width', () => {
+    expect(bearingLabel(bearing('MR105')!)).toBe('MR105 5×10×4');
+    expect(bearingLabel(bearing('MR74')!)).toBe('MR74 4×7×2.5');
+    expect(bearingLabel(bearing('626')!)).toBe('626 6×19×6');
+    // separator must be U+00D7, not a latin 'x'
+    expect(bearingLabel(bearing('MR105')!).split('\u00d7').length).toBe(3);
+  });
+});

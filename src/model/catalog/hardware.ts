@@ -1,0 +1,77 @@
+import type { BearingSpec, ScrewSpec } from './types';
+
+/**
+ * Bought hardware catalog: metric fasteners and miniature ball bearings.
+ *
+ * Screws are DIN 912 socket cap heads. Hole diameters are for printed plastic:
+ * `clearance` is a slide hole, `tap` is drilled to self-tap, `insertD` is the
+ * hole for a heat-set insert. Bearings are open radial miniature ball bearings
+ * (bore d x outer D x width B), the sizes RC chassis actually fit.
+ */
+
+/** M1.6 … M4, ascending by nominal diameter. */
+export const SCREWS: ScrewSpec[] = [
+  { m: 1.6, clearance: 1.9, tap: 1.3, headD: 3.0, headH: 1.6, nutAF: 3.2, nutH: 1.3, insertD: 2.5, insertL: 3 },
+  { m: 2, clearance: 2.4, tap: 1.7, headD: 3.8, headH: 2.0, nutAF: 4.0, nutH: 1.6, insertD: 3.2, insertL: 3 },
+  { m: 2.5, clearance: 2.9, tap: 2.1, headD: 4.5, headH: 2.5, nutAF: 5.0, nutH: 2.0, insertD: 3.6, insertL: 4 },
+  { m: 3, clearance: 3.4, tap: 2.6, headD: 5.5, headH: 3.0, nutAF: 5.5, nutH: 2.4, insertD: 4.0, insertL: 5 },
+  { m: 4, clearance: 4.5, tap: 3.5, headD: 7.0, headH: 4.0, nutAF: 7.0, nutH: 3.2, insertD: 5.6, insertL: 6 },
+];
+
+/** Grouped by bore (3, 4, 5, 6), light series first within a bore. */
+export const BEARINGS: BearingSpec[] = [
+  { id: '683', d: 3, D: 7, B: 3 },
+  { id: '693', d: 3, D: 8, B: 4 },
+  { id: '623', d: 3, D: 10, B: 4 },
+  { id: 'MR74', d: 4, D: 7, B: 2.5 },
+  { id: 'MR84', d: 4, D: 8, B: 3 },
+  { id: 'MR104', d: 4, D: 10, B: 4 },
+  { id: '624', d: 4, D: 13, B: 5 },
+  { id: 'MR85', d: 5, D: 8, B: 2.5 },
+  { id: 'MR105', d: 5, D: 10, B: 4 },
+  { id: '685', d: 5, D: 11, B: 5 },
+  { id: '625', d: 5, D: 16, B: 5 },
+  { id: 'MR106', d: 6, D: 10, B: 3 },
+  { id: '686', d: 6, D: 13, B: 5 },
+  { id: '626', d: 6, D: 19, B: 6 },
+];
+
+/** First choice per axle/shaft diameter (matches `Config.drive.axleD`). */
+const SHAFT_DEFAULTS: Record<number, string> = { 3: '693', 4: 'MR104', 5: 'MR105', 6: '686' };
+
+/** Guard against float noise in requested diameters coming from UI arithmetic. */
+const EPS = 1e-9;
+
+const SCREWS_BY_M = [...SCREWS].sort((a, b) => a.m - b.m);
+const BEARINGS_BY_SIZE = [...BEARINGS].sort((a, b) => a.d - b.d || a.D - b.D || a.B - b.B);
+const BEARINGS_BY_ID = new Map<string, BearingSpec>(BEARINGS.map((b) => [b.id, b]));
+
+/** Screw for a nominal size: exact match, else the nearest larger, else the largest. */
+export function screwSpec(m: number): ScrewSpec {
+  for (const s of SCREWS_BY_M) if (s.m >= m - EPS) return s;
+  return SCREWS_BY_M[SCREWS_BY_M.length - 1];
+}
+
+/** Bearing by catalogue id, e.g. "MR105"; undefined for unknown ids. */
+export function bearing(id: string): BearingSpec | undefined {
+  return BEARINGS_BY_ID.get(id);
+}
+
+/**
+ * Bearing to use on a shaft of diameter `d`: the catalog default for standard
+ * shafts, else the smallest bearing that still fits the shaft, else the largest bore.
+ */
+export function bearingForShaft(d: number): BearingSpec {
+  const def = SHAFT_DEFAULTS[d];
+  if (def !== undefined) {
+    const b = BEARINGS_BY_ID.get(def);
+    if (b) return b;
+  }
+  for (const b of BEARINGS_BY_SIZE) if (b.d >= d - EPS) return b;
+  return BEARINGS_BY_SIZE[BEARINGS_BY_SIZE.length - 1];
+}
+
+/** Shop label, e.g. "MR105 5×10×4" (× = U+00D7). */
+export function bearingLabel(b: BearingSpec): string {
+  return `${b.id} ${b.d}×${b.D}×${b.B}`;
+}
