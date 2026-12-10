@@ -4,6 +4,7 @@
  * touches the DOM.
  */
 import { BATTERIES, BOARDS, MOTORS, SERVOS, SPRINGS } from './catalog';
+import { BEARINGS, bearingForShaft, bearingLabel, wheelBearingFor } from './catalog/hardware';
 import type { Config } from './config';
 
 type Show = (c: Config) => boolean;
@@ -62,6 +63,25 @@ export const SECTIONS: Section[] = [
       { kind: 'segmented', path: 'wheels.tread', label: 'Протектор', options: [{ value: 'knobby', label: 'Шипы' }, { value: 'crawler', label: 'Краулер' }, { value: 'chevron', label: 'Ёлка' }, { value: 'slick', label: 'Слик' }] },
       { kind: 'number', path: 'wheels.rimRatio', label: 'Диск / шина', min: 0.4, max: 0.9, step: 0.01, hint: 'Отношение диаметра диска к диаметру шины' },
       { kind: 'segmented', path: 'wheels.hub', label: 'Ступица', options: [{ value: 'hex12', label: 'Шестигр. 12' }, { value: 'hex7', label: 'Шестигр. 7' }, { value: 'bearing', label: 'Подшипники' }] },
+      // one selector per axle diameter: the options (and the auto choice) depend on it
+      ...([3, 4, 5, 6] as const).map((D) => ({
+        kind: 'select' as const,
+        path: 'wheels.bearing',
+        label: 'Подшипник ступицы',
+        options: [
+          { value: '', label: `Авто (${bearingLabel(bearingForShaft(D))})` },
+          ...BEARINGS.filter((b) => b.d === D).map((b) => ({ value: b.id, label: bearingLabel(b) })),
+        ],
+        show: (c: Config) => c.type !== 'tank' && c.wheels.hub === 'bearing' && c.drive.axleD === D,
+      })),
+      {
+        kind: 'info',
+        text: (c) => {
+          const b = wheelBearingFor(c.wheels.bearing, c.drive.axleD);
+          return `Ступица на 2 подшипниках ${bearingLabel(b)} (внутр. Ø${b.d}, наружн. Ø${b.D}, ширина ${b.B} мм) на колесо; посадка в диск с натягом, снаружи — шайба и стопорное кольцо.`;
+        },
+        show: (c) => c.wheels.hub === 'bearing',
+      },
     ],
   },
   {

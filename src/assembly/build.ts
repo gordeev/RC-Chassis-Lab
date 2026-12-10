@@ -13,13 +13,13 @@ import { Ctx } from './ctx';
 import type { Assembly, Finish, PartDef } from './types';
 import { bumper, chassisPlate, crossMember, frameRail, type Keepout, type MountHole } from '../parts/chassis';
 import {
-  batteryHolder, batteryMock, boardMock, deckPost, electronicsDeck, hornMock, motorMock, motorMount, motorOutput, packBoards, packLayout, servoMock, servoMount, servoSpline,
+  batteryHolder, batteryMock, boardMock, collarMock, collarSize, deckPost, electronicsDeck, hornMock, motorMock, motorMount, motorOutput, packBoards, packLayout, servoMock, servoMount, servoSpline,
 } from '../parts/components';
 import { axleHousing, axleHousingGeom, bearingBlock, bevelGear, driveshaft, printedShaftPair, rodMock, splitHalves, spurGear, transmissionCase } from '../parts/drivetrain';
 import { alignX, alignZ, frontBeam, knuckle, link, rodEndMock, hornExtension } from '../parts/steering';
 import { leafSpring, printedShockBody, shockMock, springHanger } from '../parts/suspension';
 import { beltPath, roadWheel, sidePlate, sprocket, sprocketPitchR, trackLink, type Circle2 } from '../parts/tracks';
-import { hexHub, rim, tire, wheelGeom } from '../parts/wheels';
+import { hexHub, rim, tire, wheelBearing, wheelGeom } from '../parts/wheels';
 
 type V3 = [number, number, number];
 const T = () => Tf.of();
@@ -45,7 +45,7 @@ function wheelTf(x: number, side: 1 | -1, halfTrack: number, w: number, R: numbe
   return side > 0 ? T().rot(-90, 0, 0).move(x, halfTrack - w / 2, R) : T().rot(90, 0, 0).move(x, -(halfTrack - w / 2), R);
 }
 
-/** Wheel set (rim + tyre + hub) at x on both sides; `driven` adds nothing here, axles are separate. */
+/** Wheel set (rim + tyre + hub + shaft collar) at x on both sides; `driven` adds nothing here, axles are separate. */
 function addWheels(ctx: Ctx, xs: number[], opts: { dBore?: { d: number; flat: number } } = {}): void {
   const c = ctx.cfg;
   const g = wheelGeom(c);
@@ -61,23 +61,38 @@ function addWheels(ctx: Ctx, xs: number[], opts: { dBore?: { d: number; flat: nu
     : buyPart(ctx, 'tyre', 'Шина', 'wheels', tyre, 'rubber', `Ø${c.wheels.d}×${c.wheels.w} мм`);
   if (c.make.tires === 'buy') ctx.buy('drivetrain', 'Шины', `Ø${c.wheels.d}×${c.wheels.w} мм, посадка Ø${Math.round(2 * g.Rr)} мм`, xs.length * 2);
   const hub = c.wheels.hub === 'hex12' || c.wheels.hub === 'hex7' ? printPart(ctx, 'hex-hub', `Хаб-шестигранник ${c.wheels.hub === 'hex12' ? 12 : 7} мм`, 'wheels', hexHub(c), { finish: 'accent', note: 'Штифт Ø1.8 через ось' }) : null;
+  // the axle is a plain rod: every wheel is clamped on it with a set-screw shaft collar
+  const d = c.drive.axleD;
+  const collarId = opts.dBore ? null : buyPart(ctx, `collar-${d}`, `Стопорное кольцо Ø${d}`, 'wheels', collarMock(d), 'steel', `Ø${d} мм, наружн. Ø${collarSize(d).od} мм`);
+  if (collarId) ctx.allow(collarId, rimId);
+  // hex hubs have a nut recess on the outside; bearing hubs get the collar past the rim face
+  const zc = hub ? g.w - 2.5 : g.w + 0.5;
   // the tyre is stretched over the rim bead seat; the hex sits in the rim pocket
   ctx.allow(rimId, tyreId);
   if (hub) ctx.allow(hub, rimId);
+  let nCollar = 0;
   for (const x of xs) {
     for (const side of [1, -1] as const) {
       const tf = wheelTf(x, side, c.body.track / 2, g.w, g.R);
       const idx = [ctx.place(rimId, tf, [0, side * 1.6, 0]), ctx.place(tyreId, tf, [0, side * 1.9, 0])];
       if (hub && !opts.dBore) idx.push(ctx.place(hub, T().move(0, 0, g.hubInnerZ - 2).then(tf), [0, side * 1.2, 0]));
+      if (collarId) {
+        idx.push(ctx.place(collarId, T().move(0, 0, zc).then(tf), [0, side * 2.4, 0]));
+        nCollar++;
+      }
       ctx.steer.find((sg) => Math.abs(sg.wheelAt.x - x) < 0.01 && sg.wheelAt.side === side)?.members.push(...idx);
     }
   }
   if (c.wheels.hub === 'bearing' && !opts.dBore) {
-    const b = bearingForShaft(c.drive.axleD);
-    ctx.buy('hardware', 'Подшипник', bearingLabel(b), xs.length * 4, undefined, 'в ступицы колёс');
+    ctx.buy('hardware', 'Подшипник', bearingLabel(wheelBearing(c)), xs.length * 4, undefined, 'в ступицы колёс');
   }
   if (hub && !opts.dBore) ctx.buy('hardware', 'Штифт стальной', `Ø1.8×${c.wheels.hub === 'hex12' ? 14 : 9}`, xs.length * 2);
-  ctx.nut(c.drive.axleD >= 5 ? 4 : 3, xs.length * 2, true);
+  if (collarId) {
+    const cs = collarSize(d);
+    ctx.buy('hardware', 'Стопорное кольцо с винтом', `Ø${d}, наружн. Ø${cs.od}×${cs.w}`, nCollar);
+    if (c.wheels.hub === 'bearing') ctx.buy('hardware', 'Шайба', `M${d}`, nCollar);
+  }
+  if (opts.dBore) ctx.screw(2, 8, xs.length * 2, 'саморез в торец вала мотора');
 }
 
 function dShape(d: number, flat: number): [number, number][] {

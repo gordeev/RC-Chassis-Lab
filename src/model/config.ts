@@ -1,3 +1,4 @@
+import { bearing } from './catalog/hardware';
 import type { BatterySpec, BoardSpec, MotorSpec, ServoSpec, SpringSpec } from './catalog/types';
 
 /**
@@ -79,6 +80,8 @@ export interface Config {
     rimRatio: number;
     /** wheel hub interface */
     hub: 'hex12' | 'hex7' | 'bearing';
+    /** hub bearing id from BEARINGS; '' = automatic (bearingForShaft(drive.axleD)) */
+    bearing: string;
   };
 
   tracks: {
@@ -199,6 +202,9 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   t.roadWheelD = clamp(t.roadWheelD, 10, 100);
   t.linkThickness = clamp(t.linkThickness, 2, 8);
   t.pinD = clamp(t.pinD, 1, 4);
+
+  // a hand-picked hub bearing must exist and fit the axle, else it is automatic
+  if (typeof w.bearing !== 'string' || bearing(w.bearing)?.d !== d.axleD) w.bearing = '';
 
   c.steering.maxAngle = clamp(c.steering.maxAngle, 10, 45);
   c.battery.series = Math.round(clamp(c.battery.series, 1, 6));

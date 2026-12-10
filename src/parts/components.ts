@@ -325,3 +325,25 @@ export function deckPost(h: number, screw: number): S3 {
   return diff(cyl(screwSpec(screw).headD / 2 + 1, h), screwTap(screw, h * 3));
 }
 
+// ------------------------------------------------------------------ shaft collar
+
+/** Bought set-screw shaft collar (clamp ring) for an axle of diameter `d`. */
+export function collarSize(d: number): { od: number; w: number; screwM: number } {
+  const stock: Record<number, { od: number; w: number; screwM: number }> = {
+    3: { od: 7, w: 5, screwM: 2.5 },
+    4: { od: 9, w: 6, screwM: 3 },
+    5: { od: 10, w: 6, screwM: 3 },
+    6: { od: 12, w: 6, screwM: 3 },
+  };
+  return stock[d] ?? { od: 2 * d + 2, w: 6, screwM: 3 };
+}
+
+/**
+ * Shaft collar that holds a wheel on its axle: ring on axis Z, base at z=0,
+ * bore `d` + a tenth, one set screw along X at mid-height.
+ */
+export function collarMock(d: number): S3 {
+  const { od, w, screwM } = collarSize(d);
+  // holeZ is centred on z=0, so the bore has to be twice as tall as the ring to go through it
+  return diff(cyl(od / 2, w), holeZ(d + 0.1, 2 * w + 2), move(cylX(screwM / 2, od + 2, { center: true }), 0, 0, w / 2));
+}

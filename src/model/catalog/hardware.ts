@@ -71,6 +71,16 @@ export function bearingForShaft(d: number): BearingSpec {
   return BEARINGS_BY_SIZE[BEARINGS_BY_SIZE.length - 1];
 }
 
+/**
+ * Wheel-hub bearing: the user's catalogue choice `id` when it fits an axle of
+ * `axleD`, else the automatic choice for that shaft. `id` "" is "Авто".
+ */
+export function wheelBearingFor(id: string, axleD: number): BearingSpec {
+  const b = id === '' ? undefined : BEARINGS_BY_ID.get(id);
+  if (b && Math.abs(b.d - axleD) < EPS) return b;
+  return bearingForShaft(axleD);
+}
+
 /** Shop label, e.g. "MR105 5×10×4" (× = U+00D7). */
 export function bearingLabel(b: BearingSpec): string {
   return `${b.id} ${b.d}×${b.D}×${b.B}`;

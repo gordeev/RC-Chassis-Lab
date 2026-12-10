@@ -48,6 +48,7 @@ function makeBaseConfig(): Config {
       tread: 'knobby',
       rimRatio: 0.65,
       hub: 'hex12',
+      bearing: '',
     },
     tracks: {
       width: 60,

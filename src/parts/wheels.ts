@@ -6,7 +6,8 @@ import type { S3 } from '../cad/csg';
 import { box, cyl, diff, extrude, move, poly, revolve, rotate, union } from '../cad/csg';
 import { ensureCCW, polar as polarArr } from '../cad/profiles';
 import type { Config } from '../model/config';
-import { bearingForShaft } from '../model/catalog/hardware';
+import { wheelBearingFor } from '../model/catalog/hardware';
+import type { BearingSpec } from '../model/catalog/types';
 import { hexPrism, holeZ } from './common';
 
 export interface WheelGeom {
@@ -19,11 +20,16 @@ export interface WheelGeom {
   hubInnerZ: number;
 }
 
+/** Hub bearing: the catalogue choice from `wheels.bearing` when it fits the axle. */
+export function wheelBearing(c: Config): BearingSpec {
+  return wheelBearingFor(c.wheels.bearing, c.drive.axleD);
+}
+
 export function wheelGeom(c: Config): WheelGeom {
   const R = c.wheels.d / 2;
   const Rr = Math.max(R * c.wheels.rimRatio, 10);
   const w = c.wheels.w;
-  const hubR = c.wheels.hub === 'hex12' ? 10 : c.wheels.hub === 'hex7' ? 6.5 : bearingForShaft(c.drive.axleD).D / 2 + 2.5;
+  const hubR = c.wheels.hub === 'hex12' ? 10 : c.wheels.hub === 'hex7' ? 6.5 : wheelBearing(c).D / 2 + 2.5;
   return { R, Rr, w, hubR: Math.min(hubR, Rr - 4), faceT: Math.max(2.4, Math.min(4, w * 0.1)), hubInnerZ: Math.max(2, w * 0.25) };
 }
 
@@ -86,7 +92,7 @@ export function rim(c: Config): S3 {
     // nut seat on the outside
     hubCuts.push(move(cyl(c.drive.axleD * 1.1 + 2.2, 50), 0, 0, g.w - 2.5));
   } else {
-    const b = bearingForShaft(c.drive.axleD);
+    const b = wheelBearing(c);
     hubCuts.push(move(cyl((b.D + tol) / 2, b.B + 0.2), 0, 0, g.hubInnerZ - 0.01));
     hubCuts.push(move(cyl((b.D + tol) / 2, 50), 0, 0, g.w - b.B - 0.2));
     hubCuts.push(holeZ(b.D - 2));
