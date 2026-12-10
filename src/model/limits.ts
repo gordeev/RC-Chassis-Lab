@@ -125,6 +125,19 @@ export function paramLimits(c: Config): Record<string, Limit> {
       const m = c.drive.module;
       setMax('drive.spur', Math.floor((c.body.width - 23) / m - 2), `Редуктор с такой шестернёй шире рамы ${mm(c.body.width)} мм между полками лонжеронов`);
       setMin('body.width', Math.ceil(Math.max(m * (c.drive.spur + 2), c.motor.d, 26 - 6) + 23), `Редуктор (шестерня ${c.drive.spur}T m${m}, мотор Ø${mm(c.motor.d)}) не встаёт между лонжеронами`);
+      // 10. 4×4: the motor hangs over the rear output shaft; its can must clear the driveshaft yoke there.
+      //     Yoke radius mirrors uJoint() (printed) and driveshaft() (bought) in src/parts/drivetrain.ts.
+      if (c.drive.layout === 'awd' && m > 0) {
+        const pin = c.drive.axleD < 4 ? 1.5 : 2;
+        const dsD = Math.max(5, c.drive.axleD + 1);
+        const yokeR = c.make.driveshafts === 'print' ? Math.max(c.drive.axleD / 2 + 2.4, Math.hypot((pin + 4.6) / 2 + 2.2, (pin + 4) / 2)) : Math.hypot(0.9 * dsD, 0.65 * dsD + 1.1);
+        const need = c.motor.d / 2 + yokeR + 1;
+        const why = `Мотор Ø${mm(c.motor.d)} задевает кардан: между осями мотора и вала нужно ≥ ${need.toFixed(1)} мм`;
+        setMin('drive.spur', Math.ceil((2 * need) / m - c.drive.pinion - 1e-9), why);
+        setMin('drive.pinion', Math.ceil((2 * need) / m - c.drive.spur - 1e-9), why);
+        setMin('drive.module', (Math.ceil((2 * need) / (c.drive.pinion + c.drive.spur) / 0.05 - 1e-9) * 5) / 100, why);
+        setMax('motor.d', Math.floor((m * (c.drive.pinion + c.drive.spur) - 2 * yokeR - 2) * 10) / 10, `Мотор толще — заденет кардан при шестернях ${c.drive.pinion}/${c.drive.spur} m${m}`);
+      }
       // 9. Leaf springs need overhang past each axle for the rear hanger.
       if (c.suspension.kind === 'leaf') {
         setMin('body.length', c.body.wheelbase + 80, `Рессорам нужен свес рамы ≥ 40 мм за каждым мостом`);

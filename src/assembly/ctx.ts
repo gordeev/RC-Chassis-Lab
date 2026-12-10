@@ -1,7 +1,7 @@
 import type { V3 } from '../cad/csg';
 import { Tf } from '../cad/transform';
 import type { Config } from '../model/config';
-import type { Assembly, BomItem, Dimension, Instance, PartDef, SteerGroup, Warning } from './types';
+import type { Assembly, BomItem, Dimension, Explain, Instance, PartDef, SteerGroup, Warning } from './types';
 
 /** Mutable collector used while building one assembly. */
 export class Ctx {
@@ -12,6 +12,7 @@ export class Ctx {
   readonly dims: Dimension[] = [];
   stats: Assembly['stats'] = { overall: [0, 0, 0], gearRatio: 1 };
   readonly allowed: [string, string][] = [];
+  readonly explained: Explain[] = [];
   readonly steer: SteerGroup[] = [];
   readonly linkage: string[] = [];
   readonly rolling: string[] = [];
@@ -60,6 +61,11 @@ export class Ctx {
   }
 
   /** `paths`: config parameters that fix the problem (the panel marks them) */
+  /** If parts `a` and `b` (id prefixes) clash, this is why and these settings fix it. */
+  explain(a: string[], b: string[], why: string, ...paths: string[]): void {
+    this.explained.push({ a, b, why, paths });
+  }
+
   warn(level: Warning['level'], msg: string, ...paths: string[]): void {
     if (!this.warnings.some((w) => w.msg === msg)) this.warnings.push(paths.length ? { level, msg, paths } : { level, msg });
   }

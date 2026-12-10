@@ -47,6 +47,21 @@ export interface Warning {
   msg: string;
   /** config paths whose change fixes it (the panel marks these rows) */
   paths?: string[];
+  /** wider set of config path prefixes worth trying when looking for a fix */
+  scope?: string[];
+  /** part ids it is about (a clash pair, the lowest part) */
+  parts?: string[];
+  /** identity of the problem across small config changes (numbers and part sizes left out) */
+  key?: string;
+}
+
+/** Why two parts clash when they do, and what fixes it: the check uses it instead of a bare "A clashes with B". */
+export interface Explain {
+  /** part id prefixes: a clash of any `a` with any `b` (either order) */
+  a: string[];
+  b: string[];
+  why: string;
+  paths: string[];
 }
 
 export interface Dimension {
@@ -73,6 +88,8 @@ export interface Assembly {
   instances: Instance[];
   /** part-id pairs that touch by design (press fits, parts seated in pockets) */
   allow: [string, string][];
+  /** reasons and fixes for clashes that a layout constraint explains */
+  explain?: Explain[];
   steer: SteerGroup[];
   /** part ids moved by the steering linkage (tie rod, drag link, horn): not obstacles for the sweep */
   linkage: string[];

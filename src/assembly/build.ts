@@ -803,8 +803,11 @@ function buildSolidAxle(ctx: Ctx): void {
     const mounts: S3[] = [];
     const mountCuts: S3[] = [];
     if (susp.kind === 'leaf') {
-      // spring pads raised over the tie rod (both axles alike, so the frame sits level)
-      for (const sy of [-1, 1]) mounts.push(move(box(16, susp.leafWidth + 4, springBottom - R - rt * 0.5, 'xy'), 0, sy * railY, rt * 0.5));
+      // spring pads raised over the tie rod (both axles alike, so the frame sits level);
+      // on a steered axle they stop short of the C-hub plates
+      const yIn = railY - (susp.leafWidth + 4) / 2;
+      const yOut = Math.min(railY + (susp.leafWidth + 4) / 2, steer ? cHubGeom(geo, kingOff, gapF).padY0 - 0.5 : Infinity);
+      for (const sy of [-1, 1]) mounts.push(move(box(16, yOut - yIn, springBottom - R - rt * 0.5, 'x'), 0, sy > 0 ? yIn : -yOut, rt * 0.5));
     } else if (susp.kind === 'coil') {
       // shock lug on the tube (eye outboard of it, pin along Y); link lug behind the tube, inboard of the links
       const px = -Math.sign(ax) * pinBack;
@@ -825,6 +828,7 @@ function buildSolidAxle(ctx: Ctx): void {
       flangeHoles.push({ x: ax - 4, m: 3 }, { x: ax + 4, m: 3 });
     }
     const body = axleHousing(geo, { axleD: d.axleD, bearing: b, tol, steer, kingpinOff: kingOff, mounts, mountCuts, gap: steer ? gapF : undefined });
+    if (steer) ctx.explain([`axle-${which}-`], ['c-hub-plate', 'knuckle', 'uj-yoke', 'uj-block'], 'крепления рамы на мосту (площадки, стойки, проушины) заходят на C-хаб: рама слишком широкая для этой колеи', 'body.width', 'body.track', 'wheels.w');
     const halves = splitHalves(body);
     const label = which === 'front' ? 'Передний мост' : 'Задний мост';
     const topId = printPart(ctx, `axle-${which}-top`, `${label}: верхняя половина`, 'drive', halves.top, { finish: 'accent', note: 'Печать плоскостью разъёма вниз, поддержки не нужны' });
@@ -864,7 +868,8 @@ function buildSolidAxle(ctx: Ctx): void {
     if (!steer) addAxleRod(ctx, which, ax, R, 2 * stubEndR, d.axleD);
     else {
       const kp = geo.half + kingOff;
-      const [kli, kri] = addSolidSteering(ctx, { ax, R, kp, rt, wi, gap: gapF, jointR, tol, railY, railT, frameBottom, railH, railHoles, webBusy, ...(driven && journal ? { journal } : {}) });
+      const keepX: [number, number][] = susp.kind === 'leaf' ? [-1, 1].map((k): [number, number] => [ax + (k * leafL) / 2 - 9, ax + (k * leafL) / 2 + 9]) : [];
+      const [kli, kri] = addSolidSteering(ctx, { ax, R, kp, rt, wi, gap: gapF, jointR, tol, railY, railT, frameBottom, railH, railHoles, webBusy, keepX, ...(driven && journal ? { journal } : {}) });
       const u = ujK;
       const start = driven && printJoint ? kp + u.off / 2 + u.e + 0.3 : kp + knuckleStubStart({ axleD: d.axleD, tol, kingpinM: 3, jointR });
       if (driven && printJoint) {
@@ -925,6 +930,13 @@ function buildSolidAxle(ctx: Ctx): void {
         ? printPart(ctx, `shock-${len}`, `Амортизатор ${len} мм (корпус)`, 'suspension', printedShockBody(len, sp), { note: 'Пружина покупная' })
         : buyPart(ctx, `shock-${len}`, `Амортизатор ${len} мм`, 'suspension', shockMock(len, sp, Math.max(sp.od - 2 * sp.wireD - 1, 7)), 'alu');
       for (const sy of [-1, 1]) ctx.place(shock, T().move(ax, sy * shockY, lowZ), [0, sy * 0.3, 0.8]);
+      if (steer) {
+        // the shock stands outside the rail, the C-hub and the knuckle start further out
+        const room = cHubGeom(geo, kingOff, gapF).padY0 - 0.5 - (shockY + sp.od / 2 + 0.6);
+        ctx.explain(['shock'], ['c-hub-plate', 'knuckle'], room < 0
+          ? `амортизатор не помещается между лонжероном и C-хабом, не хватает ${Math.ceil(-room)} мм: сузьте раму, расширьте колею, возьмите шину уже или пружину тоньше`
+          : 'амортизатор слишком близко к C-хабу', 'body.width', 'body.track', 'wheels.w', 'suspension.spring.od');
+      }
       ctx.buy('drivetrain', c.make.shocks === 'print' ? 'Пружина' : 'Амортизатор масляный', c.make.shocks === 'print' ? `${sp.name}: проволока ${sp.wireD}, Ø${sp.od}×${sp.freeLen}` : `${len} мм, пружина ${sp.name}`, 2);
       // top eye on a flat bracket bolted to the outside of the rail web
       const pinZ = topZ - frameBottom;
@@ -991,15 +1003,20 @@ function buildSolidAxle(ctx: Ctx): void {
 
   // ---- center transmission + driveshafts
   const outZ = frameBottom + baseDrop;
-  const tid = printPart(ctx, 'transmission', 'Редуктор (раздатка)', 'drive', trans.node, { finish: 'accent', note: 'Печать основанием вниз. Мотор прикрутить до шестерён: винты вставляются и затягиваются через отверстия в передней стенке' });
-  ctx.place(tid, T().move(transX, 0, outZ), [0, 0, 1]);
-  for (const [hx, hy] of trans.holes) s.holes.push({ x: transX + hx, y: hy, m: c.print.screw });
+  // the motor can sits over an output shaft end: with one driven axle it goes over the undriven side
+  // (rear drive: motor forward), so the driveshaft's yoke never runs under it
+  const motorFwd = !frontDriven;
+  const flip = motorFwd ? T().move(-transX, 0, 0).rot(0, 0, 180).move(transX, 0, 0) : T();
+  const motorSpan: [number, number] = motorFwd ? [transX + trans.len / 2, transX + trans.len / 2 + c.motor.len + 10] : [transX - trans.len / 2 - c.motor.len - 10, transX - trans.len / 2];
+  const tid = printPart(ctx, 'transmission', 'Редуктор (раздатка)', 'drive', trans.node, { finish: 'accent', note: 'Печать основанием вниз. Мотор прикрутить до шестерён: винты вставляются и затягиваются через отверстия в стенке напротив мотора' });
+  ctx.place(tid, T().move(transX, 0, outZ).then(flip), [0, 0, 1]);
+  for (const [hx, hy] of trans.holes) s.holes.push(motorFwd ? { x: transX - hx, y: -hy, m: c.print.screw } : { x: transX + hx, y: hy, m: c.print.screw });
   ctx.buy('hardware', 'Подшипник', bearingLabel(b), 2, undefined, 'выходной вал редуктора');
   const m = c.motor;
   const out = motorOutput(m);
   const motorTf = T().rot(0, 90, 0).move(transX - trans.len / 2 - (out.p[2] - m.bossH), 0, outZ + C);
   const mo = buyPart(ctx, 'motor', m.name, 'drive', motorMock(m), 'motor', motorSpecLine(c));
-  ctx.place(mo, motorTf, [-1, 0, 0.6]);
+  ctx.place(mo, motorTf.then(flip), [motorFwd ? 1 : -1, 0, 0.6]);
   ctx.buy('electronics', 'Мотор', motorSpecLine(c), 1);
   ctx.screw(m.screw, 6, m.holeSpacing > 0 ? 2 : 0);
   const pin = spurGear({ m: d.module, z: d.pinion, width: gw, bore: m.shaftD + tol * 0.5, hubLen: 4, hubD: Math.max(m.shaftD + 6, 8) });
@@ -1009,10 +1026,19 @@ function buildSolidAxle(ctx: Ctx): void {
   const pinId = gearRole ? printPart(ctx, `pinion-${d.pinion}`, `Шестерня ${d.pinion}T m${d.module}`, 'drive', pin, { finish: 'dark' }) : buyPart(ctx, `pinion-${d.pinion}`, `Шестерня ${d.pinion}T`, 'drive', pin, 'brass');
   const spurId = gearRole ? printPart(ctx, `spur-${d.spur}`, `Шестерня ${d.spur}T m${d.module}`, 'drive', spur, { finish: 'dark' }) : buyPart(ctx, `spur-${d.spur}`, `Шестерня ${d.spur}T`, 'drive', spur, 'dark');
   ctx.allow(pinId, spurId);
-  ctx.place(pinId, T().rot(0, 90, 0).move(gx, 0, outZ + C), [0, 0, 2]);
-  ctx.place(spurId, T().rot(0, 90, 0).move(gx, 0, outZ), [0, 0, 2]);
+  ctx.place(pinId, T().rot(0, 90, 0).move(gx, 0, outZ + C).then(flip), [0, 0, 2]);
+  ctx.place(spurId, T().rot(0, 90, 0).move(gx, 0, outZ).then(flip), [0, 0, 2]);
   if (!gearRole) ctx.buy('drivetrain', 'Шестерни редуктора', `m${d.module} ${d.pinion}/${d.spur}, ширина ${widthText(gw)}`, 1);
-  addAxleRod(ctx, 'trans', transX, outZ, trans.len + 24, d.axleD, 0, 'x');
+  // the output shaft sticks out 12 mm for a driveshaft yoke; flush with the wall on a side without one (motor side)
+  const outF = frontDriven ? 12 : 0;
+  const outR = rearDriven ? 12 : 0;
+  addAxleRod(ctx, 'trans', transX + (outF - outR) / 2, outZ, trans.len + outF + outR, d.axleD, 0, 'x');
+  // 4×4: the motor hangs over the rear output, its can must clear the driveshaft yoke there
+  {
+    const yokeR = c.make.driveshafts === 'print' ? uJoint(d.axleD).hubR : Math.hypot(0.9 * Math.max(5, d.axleD + 1), 0.65 * Math.max(5, d.axleD + 1) + 1.1);
+    const need = m.d / 2 + yokeR + 1;
+    ctx.explain(['motor'], ['uj-', 'ds-', 'driveshaft', 'axle-trans'], `мотор висит над карданом — между осями мотора и вала ${C.toFixed(1)} мм, нужно не меньше ${need.toFixed(1)}: больше ведомая или модуль, либо мотор тоньше`, 'drive.spur', 'drive.module', 'drive.pinion', 'motor.d');
+  }
   const trayCuts: S3[] = [];
   // a spur bigger than the case floor hangs through the tray into a guard
   if (sumpDepth > 0) {
@@ -1100,8 +1126,7 @@ function buildSolidAxle(ctx: Ctx): void {
   const frameTop = frameBottom + railH;
   // Payload rides on a deck bolted to the top flanges: pick the longest stretch
   // of frame that nothing pokes through (motor + gearbox, axle-mounted servo).
-  const m0 = transX - trans.len / 2 - m.len - 10;
-  const busy: [number, number][] = [[m0 - 4, transX + trans.len / 2 + 4]];
+  const busy: [number, number][] = [[Math.min(motorSpan[0], transX - trans.len / 2) - 4, Math.max(motorSpan[1], transX + trans.len / 2) + 4]];
   const free = freeIntervals(-L / 2 + 24, L / 2 - 24, busy);
   const [d0, d1] = free.reduce((a, b) => (b[1] - b[0] > a[1] - a[0] ? b : a), [0, 0] as [number, number]);
   const deckS: Surface = { holes: [], keepouts: [], extraCuts: [] };
@@ -1120,7 +1145,7 @@ function buildSolidAxle(ctx: Ctx): void {
   ctx.screw(c.print.screw, t + railT + 4, 4, 'площадка к лонжеронам');
   ctx.nut(c.print.screw, 4, true);
   s.keepouts.push({ x: transX, y: 0, w: trans.len + 30, h: 40 });
-  if (m0 < -trayL / 2) ctx.warn('info', 'Мотор выступает за нижнюю площадку — проверьте зазор до заднего кардана');
+  if (motorSpan[0] < -trayL / 2 || motorSpan[1] > trayL / 2) ctx.warn('info', 'Мотор выступает за нижнюю площадку — проверьте зазор до кардана');
   for (const sx of [-1, 1]) {
     const x = sx * (trayL / 2 - 8);
     flangeHoles.push({ x, m: c.print.screw });
@@ -1128,9 +1153,9 @@ function buildSolidAxle(ctx: Ctx): void {
   }
   ctx.screw(c.print.screw, t + railT + 4, 4, 'нижняя площадка к лонжеронам');
   ctx.nut(c.print.screw, 4, true);
-  const tray = diff(chassisPlate({ L: trayL, W: W + 2, t, r: 4, pattern: c.body.lightening, holes: s.holes, keepouts: s.keepouts, tol }), ...trayCuts.map((k) => move(k, 0, 0, -(frameBottom - t))));
+  const tray = diff(chassisPlate({ L: trayL, W, t, r: 4, pattern: c.body.lightening, holes: s.holes, keepouts: s.keepouts, tol }), ...trayCuts.map((k) => move(k, 0, 0, -(frameBottom - t))));
   const trayAvoid = s.keepouts.map((k): [number, number] => [k.x - k.w / 2 - 12, k.x + k.w / 2 + 6]);
-  for (const trayId of printFlat(ctx, 'tray', 'Площадка рамы', 'chassis', tray, { L: trayL, W: W + 2, t, holesX: s.holes.map((h) => h.x), avoid: trayAvoid }, { note: 'Крепится к нижним полкам лонжеронов' })) ctx.place(trayId, T().move(0, 0, frameBottom - t), [0, 0, -0.8]);
+  for (const trayId of printFlat(ctx, 'tray', 'Площадка рамы', 'chassis', tray, { L: trayL, W, t, holesX: s.holes.map((h) => h.x), avoid: trayAvoid }, { note: 'Крепится к нижним полкам лонжеронов' })) ctx.place(trayId, T().move(0, 0, frameBottom - t), [0, 0, -0.8]);
   // cross members sit between the flanges, screwed through the web
   const xmH = railH - 2 * railT - 0.4;
   // behind the bumper tabs, or inboard of the axle when the overhang is short
@@ -1210,7 +1235,7 @@ function solidSteerArm(c: Config, kp: number): { la: number; alpha: number } {
   return { la: Math.max(16, Math.min(24, c.body.wheelbase * 0.09)), alpha: c.steering.ackermann ? Math.atan2(kp, c.body.wheelbase) : 0 };
 }
 
-function addSolidSteering(ctx: Ctx, o: { ax: number; R: number; kp: number; rt: number; wi: number; gap: number; jointR: number; tol: number; railY: number; railT: number; frameBottom: number; railH: number; railHoles: { x: number; z: number; m: number }[]; webBusy: [number, number][]; journal?: { r: number; len: number } }): [number, number] {
+function addSolidSteering(ctx: Ctx, o: { ax: number; R: number; kp: number; rt: number; wi: number; gap: number; jointR: number; tol: number; railY: number; railT: number; frameBottom: number; railH: number; railHoles: { x: number; z: number; m: number }[]; webBusy: [number, number][]; keepX?: [number, number][]; journal?: { r: number; len: number } }): [number, number] {
   const c = ctx.cfg;
   const { ax, R, kp, gap, tol } = o;
   const { la, alpha } = solidSteerArm(c, kp);
@@ -1253,7 +1278,9 @@ function addSolidSteering(ctx: Ctx, o: { ax: number; R: number; kp: number; rt: 
   const holeZ = o.frameBottom + o.railH / 2;
   const sh = servoShelf(sv, { tol, screw: c.print.screw, drop: zEar - o.frameBottom - 1, holeZ: holeZ - zEar });
   const yWeb = o.railY + o.railT / 2;
-  const xc = ax - R - 4 - sh.L / 2;
+  // behind the front tyre, and behind anything hanging under the rail there (leaf hangers)
+  let xc = ax - R - 4 - sh.L / 2;
+  for (const [a, b] of [...(o.keepX ?? [])].sort((p, q) => q[0] - p[0])) if (xc + sh.L / 2 > a && xc - sh.L / 2 < b) xc = a - 1 - sh.L / 2;
   const shId = printPart(ctx, 'servo-mount', `Полка серво ${sv.name}`, 'steering', sh.node, { note: 'Печать полкой вниз; крепится к лонжерону двумя винтами' });
   ctx.place(shId, sh.toShelf.then(T().move(xc, yWeb, zEar)), [0, 0.6, 0.6]);
   for (const hx of [-sh.holeX, sh.holeX]) o.railHoles.push({ x: xc + hx, z: o.railH / 2, m: c.print.screw });
@@ -1557,6 +1584,6 @@ export function buildAssembly(cfg: Config): Assembly {
   // height needs the meshes: the worker replaces this with the measured box
   ctx.stats.overall = [Math.round(L), Math.round(W), 0];
   ctx.buy('material', `Филамент ${cfg.print.material}`, 'см. объём деталей', 1, 'катушка');
-  return { parts: [...ctx.parts.values()], instances: ctx.instances, allow: ctx.allowed, steer: ctx.steer, linkage: ctx.linkage, rolling: ctx.rolling, bom: ctx.bom, warnings: ctx.warnings, dims: ctx.dims, stats: ctx.stats };
+  return { parts: [...ctx.parts.values()], instances: ctx.instances, allow: ctx.allowed, explain: ctx.explained, steer: ctx.steer, linkage: ctx.linkage, rolling: ctx.rolling, bom: ctx.bom, warnings: ctx.warnings, dims: ctx.dims, stats: ctx.stats };
 }
 

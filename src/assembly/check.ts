@@ -7,7 +7,8 @@
  * the tests back with the manifold evaluator.
  */
 import { apply, mul, translation, type Mat4 } from '../cad/transform';
-import type { Assembly, Warning } from './types';
+import { partParams } from './params';
+import type { Assembly, Explain, Warning } from './types';
 
 type V3 = [number, number, number];
 
@@ -119,7 +120,17 @@ export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: n
     const key = [c.a, c.b].sort().join('|');
     if (seenPair.has(key)) continue;
     seenPair.add(key);
-    warnings.push({ level: 'error', msg: `«${names.get(c.a)}» пересекается с «${names.get(c.b)}» (${fmtVol(c.volume)}) — зона показана красным` });
+    const base = `«${names.get(c.a)}» пересекается с «${names.get(c.b)}» (${fmtVol(c.volume)})`;
+    const ex = explainOf(asm.explain ?? [], c.a, c.b);
+    const scope = [...new Set([...(partParams(c.a) ?? []), ...(partParams(c.b) ?? [])])];
+    warnings.push({
+      level: 'error',
+      msg: ex ? `${base}: ${ex.why}` : `${base} — зона показана красным`,
+      ...(ex ? { paths: ex.paths } : {}),
+      scope,
+      parts: [c.a, c.b],
+      key: `clash:${[problemId(c.a), problemId(c.b)].sort().join('|')}`,
+    });
   }
   if (clashes.length === 0) passed.push('Детали не пересекаются друг с другом');
 
@@ -184,7 +195,7 @@ export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: n
     const worst = Math.min(steer.left, steer.right);
     if (worst < wanted - 0.5) {
       const parts = [steer.left < wanted ? `влево ${steer.left}° — упирается в «${steer.blockLeft}»` : null, steer.right < wanted ? `вправо ${steer.right}° — упирается в «${steer.blockRight}»` : null].filter(Boolean).join('; ');
-      warnings.push({ level: worst < wanted * 0.6 ? 'error' : 'warn', msg: `Колёса поворачиваются меньше заданных ${wanted}°: ${parts}`, paths: ['steering.maxAngle', 'body.track', 'wheels.w'] });
+      warnings.push({ level: worst < wanted * 0.6 ? 'error' : 'warn', msg: `Колёса поворачиваются меньше заданных ${wanted}°: ${parts}`, paths: ['steering.maxAngle', 'body.track', 'wheels.w'], scope: ['steering', 'body.width', 'wheels.d', 'suspension'], key: 'steer' });
     } else passed.push(`Колёса поворачиваются на ±${wanted}° без касаний`);
   }
 
@@ -206,11 +217,22 @@ export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: n
     const g = ground as { z: number; part: string };
     const z = Math.round(g.z * 10) / 10;
     const paths = groundFix(g.part);
-    if (z < 0.5) warnings.push({ level: 'error', msg: `«${names.get(g.part)}» опускается до земли (${z} мм) — машина ляжет на него`, paths });
-    else if (z < Math.min(opts.clearance * 0.6, opts.clearance - 6)) warnings.push({ level: 'warn', msg: `Реальный клиренс ${z} мм вместо ${opts.clearance}: ниже всех «${names.get(g.part)}» — будет цеплять пузом`, paths });
+    const about = { paths, scope: partParams(g.part) ?? [], parts: [g.part], key: `ground:${problemId(g.part)}` };
+    if (z < 0.5) warnings.push({ level: 'error', msg: `«${names.get(g.part)}» опускается до земли (${z} мм) — машина ляжет на него`, ...about });
+    else if (z < Math.min(opts.clearance * 0.6, opts.clearance - 6)) warnings.push({ level: 'warn', msg: `Реальный клиренс ${z} мм вместо ${opts.clearance}: ниже всех «${names.get(g.part)}» — будет цеплять пузом`, ...about });
     else passed.push(`Реальный клиренс ${z} мм (ниже всех — «${names.get(g.part)}»)`);
   }
   return { clashes, steer, ground, warnings, passed };
+}
+
+/** Part id without its size suffixes ('shock-49' -> 'shock', 'link-hanger-9-15' -> 'link-hanger'): same problem across sizes. */
+export function problemId(id: string): string {
+  return id.replace(/(-\d+(\.\d+)?)+$/, '');
+}
+
+function explainOf(list: Explain[], a: string, b: string): Explain | undefined {
+  const m = (id: string, ps: string[]) => ps.some((p) => id === p || id.startsWith(p));
+  return list.find((e) => (m(a, e.a) && m(b, e.b)) || (m(a, e.b) && m(b, e.a)));
 }
 
 function fmtVol(v: number): string {

@@ -173,7 +173,7 @@ export class SidePanels {
       const li = h('li', { class: `check check-${w.level}` }, svgEl(icon(w.level === 'error' ? 'error' : w.level === 'warn' ? 'warn' : 'info')), h('span', { class: 'check-body' }, h('span', {}, w.msg), fixRow));
       // a clash line selects one of the two parts
       const m = /^«(.+?)» пересекается с «(.+?)»/.exec(w.msg);
-      const part = m ? v.parts.find((p) => p.name === m[1]) : undefined;
+      const part = w.parts?.length && m ? v.parts.find((p) => p.id === w.parts![0]) : m ? v.parts.find((p) => p.name === m[1]) : undefined;
       if (part && clashOf.size) {
         li.classList.add('check-link');
         li.addEventListener('click', () => this.hd.select(part.id));
