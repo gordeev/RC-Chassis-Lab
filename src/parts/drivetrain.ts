@@ -256,7 +256,7 @@ export function splitHalves(body: S3): { top: S3; bottom: S3 } {
  * the output shaft at center distance `cd`, motor axis along +X pointing
  * forward through the rear wall. Base flange at z = -baseDrop.
  */
-export function transmissionCase(o: { cd: number; spurR: number; gearW: number; bearing: BearingSpec; motorFace: { d: number; bossD: number; holeSpacing: number; holeSpacing2: number; screw: number }; tol: number; screw: number; baseDrop: number }): { node: S3; holes: [number, number][]; len: number } {
+export function transmissionCase(o: { cd: number; spurR: number; gearW: number; bearing: BearingSpec; motorFace: { d: number; bossD: number; holeSpacing: number; holeSpacing2: number; screw: number }; tol: number; screw: number; baseDrop: number }): { node: S3; holes: [number, number][]; len: number; motorScrews: [number, number][]; access: number } {
   const wall = Math.max(o.bearing.B + 2, 5);
   const inner = o.gearW + 8;
   const len = inner + 2 * wall;
@@ -274,15 +274,27 @@ export function transmissionCase(o: { cd: number; spurR: number; gearW: number; 
   cuts.push(cylX((o.bearing.D - 2.5) / 2, len + 20, { center: true }));
   // motor face on the rear wall (x = -len/2), motor sits behind (x < -len/2)
   cuts.push(move(cylX((o.motorFace.bossD + 1) / 2, wall * 3, { center: true }), -len / 2, 0, o.cd));
+  const motorScrews: [number, number][] = [];
   for (const [sp, a] of [[o.motorFace.holeSpacing, 90], [o.motorFace.holeSpacing2, 0]] as const) {
     if (sp <= 0) continue;
     for (const s of [-1, 1]) {
       const rad = (a * Math.PI) / 180;
-      cuts.push(move(cylX((screwSpec(o.motorFace.screw).clearance + o.tol) / 2, wall * 3, { center: true }), -len / 2, (s * sp * Math.cos(rad)) / 2, o.cd + (s * sp * Math.sin(rad)) / 2));
+      motorScrews.push([(s * sp * Math.cos(rad)) / 2, o.cd + (s * sp * Math.sin(rad)) / 2]);
     }
   }
+  // the motor screws go in from inside the case: the front wall gets a hole coaxial with each
+  // one (head Ø + 1), so a screwdriver reaches it and the screw passes in. Mount the motor
+  // before the gears.
+  const ms = screwSpec(o.motorFace.screw);
+  const access = (ms.headD + 1) / 2;
+  const seatR = (o.bearing.D + o.tol) / 2 + 1;
+  for (const [y, z] of motorScrews) {
+    cuts.push(move(cylX((ms.clearance + o.tol) / 2, wall * 3, { center: true }), -len / 2, y, z));
+    // a hole that would break into the output bearing seat stays closed
+    if (Math.hypot(y, z) > seatR + access) cuts.push(move(cylX(access, wall * 3, { center: true }), len / 2, y, z));
+  }
   cuts.push(...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, bot)));
-  return { node: diff(union(shell, flange), ...cuts), holes, len };
+  return { node: diff(union(shell, flange), ...cuts), holes, len, motorScrews, access };
 }
 
 /**

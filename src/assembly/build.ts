@@ -908,7 +908,7 @@ function buildSolidAxle(ctx: Ctx): void {
   const trans = transmissionCase({ cd: C, spurR, gearW: gw, bearing: b, motorFace: { d: c.motor.d, bossD: c.motor.bossD, holeSpacing: c.motor.holeSpacing, holeSpacing2: c.motor.holeSpacing2, screw: c.motor.screw }, tol, screw: c.print.screw, baseDrop });
   const transX = d.layout === 'awd' ? Math.min(15, wb * 0.08) : -wb * 0.05;
   const outZ = frameBottom + baseDrop;
-  const tid = printPart(ctx, 'transmission', 'Редуктор (раздатка)', 'drive', trans.node, { finish: 'accent', note: 'Печать основанием вниз' });
+  const tid = printPart(ctx, 'transmission', 'Редуктор (раздатка)', 'drive', trans.node, { finish: 'accent', note: 'Печать основанием вниз. Мотор прикрутить до шестерён: винты вставляются и затягиваются через отверстия в передней стенке' });
   ctx.place(tid, T().move(transX, 0, outZ), [0, 0, 1]);
   for (const [hx, hy] of trans.holes) s.holes.push({ x: transX + hx, y: hy, m: c.print.screw });
   ctx.buy('hardware', 'Подшипник', bearingLabel(b), 2, undefined, 'выходной вал редуктора');
