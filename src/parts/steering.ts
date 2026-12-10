@@ -29,7 +29,7 @@ export function knuckle(g: KnuckleGeom, o: { axleD: number; tol: number; kingpin
   const len = Math.hypot(ax, ay);
   const ang = (Math.atan2(ay, ax) * 180) / Math.PI;
   const armT = 4;
-  const arm = move(rotate(extrude(poly([[0, -r * 0.9], [len, -3.5], [len + 3.5, 0], [len, 3.5], [0, r * 0.9]]), armT), 0, 0, ang), 0, 0, g.armZ - armT / 2);
+  const arm = move(rotate(extrude(poly([[0, -r * 0.75], [len, -3.5], [len + 3.5, 0], [len, 3.5], [0, r * 0.75]]), armT), 0, 0, ang), 0, 0, g.armZ - armT / 2);
   const armBoss = move(cyl(4, armT), ax, ay, g.armZ - armT / 2);
   return diff(
     union(body, stub, arm, armBoss),
@@ -43,11 +43,13 @@ export function knuckle(g: KnuckleGeom, o: { axleD: number; tol: number; kingpin
 export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; padDown: number; padL: number; tol: number; m: number; kingpinM: number }): { node: S3; holes: [number, number][] } {
   const barH = o.gap + 2 * o.tab;
   const barW = 10;
-  const bar = box(barW, 2 * o.kp - 2 * o.r - 1, barH, true);
+  // the knuckle (body + arm root) swings within `swing` of the kingpin between the forks
+  const swing = o.r + 6;
+  const bar = box(barW, 2 * o.kp - 2 * swing, barH, true);
   const forks: S3[] = [];
   for (const s of [-1, 1]) {
     for (const z of [o.gap / 2 + o.tab / 2, -o.gap / 2 - o.tab / 2]) {
-      forks.push(move(union(box(barW, o.r * 2 + 2, o.tab, true), cyl(o.r + 1, o.tab, { center: true })), 0, s * o.kp - s * (o.r + 1), z));
+      forks.push(move(box(barW, swing + 1, o.tab, true), 0, s * (o.kp - (swing + 1) / 2), z));
       forks.push(move(cyl(o.r + 1, o.tab, { center: true }), 0, s * o.kp, z));
     }
   }
@@ -57,8 +59,8 @@ export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; 
   const node = diff(
     union(bar, ...forks, o.padDown > 0 ? union(pad, post) : move(box(o.padL, 2 * o.kp * 0.55, 4, 'xy'), 0, 0, -barH / 2)),
     ...[-1, 1].map((s) => move(holeZ(screwSpec(o.kingpinM).clearance + o.tol, 200), 0, s * o.kp, 0)),
-    // clearance for the knuckle body between the forks
-    ...[-1, 1].map((s) => move(cyl(o.r + 1.2, o.gap, { center: true }), 0, s * o.kp, 0)),
+    // clearance for the knuckle between the forks
+    ...[-1, 1].map((s) => move(cyl(swing, o.gap, { center: true }), 0, s * o.kp, 0)),
     ...holes.map(([x, y]) => move(screwClear(o.m, o.tol), x, y, -barH / 2 - o.padDown)),
   );
   return { node, holes };

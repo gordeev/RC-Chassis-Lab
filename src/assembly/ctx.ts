@@ -1,7 +1,7 @@
 import type { V3 } from '../cad/csg';
 import { Tf } from '../cad/transform';
 import type { Config } from '../model/config';
-import type { Assembly, BomItem, Dimension, Instance, PartDef, Warning } from './types';
+import type { Assembly, BomItem, Dimension, Instance, PartDef, SteerGroup, Warning } from './types';
 
 /** Mutable collector used while building one assembly. */
 export class Ctx {
@@ -11,6 +11,10 @@ export class Ctx {
   readonly warnings: Warning[] = [];
   readonly dims: Dimension[] = [];
   stats: Assembly['stats'] = { overall: [0, 0, 0], gearRatio: 1 };
+  readonly allowed: [string, string][] = [];
+  readonly steer: SteerGroup[] = [];
+  readonly linkage: string[] = [];
+  readonly rolling: string[] = [];
 
   constructor(readonly cfg: Config) {}
 
@@ -23,9 +27,16 @@ export class Ctx {
     return def.id;
   }
 
-  place(id: string, tf: Tf, explode?: V3): void {
+  /** Place an instance; returns its index. */
+  place(id: string, tf: Tf, explode?: V3): number {
     if (!this.parts.has(id)) throw new Error(`place: unknown part ${id}`);
     this.instances.push({ part: id, m: tf.m, ...(explode ? { explode: [explode[0], explode[1], explode[2]] } : {}) });
+    return this.instances.length - 1;
+  }
+
+  /** Declare that parts `a` and each of `others` touch by design (no clash report). */
+  allow(a: string, ...others: string[]): void {
+    for (const b of others) this.allowed.push([a, b]);
   }
 
   /** Purchased item; same category+name+spec lines are merged. */

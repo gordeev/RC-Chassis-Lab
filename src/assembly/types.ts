@@ -54,9 +54,28 @@ export interface Dimension {
   value: number;
 }
 
+/** Wheel-end that swings about a kingpin; used for the lock-to-lock sweep. */
+export interface SteerGroup {
+  label: string;
+  pivot: [number, number, number];
+  /** kingpin direction (unit) */
+  axis: [number, number, number];
+  /** instance indices that swing (knuckle, stub, rim, tyre, hub) */
+  members: number[];
+  /** wheel position this group picks up from addWheels */
+  wheelAt: { x: number; side: 1 | -1 };
+}
+
 export interface Assembly {
   parts: PartDef[];
   instances: Instance[];
+  /** part-id pairs that touch by design (press fits, parts seated in pockets) */
+  allow: [string, string][];
+  steer: SteerGroup[];
+  /** part ids moved by the steering linkage (tie rod, drag link, horn): not obstacles for the sweep */
+  linkage: string[];
+  /** part ids that roll on the ground (tyres, tracks): ignored by the belly-clearance check */
+  rolling: string[];
   bom: BomItem[];
   warnings: Warning[];
   dims: Dimension[];

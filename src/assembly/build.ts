@@ -61,12 +61,15 @@ function addWheels(ctx: Ctx, xs: number[], opts: { dBore?: { d: number; flat: nu
     : buyPart(ctx, 'tyre', 'Шина', 'wheels', tyre, 'rubber', `Ø${c.wheels.d}×${c.wheels.w} мм`);
   if (c.make.tires === 'buy') ctx.buy('drivetrain', 'Шины', `Ø${c.wheels.d}×${c.wheels.w} мм, посадка Ø${Math.round(2 * g.Rr)} мм`, xs.length * 2);
   const hub = c.wheels.hub === 'hex12' || c.wheels.hub === 'hex7' ? printPart(ctx, 'hex-hub', `Хаб-шестигранник ${c.wheels.hub === 'hex12' ? 12 : 7} мм`, 'wheels', hexHub(c), { finish: 'accent', note: 'Штифт Ø1.8 через ось' }) : null;
+  // the tyre is stretched over the rim bead seat; the hex sits in the rim pocket
+  ctx.allow(rimId, tyreId);
+  if (hub) ctx.allow(hub, rimId);
   for (const x of xs) {
     for (const side of [1, -1] as const) {
       const tf = wheelTf(x, side, c.body.track / 2, g.w, g.R);
-      ctx.place(rimId, tf, [0, side * 1.6, 0]);
-      ctx.place(tyreId, tf, [0, side * 1.9, 0]);
-      if (hub && !opts.dBore) ctx.place(hub, T().move(0, 0, g.hubInnerZ - 2).then(tf), [0, side * 1.2, 0]);
+      const idx = [ctx.place(rimId, tf, [0, side * 1.6, 0]), ctx.place(tyreId, tf, [0, side * 1.9, 0])];
+      if (hub && !opts.dBore) idx.push(ctx.place(hub, T().move(0, 0, g.hubInnerZ - 2).then(tf), [0, side * 1.2, 0]));
+      ctx.steer.find((sg) => Math.abs(sg.wheelAt.x - x) < 0.01 && sg.wheelAt.side === side)?.members.push(...idx);
     }
   }
   if (c.wheels.hub === 'bearing' && !opts.dBore) {
@@ -256,6 +259,7 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
   const pin = spurGear({ m: d.module, z: d.pinion, width: gw, bore: m.shaftD + tol * 0.5, hubLen: 4, hubD: Math.max(m.shaftD + 6, 8), dFlat: false });
   const spur = spurGear({ m: d.module, z: d.spur, width: gw, bore: d.axleD + tol, hubLen: 6, setScrew: true, lighten: true });
   const gearTf = (x: number, z: number) => (o.side > 0 ? T().rot(-90, 0, 0) : T().rot(90, 0, 0)).move(x, gy, z);
+  ctx.allow(`pinion-${d.pinion}`, `spur-${d.spur}`);
   if (c.make.gears === 'print') {
     ctx.place(printPart(ctx, `pinion-${d.pinion}`, `Шестерня ${d.pinion}T m${d.module}`, 'drive', pin, { finish: 'accent', note: 'PETG/нейлон, 100 % заполнение' }), gearTf(mx, mz), [0, o.side * 2.4, 0]);
     ctx.place(printPart(ctx, `spur-${d.spur}`, `Шестерня ${d.spur}T m${d.module}`, 'drive', spur, { finish: 'accent', note: 'Стопорный винт M3 с гайкой в ступице' }), gearTf(o.ax, o.az), [0, o.side * 2.4, 0]);
@@ -333,15 +337,17 @@ function buildBuggy(ctx: Ctx): void {
   const kl = knuckle(kg, { axleD: c.drive.axleD, tol, kingpinM: 3 });
   const klId = printPart(ctx, 'knuckle-l', 'Поворотный кулак левый', 'steering', move(kl, 0, 0, gap / 2 - 0.3), { note: 'Печать вертикально (ось шкворня по Z)' });
   const krId = printPart(ctx, 'knuckle-r', 'Поворотный кулак правый', 'steering', move(mirror(kl, 0, 1, 0), 0, 0, gap / 2 - 0.3));
-  ctx.place(klId, T().move(0, 0, -(gap / 2 - 0.3)).move(frontX, kp, R), [0, 1, 0]);
-  ctx.place(krId, T().move(0, 0, -(gap / 2 - 0.3)).move(frontX, -kp, R), [0, -1, 0]);
+  const kli = ctx.place(klId, T().move(0, 0, -(gap / 2 - 0.3)).move(frontX, kp, R), [0, 1, 0]);
+  const kri = ctx.place(krId, T().move(0, 0, -(gap / 2 - 0.3)).move(frontX, -kp, R), [0, -1, 0]);
   ctx.screw(3, gap + 2 * tab + 4, 2, 'шкворни');
   ctx.nut(3, 2);
   // stub axles = steel screws/rods through knuckle and wheel
   const stubL = stubLen + g.w + 8;
   const stubId = buyPart(ctx, 'stub-axle', `Полуось Ø${c.drive.axleD}`, 'steering', rodMock(c.drive.axleD, stubL), 'steel');
-  ctx.place(stubId, T().rot(-90, 0, 0).move(frontX, kp - 2, R));
-  ctx.place(stubId, T().rot(90, 0, 0).move(frontX, -kp + 2, R));
+  const sli = ctx.place(stubId, T().rot(-90, 0, 0).move(frontX, kp - 2, R));
+  const sri = ctx.place(stubId, T().rot(90, 0, 0).move(frontX, -kp + 2, R));
+  ctx.steer.push({ label: 'левое', pivot: [frontX, kp, R], axis: [0, 0, 1], members: [kli, sli], wheelAt: { x: frontX, side: 1 } });
+  ctx.steer.push({ label: 'правое', pivot: [frontX, -kp, R], axis: [0, 0, 1], members: [kri, sri], wheelAt: { x: frontX, side: -1 } });
   ctx.buy('drivetrain', 'Пруток стальной (полуоси)', `Ø${c.drive.axleD}×${Math.ceil(stubL)} мм`, 2);
   // tie rod between arm tips
   const tipL: V3 = [frontX + arm[0], kp + arm[1], R];
@@ -374,6 +380,7 @@ function buildBuggy(ctx: Ctx): void {
   const dl = alignX([splX + hornLen, 0, splZ + 2], [tipL[0], 0, R + 4]);
   const dlId = printPart(ctx, `link-${Math.round(dl.len)}`, `Тяга серво ${Math.round(dl.len)} мм`, 'steering', link(Math.max(6, dl.len), { eyeR: 3.5, hole: 2.2, t: 3 }), { finish: 'accent' });
   ctx.place(dlId, T().move(0, 0, -1.5).then(dl.tf), [0, 0, 1]);
+  ctx.linkage.push(linkId, dlId, 'servo-horn');
   ctx.screw(2, 8, 2, 'тяга серво');
   ctx.dim('Рычаг кулака', [frontX, kp, R + 12], [tipL[0], tipL[1], R + 12]);
 
@@ -498,6 +505,7 @@ function buildSolidAxle(ctx: Ctx): void {
       const pid = c.make.gears === 'print'
         ? printPart(ctx, `bevel-pinion-${d.ringPinion}`, `Ведущая ${d.ringPinion}T`, 'drive', pin, { finish: 'dark' })
         : buyPart(ctx, `bevel-pinion-${d.ringPinion}`, `Ведущая ${d.ringPinion}T`, 'drive', pin, 'brass');
+      ctx.allow(rid, pid);
       const rp = (d.module * d.ring) / 2;
       ctx.place(rid, T().rot(90, 0, 0).move(ax, -geo.pinionDir * 2, R), [0, 0, 1.2]);
       ctx.place(pid, T().rot(0, -90 * geo.pinionDir, 0).move(ax + geo.pinionDir * (rp * 0.55 + 4), 0, R), [geo.pinionDir, 0, 1.2]);
@@ -598,6 +606,7 @@ function buildSolidAxle(ctx: Ctx): void {
   const gearRole = c.make.gears === 'print';
   const pinId = gearRole ? printPart(ctx, `pinion-${d.pinion}`, `Шестерня ${d.pinion}T m${d.module}`, 'drive', pin, { finish: 'dark' }) : buyPart(ctx, `pinion-${d.pinion}`, `Шестерня ${d.pinion}T`, 'drive', pin, 'brass');
   const spurId = gearRole ? printPart(ctx, `spur-${d.spur}`, `Шестерня ${d.spur}T m${d.module}`, 'drive', spur, { finish: 'dark' }) : buyPart(ctx, `spur-${d.spur}`, `Шестерня ${d.spur}T`, 'drive', spur, 'dark');
+  ctx.allow(pinId, spurId);
   ctx.place(pinId, T().rot(0, 90, 0).move(gx, 0, outZ + C), [0, 0, 2]);
   ctx.place(spurId, T().rot(0, 90, 0).move(gx, 0, outZ), [0, 0, 2]);
   if (!gearRole) ctx.buy('drivetrain', 'Шестерни редуктора', `m${d.module} ${d.pinion}/${d.spur}`, 1);
@@ -704,8 +713,10 @@ function addSolidSteering(ctx: Ctx, ax: number, R: number, kp: number, rt: numbe
   const lift = gapH / 2 - 0.3;
   const klId = printPart(ctx, 'knuckle-l', 'Поворотный кулак левый', 'steering', move(kl, 0, 0, lift));
   const krId = printPart(ctx, 'knuckle-r', 'Поворотный кулак правый', 'steering', move(mirror(kl, 0, 1, 0), 0, 0, lift));
-  ctx.place(klId, T().move(0, 0, -lift).move(ax, kp, R), [0, 1, 0]);
-  ctx.place(krId, T().move(0, 0, -lift).move(ax, -kp, R), [0, -1, 0]);
+  const kli = ctx.place(klId, T().move(0, 0, -lift).move(ax, kp, R), [0, 1, 0]);
+  const kri = ctx.place(krId, T().move(0, 0, -lift).move(ax, -kp, R), [0, -1, 0]);
+  ctx.steer.push({ label: 'левое', pivot: [ax, kp, R], axis: [0, 0, 1], members: [kli], wheelAt: { x: ax, side: 1 } });
+  ctx.steer.push({ label: 'правое', pivot: [ax, -kp, R], axis: [0, 0, 1], members: [kri], wheelAt: { x: ax, side: -1 } });
   ctx.screw(3, gapH + 10, 2, 'шкворни');
   ctx.nut(3, 2);
   const tipL: V3 = [ax + arm[0], kp + arm[1], R + kg.armZ + 2];
@@ -734,6 +745,7 @@ function addSolidSteering(ctx: Ctx, ax: number, R: number, kp: number, rt: numbe
   const dl = alignX([splP[0] - hornLen, splP[1], splP[2] + 3], [tipL[0], tipL[1] - 6, tipL[2] + 4]);
   const dlId = printPart(ctx, `link-${Math.round(dl.len)}`, `Тяга серво ${Math.round(dl.len)} мм`, 'steering', link(Math.max(6, dl.len), { eyeR: 3.5, hole: 2.2, t: 3 }), { finish: 'accent' });
   ctx.place(dlId, T().move(0, 0, -1.5).then(dl.tf), [0, 0, 1]);
+  ctx.linkage.push(lid, dlId, 'horn-ext');
   ctx.screw(2, 8, 2);
   // stub/axle ends
   void tol;
@@ -802,6 +814,9 @@ function buildTank(ctx: Ctx): void {
   const rwId = printPart(ctx, 'road-wheel', 'Каток', 'drive', rw, { finish: 'dark' });
   const linkNode = trackLink({ pitch: tr.pitch, width: tr.width, t: tr.linkThickness, pinD: tr.pinD, tol, hornGap: 5 });
   const linkId = printPart(ctx, 'track-link', 'Трак гусеницы', 'drive', linkNode, { finish: 'tpu', note: 'Пальцы — пруток/филамент Ø' + tr.pinD });
+  // links hinge into each other; sprocket teeth and wheels engage the links
+  ctx.allow(linkId, linkId, sprId, idlerId, rwId);
+  ctx.rolling.push(linkId, sprId, idlerId, rwId);
   let linksTotal = 0;
   for (const sy of [-1, 1] as const) {
     const ySide = (y: number) => (sy > 0 ? T().rot(-90, 0, 0).move(0, y, 0) : T().rot(90, 0, 0).move(0, y, 0));
@@ -1018,6 +1033,6 @@ export function buildAssembly(cfg: Config): Assembly {
   // height needs the meshes: the worker replaces this with the measured box
   ctx.stats.overall = [Math.round(L), Math.round(W), 0];
   ctx.buy('material', `Филамент ${cfg.print.material}`, 'см. объём деталей', 1, 'катушка');
-  return { parts: [...ctx.parts.values()], instances: ctx.instances, bom: ctx.bom, warnings: ctx.warnings, dims: ctx.dims, stats: ctx.stats };
+  return { parts: [...ctx.parts.values()], instances: ctx.instances, allow: ctx.allowed, steer: ctx.steer, linkage: ctx.linkage, rolling: ctx.rolling, bom: ctx.bom, warnings: ctx.warnings, dims: ctx.dims, stats: ctx.stats };
 }
 

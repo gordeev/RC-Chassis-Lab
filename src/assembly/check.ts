@@ -1,0 +1,217 @@
+/**
+ * Functional checks of a built assembly: parts that occupy the same space,
+ * how far the steered wheels really turn before something hits, and the real
+ * ground clearance under the lowest non-rolling part.
+ *
+ * Pure TypeScript: solid queries go through `CheckOps`, which the worker and
+ * the tests back with the manifold evaluator.
+ */
+import { apply, mul, translation, type Mat4 } from '../cad/transform';
+import type { Assembly, Warning } from './types';
+
+type V3 = [number, number, number];
+
+export interface ShapeInfo {
+  min: V3;
+  max: V3;
+  volume: number;
+  positions: Float32Array;
+}
+
+export interface CheckOps {
+  shape(partId: string): ShapeInfo | undefined;
+  intersect(a: string, ma: Mat4, b: string, mb: Mat4, withMesh: boolean): { volume: number; mesh: { positions: Float32Array; indices: Uint32Array } | null };
+}
+
+export interface Clash {
+  a: string;
+  b: string;
+  ia: number;
+  ib: number;
+  volume: number;
+  /** shared region, vehicle frame */
+  mesh: { positions: Float32Array; indices: Uint32Array } | null;
+}
+
+export interface SteerLimit {
+  /** degrees the vehicle can steer left / right before a wheel end hits something */
+  left: number;
+  right: number;
+  wanted: number;
+  blockLeft?: string;
+  blockRight?: string;
+}
+
+export interface CheckResult {
+  clashes: Clash[];
+  steer: SteerLimit | null;
+  ground: { z: number; part: string } | null;
+  warnings: Warning[];
+  passed: string[];
+}
+
+/** Overlap below this (mm³) is mesh noise or a deliberate snug fit. */
+export const CLASH_MIN_VOLUME = 3;
+
+interface Box { min: V3; max: V3 }
+
+function worldBox(info: ShapeInfo, m: Mat4): Box {
+  const min: V3 = [Infinity, Infinity, Infinity];
+  const max: V3 = [-Infinity, -Infinity, -Infinity];
+  for (let k = 0; k < 8; k++) {
+    const p = apply(m, [k & 1 ? info.max[0] : info.min[0], k & 2 ? info.max[1] : info.min[1], k & 4 ? info.max[2] : info.min[2]]);
+    for (let i = 0; i < 3; i++) {
+      min[i] = Math.min(min[i], p[i]);
+      max[i] = Math.max(max[i], p[i]);
+    }
+  }
+  return { min, max };
+}
+
+const overlaps = (a: Box, b: Box, shrink = 0.15) =>
+  a.min[0] + shrink < b.max[0] && b.min[0] + shrink < a.max[0] && a.min[1] + shrink < b.max[1] && b.min[1] + shrink < a.max[1] && a.min[2] + shrink < b.max[2] && b.min[2] + shrink < a.max[2];
+
+/** Rotation by `deg` about the line through `p` along unit `axis`. */
+export function rotationAbout(p: V3, axis: V3, deg: number): Mat4 {
+  const a = (deg * Math.PI) / 180;
+  const [x, y, z] = axis;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  const t = 1 - c;
+  const r: Mat4 = [t * x * x + c, t * x * y + s * z, t * x * z - s * y, 0, t * x * y - s * z, t * y * y + c, t * y * z + s * x, 0, t * x * z + s * y, t * y * z - s * x, t * z * z + c, 0, 0, 0, 0, 1];
+  return mul(translation(p[0], p[1], p[2]), mul(r, translation(-p[0], -p[1], -p[2])));
+}
+
+export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: number; maxAngle: number | null; withMeshes?: boolean }): CheckResult {
+  const names = new Map(asm.parts.map((p) => [p.id, p.name]));
+  const group = new Map(asm.parts.map((p) => [p.id, p.group]));
+  const allowed = new Set<string>();
+  for (const [a, b] of asm.allow) {
+    allowed.add(`${a}|${b}`);
+    allowed.add(`${b}|${a}`);
+  }
+  const isAllowed = (a: string, b: string) => allowed.has(`${a}|${b}`);
+  const rolling = new Set(asm.rolling);
+  const infos = asm.instances.map((i) => ops.shape(i.part));
+  const boxes = asm.instances.map((inst, k) => (infos[k] ? worldBox(infos[k]!, inst.m) : null));
+  const warnings: Warning[] = [];
+  const passed: string[] = [];
+
+  // ---- static clashes
+  const clashes: Clash[] = [];
+  const seenPair = new Set<string>();
+  for (let i = 0; i < asm.instances.length; i++) {
+    const bi = boxes[i];
+    if (!bi) continue;
+    for (let j = i + 1; j < asm.instances.length; j++) {
+      const bj = boxes[j];
+      if (!bj || !overlaps(bi, bj)) continue;
+      const a = asm.instances[i].part;
+      const b = asm.instances[j].part;
+      if (isAllowed(a, b)) continue;
+      const r = ops.intersect(a, asm.instances[i].m, b, asm.instances[j].m, opts.withMeshes ?? true);
+      if (r.volume < CLASH_MIN_VOLUME) continue;
+      clashes.push({ a, b, ia: i, ib: j, volume: r.volume, mesh: r.mesh });
+    }
+  }
+  clashes.sort((p, q) => q.volume - p.volume);
+  for (const c of clashes) {
+    const key = [c.a, c.b].sort().join('|');
+    if (seenPair.has(key)) continue;
+    seenPair.add(key);
+    warnings.push({ level: 'error', msg: `«${names.get(c.a)}» пересекается с «${names.get(c.b)}» (${fmtVol(c.volume)}) — зона показана красным` });
+  }
+  if (clashes.length === 0) passed.push('Детали не пересекаются друг с другом');
+
+  // ---- steering sweep
+  let steer: SteerLimit | null = null;
+  if (opts.maxAngle !== null && asm.steer.length) {
+    const moving = new Set<number>(asm.steer.flatMap((g) => g.members));
+    const linkage = new Set(asm.linkage);
+    const statics = asm.instances.map((_, k) => k).filter((k) => !moving.has(k) && boxes[k] && !linkage.has(asm.instances[k].part));
+    const wanted = opts.maxAngle;
+    const limit = { left: wanted, right: wanted, blockLeft: undefined as string | undefined, blockRight: undefined as string | undefined };
+    for (const g of asm.steer) {
+      // obstacles: anything inside the sphere the wheel end sweeps
+      let rad = 0;
+      for (const k of g.members) {
+        const b = boxes[k];
+        if (!b) continue;
+        for (let c = 0; c < 8; c++) rad = Math.max(rad, Math.hypot((c & 1 ? b.max[0] : b.min[0]) - g.pivot[0], (c & 2 ? b.max[1] : b.min[1]) - g.pivot[1]));
+      }
+      const zone: Box = { min: [g.pivot[0] - rad, g.pivot[1] - rad, -Infinity], max: [g.pivot[0] + rad, g.pivot[1] + rad, Infinity] };
+      const near = statics.filter((k) => overlaps(boxes[k]!, zone, 0));
+      const hitAt = (deg: number): string | null => {
+        const rot = rotationAbout(g.pivot, g.axis, deg);
+        for (const k of g.members) {
+          const info = infos[k];
+          if (!info) continue;
+          const m = mul(rot, asm.instances[k].m);
+          const bk = worldBox(info, m);
+          for (const s of near) {
+            if (!overlaps(bk, boxes[s]!)) continue;
+            const a = asm.instances[k].part;
+            const b = asm.instances[s].part;
+            if (isAllowed(a, b)) continue;
+            if (ops.intersect(a, m, b, asm.instances[s].m, false).volume >= CLASH_MIN_VOLUME) return b;
+          }
+        }
+        return null;
+      };
+      for (const dir of [1, -1] as const) {
+        const key = dir > 0 ? 'left' : 'right';
+        const cap = limit[key];
+        const hit = hitAt(dir * cap);
+        if (!hit) continue;
+        // binary search the free angle to 0.5°
+        let lo = 0;
+        let hi = cap;
+        let blocker = hit;
+        while (hi - lo > 0.5) {
+          const mid = (lo + hi) / 2;
+          const h = hitAt(dir * mid);
+          if (h) {
+            hi = mid;
+            blocker = h;
+          } else lo = mid;
+        }
+        limit[key] = Math.floor(lo * 2) / 2;
+        if (dir > 0) limit.blockLeft = names.get(blocker);
+        else limit.blockRight = names.get(blocker);
+      }
+    }
+    steer = { left: limit.left, right: limit.right, wanted, blockLeft: limit.blockLeft, blockRight: limit.blockRight };
+    const worst = Math.min(steer.left, steer.right);
+    if (worst < wanted - 0.5) {
+      const parts = [steer.left < wanted ? `влево ${steer.left}° — упирается в «${steer.blockLeft}»` : null, steer.right < wanted ? `вправо ${steer.right}° — упирается в «${steer.blockRight}»` : null].filter(Boolean).join('; ');
+      warnings.push({ level: worst < wanted * 0.6 ? 'error' : 'warn', msg: `Колёса поворачиваются меньше заданных ${wanted}°: ${parts}` });
+    } else passed.push(`Колёса поворачиваются на ±${wanted}° без касаний`);
+  }
+
+  // ---- real ground clearance under non-rolling parts
+  let ground: { z: number; part: string } | null = null;
+  asm.instances.forEach((inst, k) => {
+    const info = infos[k];
+    if (!info || group.get(inst.part) === 'wheels' || rolling.has(inst.part)) return;
+    const m = inst.m;
+    const pos = info.positions;
+    let zmin = Infinity;
+    for (let v = 0; v < pos.length; v += 3) {
+      const z = m[2] * pos[v] + m[6] * pos[v + 1] + m[10] * pos[v + 2] + m[14];
+      if (z < zmin) zmin = z;
+    }
+    if (!ground || zmin < ground.z) ground = { z: zmin, part: inst.part };
+  });
+  if (ground) {
+    const g = ground as { z: number; part: string };
+    const z = Math.round(g.z * 10) / 10;
+    if (z < 0.5) warnings.push({ level: 'error', msg: `«${names.get(g.part)}» опускается до земли (${z} мм) — машина ляжет на него` });
+    else if (z < Math.min(opts.clearance * 0.6, opts.clearance - 6)) warnings.push({ level: 'warn', msg: `Реальный клиренс ${z} мм вместо ${opts.clearance}: ниже всех «${names.get(g.part)}» — будет цеплять пузом` });
+    else passed.push(`Реальный клиренс ${z} мм (ниже всех — «${names.get(g.part)}»)`);
+  }
+  return { clashes, steer, ground, warnings, passed };
+}
+
+function fmtVol(v: number): string {
+  return v >= 1000 ? `${(v / 1000).toFixed(1)} см³` : `${Math.round(v)} мм³`;
+}

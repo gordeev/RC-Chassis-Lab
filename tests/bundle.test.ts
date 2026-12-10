@@ -52,6 +52,10 @@ function makeAssembly(bom: BomItem[]): Assembly {
   return {
     parts: [plate, hub, motor],
     instances,
+    allow: [],
+    steer: [],
+    linkage: [],
+    rolling: [],
     bom,
     warnings: [
       { level: 'warn', msg: 'Аккумулятор выступает за колёса' },

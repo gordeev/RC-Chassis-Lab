@@ -1,4 +1,4 @@
-import type { S2, S3 } from './csg';
+import { hashNode, type S2, type S3 } from './csg';
 import { roundedRectPoints } from './profiles';
 
 /** Minimal surface of the manifold-3d module that we use. */
@@ -62,6 +62,59 @@ export class ManifoldEvaluator {
     } finally {
       this.freeAll();
     }
+  }
+
+  /** Solids kept alive between calls for repeated queries (clash checks). */
+  private solids = new Map<string, Manifold>();
+
+  private solid(node: S3): Manifold {
+    const h = hashNode(node);
+    let m = this.solids.get(h);
+    if (m) {
+      this.solids.delete(h);
+      this.solids.set(h, m);
+      return m;
+    }
+    try {
+      const r = this.s3(node);
+      r.numTri(); // evaluate before the operands are freed
+      this.live = this.live.filter((o) => o !== r);
+      m = r;
+    } finally {
+      this.freeAll();
+    }
+    this.solids.set(h, m);
+    while (this.solids.size > 400) {
+      const k = this.solids.keys().next().value as string;
+      this.solids.get(k)?.delete();
+      this.solids.delete(k);
+    }
+    return m;
+  }
+
+  /**
+   * Volume shared by two placed solids (column-major 4x4 placements) and the
+   * shared region as a mesh in the placement frame (null when nothing is shared).
+   */
+  intersection(a: S3, ma: readonly number[], b: S3, mb: readonly number[], withMesh = true): { volume: number; mesh: MeshData | null } {
+    type M4 = Parameters<Manifold['transform']>[0];
+    const A = this.solid(a).transform([...ma] as M4);
+    const B = this.solid(b).transform([...mb] as M4);
+    const I = A.intersect(B);
+    try {
+      const v = I.isEmpty() ? 0 : I.volume();
+      return { volume: v, mesh: withMesh && v > 0 ? toMeshData(I) : null };
+    } finally {
+      A.delete();
+      B.delete();
+      I.delete();
+    }
+  }
+
+  /** Frees the kept solids. */
+  dispose(): void {
+    for (const m of this.solids.values()) m.delete();
+    this.solids.clear();
   }
 
   private cs(s: S2): CrossSection {
