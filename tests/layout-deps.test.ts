@@ -57,6 +57,13 @@ group('layout follows its dependencies', () => {
     });
   }
 
+  it('a spur that dips into the tray but not through it: slot in the tray, guard under it, no clash', async () => {
+    // m0.5 13/40 on axle 5: spur radius 10.5 > case base 9 mm over the tray, but within the 4 mm tray
+    const { asm, res } = await runChecks(cfgOf('truck', { drive: { module: 0.5, spur: 40 } }));
+    expect(res.clashes.length, describe(asm, res)).toBe(0);
+    expect(asm.parts.some((p) => p.id === 'gear-guard')).toBe(true);
+  });
+
   it('gears that already lift the motor clear keep the two-gear transmission', async () => {
     const { asm } = await runChecks(cfgOf('crawler'));
     expect(asm.parts.some((p) => /idler/.test(p.id))).toBe(false);

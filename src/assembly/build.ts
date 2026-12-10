@@ -801,6 +801,8 @@ function buildSolidAxle(ctx: Ctx): void {
   const trans = transmissionCase({ cd: C, spurR, gearW: gw, bearing: b, motorFace, tol, screw: c.print.screw, baseDrop, w: lay.w, idler: lay.idler });
   const transX = d.layout === 'awd' ? Math.min(15, wb * 0.08) : -wb * 0.05;
   const sumpDepth = spurR + 1.5 - baseDrop - t;
+  // a spur that comes within 1.5 mm of the case base dips into the tray: a slot there and a guard under it
+  const spurGuard = spurR + 1.5 > baseDrop;
   const caseW = trans.w;
 
   // ---- axles
@@ -961,7 +963,7 @@ function buildSolidAxle(ctx: Ctx): void {
       const sx = Math.sign(ax);
       let xf = ax - sx * Math.min(wb * 0.32, 90);
       // the hanger (±13 along X, inboard to ly − 7) keeps off the transmission's gear guard under the tray
-      if (sumpDepth > 0 && caseW / 2 > ly - linkT / 2 - 0.3 - lugT - 0.5) {
+      if (spurGuard && caseW / 2 > ly - linkT / 2 - 0.3 - lugT - 0.5) {
         const g0 = transX - sumpHalfLen(trans.len) - 1;
         const g1 = transX + sumpHalfLen(trans.len) + 1;
         if (xf + 13 > g0 && xf - 13 < g1) xf = sx > 0 ? g1 + 13.5 : g0 - 13.5;
@@ -1061,10 +1063,11 @@ function buildSolidAxle(ctx: Ctx): void {
   // 4×4: an idler keeps the motor over the driveshaft yoke; this explains the clash only when no idler fits the case
   if (needCd > C) ctx.explain(['motor'], ['uj-', 'ds-', 'driveshaft', 'axle-trans'], `мотор висит над карданом — между осями мотора и вала ${C.toFixed(1)} мм, нужно не меньше ${needCd.toFixed(1)}, а промежуточная шестерня не помещается в редуктор: больше ведомая или модуль, шире рама, либо мотор тоньше`, 'drive.spur', 'drive.module', 'drive.pinion', 'body.width', 'motor.d');
   const trayCuts: S3[] = [];
-  // a spur bigger than the case floor hangs through the tray into a guard
-  if (sumpDepth > 0) {
+  // a spur bigger than the case floor hangs into the tray: slot it, cover the slot with a guard
+  // (as deep as the spur hangs below the tray, at least 0.5 mm)
+  if (spurGuard) {
     const inner = gw + 8;
-    const sump = transmissionSump({ len: trans.len, inner, w: caseW, depth: sumpDepth, screw: c.print.screw, tol });
+    const sump = transmissionSump({ len: trans.len, inner, w: caseW, depth: Math.max(sumpDepth, 0.5), screw: c.print.screw, tol });
     const sId = printPart(ctx, 'gear-guard', 'Защита шестерни редуктора', 'drive', sump.node, { note: 'Под площадкой рамы на винтах редуктора; печать ободом вниз' });
     ctx.place(sId, sump.toVehicle.then(T().move(transX, 0, frameBottom - t)), [0, 0, -1.2]);
     trayCuts.push(move(box(inner, caseW - 5, 4 * t, true), transX, 0, frameBottom - t / 2));
