@@ -49,6 +49,8 @@ function makeBaseConfig(): Config {
     wheels: {
       d: 110,
       w: 40,
+      dRear: 0,
+      wRear: 0,
       rim: 'spoke5',
       tread: 'knobby',
       rimRatio: 0.65,

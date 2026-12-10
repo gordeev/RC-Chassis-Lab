@@ -63,6 +63,8 @@ export const SECTIONS: Section[] = [
     fields: [
       { kind: 'number', path: 'wheels.d', label: 'Диаметр', unit: 'мм', min: 30, max: 250, step: 1 },
       { kind: 'number', path: 'wheels.w', label: 'Ширина', unit: 'мм', min: 8, max: 120, step: 1 },
+      { kind: 'number', path: 'wheels.dRear', label: 'Диаметр сзади', unit: 'мм', min: 0, max: 250, step: 1, hint: '0 — как спереди', show: (c) => c.type === 'buggy' },
+      { kind: 'number', path: 'wheels.wRear', label: 'Ширина сзади', unit: 'мм', min: 0, max: 120, step: 1, hint: '0 — как спереди', show: (c) => c.type !== 'skid' && c.type !== 'tank' },
       { kind: 'segmented', path: 'wheels.rim', label: 'Диск', options: [{ value: 'spoke5', label: '5 спиц' }, { value: 'dish', label: 'Колпак' }, { value: 'beadlock', label: 'Бедлок' }, { value: 'mesh', label: 'Сетка' }] },
       { kind: 'segmented', path: 'wheels.tread', label: 'Протектор', options: [{ value: 'knobby', label: 'Шипы' }, { value: 'crawler', label: 'Краулер' }, { value: 'chevron', label: 'Ёлка' }, { value: 'slick', label: 'Слик' }] },
       { kind: 'number', path: 'wheels.rimRatio', label: 'Диск / шина', min: 0.4, max: 0.9, step: 0.01, hint: 'Отношение диаметра диска к диаметру шины' },

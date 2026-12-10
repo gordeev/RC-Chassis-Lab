@@ -1,5 +1,5 @@
 import { bearingForShaftKit } from './catalog/hardware';
-import { gearSizes, trackOf, type Config } from './config';
+import { gearSizes, trackOf, wheelsOf, type Config } from './config';
 
 /**
  * Allowed range of the parameters whose sensible range depends on other
@@ -52,10 +52,15 @@ export function paramLimits(c: Config): Record<string, Limit> {
   if (wheeled) {
     const R = c.wheels.d / 2;
     const wb = c.body.wheelbase;
+    // the rear wheels (wheels.dRear / wRear, buggy diameter): same as the front ones when unset
+    const rw = wheelsOf(c, true).wheels;
+    const RR = rw.d / 2;
 
     // 1. Tyres must not touch front-to-rear.
-    setMax('wheels.d', wb - 12, `Передние и задние колёса заденут друг друга при базе ${mm(wb)} мм`);
-    setMin('body.wheelbase', c.wheels.d + 12, `Колёса Ø${mm(c.wheels.d)} заденут друг друга`);
+    // with no separate rear diameter both ends grow together
+    setMax('wheels.d', rw.d === c.wheels.d && !(c.wheels.dRear > 0 && buggy) ? wb - 12 : 2 * wb - rw.d - 24, `Передние и задние колёса заденут друг друга при базе ${mm(wb)} мм`);
+    if (c.wheels.dRear > 0 && buggy) setMax('wheels.dRear', 2 * wb - c.wheels.d - 24, `Передние и задние колёса заденут друг друга при базе ${mm(wb)} мм`);
+    setMin('body.wheelbase', (c.wheels.d + rw.d) / 2 + 12, `Колёса Ø${mm(c.wheels.d)}${rw.d !== c.wheels.d ? `/${mm(rw.d)}` : ''} заденут друг друга`);
 
     // 2. Chassis must reach both axles.
     setMin('body.length', wb + 30, `Короче базы ${mm(wb)} мм + 30: оси окажутся вне шасси`);
@@ -64,11 +69,12 @@ export function paramLimits(c: Config): Record<string, Limit> {
     // 3. Chassis must fit between the wheels.
     const trackPlain = c.body.width + c.wheels.w + 6;
     const trackIn = Math.min(trackOf(c, false), trackOf(c, true));
-    setMax('body.width', trackIn - c.wheels.w - 6, `Шире пространства между колёсами (колея ${mm(trackIn)}, шина ${mm(c.wheels.w)})`);
+    setMax('body.width', Math.min(trackOf(c, false) - c.wheels.w, trackOf(c, true) - rw.w) - 6, `Шире пространства между колёсами (колея ${mm(trackIn)}, шина ${mm(c.wheels.w)})`);
     const whyTrack = `Шасси ${mm(c.body.width)} мм не помещается между колёсами`;
     setMin('body.track', trackPlain, whyTrack);
     // a separate rear track is bounded by the same chassis width
-    if (c.body.trackRear > 0) setMin('body.trackRear', c.body.width + c.wheels.w + 6, 'Шасси не помещается между задними колёсами');
+    if (c.body.trackRear > 0) setMin('body.trackRear', c.body.width + rw.w + 6, 'Шасси не помещается между задними колёсами');
+    if (c.wheels.wRear > 0 && rw.w !== c.wheels.w) setMax('wheels.wRear', trackOf(c, true) - c.body.width - 6, `Задняя шина шире места между шасси ${mm(c.body.width)} мм и задней колеёй ${mm(trackOf(c, true))} мм`);
     // a coaxial gearmotor (N20) on a skid plate: its shaft must reach into the wheel hub
     if (c.type === 'skid' && c.motor.kind === 'n20' && c.motor.gearbox) {
       const wall = c.drive.mountWall > 0 ? c.drive.mountWall : 3;
@@ -88,16 +94,16 @@ export function paramLimits(c: Config): Record<string, Limit> {
       // 5. Spur gear on the rear axle at height R must keep a ground gap.
       const g = Math.max(5, c.body.clearance * 0.5);
       const whyGear = `Ведомая шестерня больше колеса: её край опустится ниже ${mm(g)} мм над землёй`;
-      if (c.drive.module > 0) setMax('drive.spur', Math.floor((2 * (R - g)) / c.drive.module - 2), whyGear);
-      if (c.drive.spur + 2 > 0) setMax('drive.module', floorModule((2 * (R - g)) / (c.drive.spur + 2)), whyGear);
+      if (c.drive.module > 0) setMax('drive.spur', Math.floor((2 * (RR - g)) / c.drive.module - 2), whyGear);
+      if (c.drive.spur + 2 > 0) setMax('drive.module', floorModule((2 * (RR - g)) / (c.drive.spur + 2)), whyGear);
 
       // 6. The axle (on its bearing/kingpin carrier) must stay above the plate.
       const t = c.body.thickness;
       const b = bearingForShaftKit(c.drive.axleD, c.print.bearingKit);
       const kingR = Math.max(5, c.drive.axleD / 2 + 3.5);
       const gap = Math.max(14, 2 * kingR + 4);
-      const maxClear = Math.floor(Math.min(R - t - b.D / 2 - 5, R - gap / 2 - 4 - t - 2));
-      setMax('body.clearance', maxClear, `Колёса Ø${mm(c.wheels.d)}: ось должна быть выше плиты`);
+      const maxClear = Math.floor(Math.min(RR - t - b.D / 2 - 5, R - gap / 2 - 4 - t - 2));
+      setMax('body.clearance', maxClear, `Колёса Ø${mm(Math.min(c.wheels.d, rw.d))}: ось должна быть выше плиты`);
     }
 
     // 6b. Skid plate: the drive units (and the idler axle blocks) stand on the plate under the axle line.

@@ -8,7 +8,7 @@ import { box, cyl, cylY, diff, move, rotate, mirror, union } from '../cad/csg';
 import { gearCenterDistance, gearOuterR } from '../cad/profiles';
 import { Tf } from '../cad/transform';
 import { bearingForShaftKit, bearingLabel, screwSpec } from '../model/catalog/hardware';
-import { gearSizes, trackOf, type Config } from '../model/config';
+import { gearSizes, trackOf, wheelsOf, type Config } from '../model/config';
 import { Ctx } from './ctx';
 import type { Assembly, Finish, PartDef } from './types';
 import { bumper, chassisPlate, crossMember, frameRail, type BumperLugs, type Keepout, type MountHole } from '../parts/chassis';
@@ -71,27 +71,38 @@ function wheelTf(x: number, side: 1 | -1, halfTrack: number, w: number, R: numbe
  * their own bearings on a dead axle, whatever hub the driven wheels use.
  */
 function addWheels(ctx: Ctx, xs: number[], opts: { dBore?: ShaftBore; free?: boolean; boss?: number } = {}): void {
-  const c: Config = opts.free ? { ...ctx.cfg, wheels: { ...ctx.cfg.wheels, hub: 'bearing' } } : ctx.cfg;
+  // rear wheels may differ in size (wheels.dRear / wRear): one part set per size
+  const front = xs.filter((x) => x >= 0);
+  const rear = xs.filter((x) => x < 0);
+  const rc = wheelsOf(ctx.cfg, true);
+  if (rc === ctx.cfg || !rear.length) return addWheelSet(ctx, ctx.cfg, xs, opts, '');
+  if (front.length) addWheelSet(ctx, ctx.cfg, front, opts, '');
+  addWheelSet(ctx, rc, rear, opts, '-r');
+}
+
+function addWheelSet(ctx: Ctx, base: Config, xs: number[], opts: { dBore?: ShaftBore; free?: boolean; boss?: number }, sfx: string): void {
+  const c: Config = opts.free ? { ...base, wheels: { ...base.wheels, hub: 'bearing' } } : base;
   const g = wheelGeom(c);
-  const freeRim = opts.free && ctx.cfg.wheels.hub !== 'bearing';
+  const freeRim = opts.free && base.wheels.hub !== 'bearing';
+  const sideTag = sfx ? ' (задний)' : '';
   const boss = opts.dBore && opts.boss && opts.boss > 0.2 ? Math.round(opts.boss * 10) / 10 : 0;
   // rimPrint flips about the show face: a boss below the inner face becomes the top of the print
   const rp = rimPrint(rim(c, { dBore: opts.dBore, boss }), c);
-  const rimId = printPart(ctx, freeRim ? 'rim-free' : opts.dBore ? `rim-d${boss ? `-b${Math.round(boss)}` : ''}` : 'rim', freeRim ? 'Диск свободного колеса (на подшипниках)' : 'Диск колеса', 'wheels', rp.node, {
+  const rimId = printPart(ctx, (freeRim ? 'rim-free' : opts.dBore ? `rim-d${boss ? `-b${Math.round(boss)}` : ''}` : 'rim') + sfx, (freeRim ? 'Диск свободного колеса (на подшипниках)' : 'Диск колеса') + sideTag, 'wheels', rp.node, {
     finish: 'accent',
     note: `Печать лицевой стороной на стол: спицы на столе, ступица и обод растут вверх; 3–4 периметра${boss ? `. Бобышка ступицы ${boss.toFixed(0)} мм тянется к валу мотора` : ''}`,
   });
   const tyre = tire(c);
   const tyreId = c.make.tires === 'print'
-    ? printPart(ctx, 'tyre', 'Шина (TPU)', 'wheels', tyre, { finish: 'tpu', material: 'TPU', note: 'TPU 95A, лёжа на внутренней стороне; поддержки не нужны (все выступы под 45°). 2 периметра, gyroid 15–20 %' })
-    : buyPart(ctx, 'tyre', 'Шина', 'wheels', tyre, 'rubber', `Ø${c.wheels.d}×${c.wheels.w} мм`);
+    ? printPart(ctx, 'tyre' + sfx, 'Шина (TPU)' + sideTag, 'wheels', tyre, { finish: 'tpu', material: 'TPU', note: 'TPU 95A, лёжа на внутренней стороне; поддержки не нужны (все выступы под 45°). 2 периметра, gyroid 15–20 %' })
+    : buyPart(ctx, 'tyre' + sfx, 'Шина' + sideTag, 'wheels', tyre, 'rubber', `Ø${c.wheels.d}×${c.wheels.w} мм`);
   if (c.make.tires === 'buy') ctx.buy('drivetrain', 'Шины', `Ø${c.wheels.d}×${c.wheels.w} мм, посадка Ø${Math.round(2 * g.Rr)} мм`, xs.length * 2);
   if (opts.dBore) ctx.allow(rimId, 'motor'); // the shaft sits in the D bore
   const hexed = !opts.dBore && (c.wheels.hub === 'hex12' || c.wheels.hub === 'hex7');
-  const hub = hexed ? printPart(ctx, 'hex-hub', `Хаб-шестигранник ${c.wheels.hub === 'hex12' ? 12 : 7} мм`, 'wheels', hexHub(c), { finish: 'accent', note: 'Штифт Ø1.8 через ось' }) : null;
+  const hub = hexed ? printPart(ctx, 'hex-hub' + sfx, `Хаб-шестигранник ${c.wheels.hub === 'hex12' ? 12 : 7} мм`, 'wheels', hexHub(c), { finish: 'accent', note: 'Штифт Ø1.8 через ось' }) : null;
   if (!opts.dBore && hubNeed(c) > g.Rr - 4 + 0.01) ctx.warn('error', `Ступица (${c.wheels.hub === 'bearing' ? 'подшипник ' + bearingLabel(wheelBearing(c)) : 'шестигранник'}) не помещается в диск Ø${Math.round(2 * g.Rr)} — увеличьте колесо или долю диска`, 'wheels.rimRatio');
   const bead = c.wheels.rim === 'beadlock' ? beadlockRing(c) : null;
-  const beadId = bead ? printPart(ctx, 'beadlock-ring', 'Кольцо бедлока', 'wheels', bead.node, { finish: 'dark', note: `Прижимает борт шины к диску, ${bead.bolts} винтов M2` }) : null;
+  const beadId = bead ? printPart(ctx, 'beadlock-ring' + sfx, 'Кольцо бедлока' + sideTag, 'wheels', bead.node, { finish: 'dark', note: `Прижимает борт шины к диску, ${bead.bolts} винтов M2` }) : null;
   if (beadId) ctx.allow(beadId, tyreId);
   // the axle is a plain rod: every wheel is clamped on it with a set-screw shaft collar
   const d = c.drive.axleD;
@@ -485,6 +496,9 @@ function buildBuggy(ctx: Ctx): void {
   const tol = c.print.tol;
   const g = wheelGeom(c);
   const R = g.R;
+  // the rear wheels may be bigger / wider (wheels.dRear / wRear): the rear axle sits at their radius
+  const gR = wheelGeom(wheelsOf(c, true));
+  const RR = gR.R;
   const wb = c.body.wheelbase;
   const ht = c.body.track / 2;
   const t = c.body.thickness;
@@ -493,10 +507,10 @@ function buildBuggy(ctx: Ctx): void {
   const gap = Math.max(14, 2 * kingR + 4);
   const tab = 4;
   // effective clearance: axle above the plate, beam above the plate
-  const maxClear = Math.min(R - t - b.D / 2 - 5, R - gap / 2 - tab - t - 2);
+  const maxClear = Math.min(RR - t - b.D / 2 - 5, R - gap / 2 - tab - t - 2);
   let clear = c.body.clearance;
   if (clear > maxClear) {
-    ctx.warn('warn', `Клиренс ${clear} мм недостижим с колёсами Ø${c.wheels.d}: используется ${Math.max(3, Math.floor(maxClear))} мм (ось должна быть выше плиты)`);
+    ctx.warn('warn', `Клиренс ${clear} мм недостижим с колёсами Ø${Math.round(2 * Math.min(R, RR))}: используется ${Math.max(3, Math.floor(maxClear))} мм (ось должна быть выше плиты)`);
     clear = Math.max(3, Math.floor(maxClear));
   }
   const zTop = clear + t;
@@ -506,12 +520,12 @@ function buildBuggy(ctx: Ctx): void {
   const frontX = wb / 2;
   const plateW = c.body.width;
   const wi = ht - g.w / 2; // wheel inner face
-  const htR = trackOf(c, true) / 2; const wiR = htR - g.w / 2; // rear axle
+  const htR = trackOf(c, true) / 2; const wiR = htR - gR.w / 2; // rear axle
 
   // ---- rear drive: motor + spur stage in the middle of the axle (gears inboard),
   // bearing blocks near both wheels
   const gwDrive = gearSizes(c).spurW;
-  const bb = bearingBlock(b, { h: R - zTop, tol, screw: c.print.screw });
+  const bb = bearingBlock(b, { h: RR - zTop, tol, screw: c.print.screw });
   const bbT = bb.t;
   // the gear stage need not be mid-axle: it slides sideways so a bearing block fits next to each wheel;
   // on a plate too narrow for stage + two blocks, the plate grows wings at the axle to carry the blocks
@@ -527,7 +541,7 @@ function buildBuggy(ctx: Ctx): void {
     rearWings.push({ x: rearX, len: 2 * (hx + 6), halfW: bbY + bbT / 2 + 1 });
     ctx.warn('info', `Плита у задней оси расширена до ${Math.round(2 * (bbY + bbT / 2 + 1))} мм: опоры подшипников стоят у колёс, мотор с шестернями (${Math.round(stageW)} мм) между ними`, 'body.width');
   }
-  const fwd = addSideDrive(ctx, s, { ax: rearX, az: R, baseZ: zTop, side: 1, yFace: -1.2 - gwDrive / 2, tag: '', forward: 1, fitBetween: [-bbY + bbT / 2 + 2, bbY - bbT / 2 - 2] });
+  const fwd = addSideDrive(ctx, s, { ax: rearX, az: RR, baseZ: zTop, side: 1, yFace: -1.2 - gwDrive / 2, tag: '', forward: 1, fitBetween: [-bbY + bbT / 2 + 2, bbY - bbT / 2 - 2] });
   const bbId = printPart(ctx, 'bearing-block', 'Опора подшипника', 'drive', bb.node, { note: 'Печать на боку (профилем на стол): нагрузка от оси вдоль слоёв, без поддержек' });
   let blocks = 0;
   for (const sy of [1, -1] as const) {
@@ -545,8 +559,8 @@ function buildBuggy(ctx: Ctx): void {
   }
   ctx.screw(c.print.screw, t + 8, 2 * blocks);
   ctx.buy('hardware', 'Подшипник', bearingLabel(b), blocks, undefined, 'в опорах оси');
-  const axleLen = 2 * htR + g.w - 6;
-  addAxleRod(ctx, 'rear', rearX, R, axleLen, c.drive.axleD);
+  const axleLen = 2 * htR + gR.w - 6;
+  addAxleRod(ctx, 'rear', rearX, RR, axleLen, c.drive.axleD);
   if (c.drive.axle === 'diff') ctx.warn('info', 'Для багги на плите используется сплошная ось (spool); дифференциал доступен в мостах трака/краулера');
 
   // ---- front steering: beam + knuckles + one-piece tie rod (bridge servo) or split links (plate servo)
@@ -805,7 +819,8 @@ function buildSolidAxle(ctx: Ctx): void {
   const { bevelM, bevelFace } = gearSizes(c);
   const ringR = gearOuterR(bevelM, d.ring);
   const wi = ht - g.w / 2;
-  const htR = trackOf(c, true) / 2; const wiR = htR - g.w / 2; // rear axle
+  const gwR = wheelGeom(wheelsOf(c, true)).w; // the rear tyres may be wider (wheels.wRear)
+  const htR = trackOf(c, true) / 2; const wiR = htR - gwR / 2; // rear axle
   const t = c.body.thickness;
   const railT = 3;
   const railH = Math.max(16, Math.min(26, wb * 0.08));
@@ -832,7 +847,7 @@ function buildSolidAxle(ctx: Ctx): void {
   // C-hub gap: the knuckle arm clears the tube end, the joint fits between the kingpin bosses
   const gapF = Math.max(2 * rt + 10, jointR ? 2 * (jointR + 0.8) + 10.6 : 0);
   const stubEnd = ht + g.w / 2 + (c.wheels.hub === 'bearing' ? 7 : -1);
-  const stubEndR = htR + g.w / 2 + (c.wheels.hub === 'bearing' ? 7 : -1);
+  const stubEndR = htR + gwR / 2 + (c.wheels.hub === 'bearing' ? 7 : -1);
   // the tie rod rides on the knuckle arms just above the tube: the rails and
   // the leaf packs have to pass over it
   const armZ = Math.max(gapF / 2 - 2.5, rt + 2.5);
@@ -1769,15 +1784,17 @@ export function buildAssembly(cfg: Config): Assembly {
     ctx.warn('error', `Ошибка построения: ${(e as Error).message}`);
   }
   // stats
-  const R = cfg.type === 'tank' ? sprocketPitchR(cfg.tracks.sprocketTeeth, cfg.tracks.pitch) + cfg.tracks.linkThickness : cfg.wheels.d / 2;
+  // speed from the driven wheels (the rear ones unless front-wheel drive)
+  const rearW = wheelsOf(cfg, true).wheels;
+  const R = cfg.type === 'tank' ? sprocketPitchR(cfg.tracks.sprocketTeeth, cfg.tracks.pitch) + cfg.tracks.linkThickness : (cfg.drive.layout === 'fwd' ? cfg.wheels.d : rearW.d) / 2;
   const rpm = motorRpm(cfg);
   // typical load takes ~20 % off the no-load rpm
   // gear motors list rpm at the gearbox output; others at the motor shaft
   const wheelRpm = cfg.motor.gearbox ? rpm : rpm / Math.max(ctx.stats.gearRatio, 0.01);
   ctx.stats.topSpeedKmh = Math.round(((0.8 * wheelRpm) * 2 * Math.PI * R * 60) / 1e6 * 10) / 10;
   if (cfg.steering.kind === 'servo') ctx.stats.turnRadius = Math.round(cfg.body.wheelbase / Math.tan((cfg.steering.maxAngle * Math.PI) / 180) + cfg.body.track / 2);
-  const W = cfg.type === 'tank' ? cfg.body.track + cfg.tracks.width : Math.max(trackOf(cfg, false), trackOf(cfg, true)) + cfg.wheels.w;
-  const L = Math.max(cfg.body.length + (cfg.body.bumpers ? 30 : 0), cfg.body.wheelbase + (cfg.type === 'tank' ? 2 * R : cfg.wheels.d));
+  const W = cfg.type === 'tank' ? cfg.body.track + cfg.tracks.width : Math.max(trackOf(cfg, false) + cfg.wheels.w, trackOf(cfg, true) + rearW.w);
+  const L = Math.max(cfg.body.length + (cfg.body.bumpers ? 30 : 0), cfg.body.wheelbase + (cfg.type === 'tank' ? 2 * R : (cfg.wheels.d + rearW.d) / 2));
   // height needs the meshes: the worker replaces this with the measured box
   ctx.stats.overall = [Math.round(L), Math.round(W), 0];
   ctx.buy('material', `Филамент ${cfg.print.material}`, 'см. объём деталей', 1, 'катушка');

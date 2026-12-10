@@ -86,6 +86,9 @@ export interface Config {
   wheels: {
     d: number;
     w: number;
+    /** rear axle tyre diameter / width; 0 = as the front (see `wheelsOf`) */
+    dRear: number;
+    wRear: number;
     rim: 'spoke5' | 'dish' | 'beadlock' | 'mesh';
     tread: 'knobby' | 'slick' | 'crawler' | 'chevron';
     /** rim diameter / tyre diameter */
@@ -232,6 +235,9 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   const w = c.wheels;
   w.d = clamp(w.d, 30, 250);
   w.w = clamp(w.w, 8, 120);
+  // 0 = the rear wheels match the front ones (see wheelsOf); junk is that 0
+  w.dRear = typeof w.dRear === 'number' && w.dRear > 0 ? clamp(w.dRear, 30, 250) : 0;
+  w.wRear = typeof w.wRear === 'number' && w.wRear > 0 ? clamp(w.wRear, 8, 120) : 0;
   w.rimRatio = clamp(w.rimRatio, 0.4, 0.9);
   w.bearingCustom = normalizeBearingCustom(w.bearingCustom);
 
@@ -317,6 +323,18 @@ export function gearSizes(c: Config): { spurW: number; bevelM: number; bevelFace
     bevelM,
     bevelFace: d.bevelFace > 0 ? d.bevelFace : Math.max(4, bevelM * 6),
   };
+}
+
+/**
+ * The config as seen by one axle's wheels: the rear axle takes `wheels.dRear` / `wRear` when set.
+ * A bigger rear diameter only on the buggy (trucks and crawlers keep one wheel height for their
+ * suspension, 4×4 and skid drives would scrub); a different rear width everywhere but skid and tank.
+ */
+export function wheelsOf(c: Config, rear: boolean): Config {
+  if (!rear || c.type === 'skid' || c.type === 'tank') return c;
+  const d = c.wheels.dRear > 0 && c.type === 'buggy' ? c.wheels.dRear : c.wheels.d;
+  const w = c.wheels.wRear > 0 ? c.wheels.wRear : c.wheels.w;
+  return d === c.wheels.d && w === c.wheels.w ? c : { ...c, wheels: { ...c.wheels, d, w } };
 }
 
 /** Track of the rear axle (x < 0) or the front one; skid and tank keep one track. */
