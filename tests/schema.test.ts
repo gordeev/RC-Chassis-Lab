@@ -63,3 +63,11 @@ describe('catalog spec merge', () => {
     expect(crawler.battery.d).toBeGreaterThan(10);
   });
 });
+
+describe('file names', () => {
+  it('transliterates Cyrillic model names', async () => {
+    const { ident } = await import('../src/export/format');
+    expect(ident('Скид-стир 4×4')).toBe('skid_stir_4_4');
+    expect(ident('Краулер 4×4')).toBe('krauler_4_4');
+  });
+});

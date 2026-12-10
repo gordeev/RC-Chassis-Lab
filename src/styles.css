@@ -375,7 +375,9 @@ input[type='color'] { width: 44px; height: 28px; padding: 2px; border: 1px solid
   .top { flex-wrap: wrap; gap: 10px; }
   .types { order: 3; flex-basis: 100%; }
   .actions { margin-left: auto; }
-  .stage { height: 62vh; min-height: 380px; }
+  .stage { order: 2; height: 62vh; min-height: 380px; }
+  .params { order: 3; }
+  .side { order: 4; }
   .params, .side { overflow: visible; border: 0; }
   .card { top: auto; bottom: 90px; right: 10px; width: min(280px, calc(100% - 20px)); }
   .tools { flex-wrap: wrap; }
