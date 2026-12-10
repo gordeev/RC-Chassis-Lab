@@ -1,4 +1,5 @@
-import type { Assembly, PartDef } from '../assembly/types';
+import type { SteerLimit } from '../assembly/check';
+import type { Assembly, PartDef, Warning } from '../assembly/types';
 import type { ExportKind } from '../export/files';
 import type { Config } from '../model/config';
 
@@ -16,6 +17,24 @@ export interface MeshPayload {
   indices: Uint32Array;
 }
 
+/** Shared volume of two parts, vehicle frame. */
+export interface ClashPayload {
+  a: string;
+  b: string;
+  volume: number;
+  positions: Float32Array;
+  indices: Uint32Array;
+}
+
+export interface ChecksPayload {
+  clashes: ClashPayload[];
+  steer: SteerLimit | null;
+  ground: { z: number; part: string } | null;
+  warnings: Warning[];
+  passed: string[];
+  ms: number;
+}
+
 export type ToWorker =
   | { type: 'build'; seq: number; cfg: Config }
   | { type: 'export'; seq: number; cfg: Config; what: ExportKind; partId?: string };
@@ -24,5 +43,6 @@ export type FromWorker =
   | { type: 'ready' }
   | { type: 'progress'; seq: number; done: number; total: number }
   | { type: 'result'; seq: number; parts: PartMeta[]; meshes: MeshPayload[]; asm: Omit<Assembly, 'parts'>; ms: number }
+  | ({ type: 'checks'; seq: number } & ChecksPayload)
   | { type: 'file'; seq: number; name: string; mime: string; data: Uint8Array }
   | { type: 'error'; seq: number; message: string };

@@ -1,5 +1,6 @@
 import type { Config } from '../model/config';
 import type { BoardSpec } from '../model/catalog/types';
+import { paramLimits, type Limit } from '../model/limits';
 import { BOARD_CATALOG, SECTIONS, getPath, type Field, type Section } from '../model/schema';
 import { fmtNum, h, svgEl } from './dom';
 import { icon } from './icons';
@@ -13,7 +14,7 @@ export interface PanelHandlers {
 interface Bound {
   field: Field;
   row: HTMLElement;
-  sync(c: Config): void;
+  sync(c: Config, lim: Record<string, Limit>): void;
 }
 
 const OPEN_DEFAULT = new Set(['dims', 'wheels', 'tracks', 'drive']);
@@ -48,11 +49,12 @@ export class ParamPanel {
   }
 
   sync(c: Config) {
+    const lim = paramLimits(c);
     for (const { s, el } of this.sections) el.hidden = s.show ? !s.show(c) : false;
     for (const b of this.bound) {
       const vis = 'show' in b.field && b.field.show ? b.field.show(c) : true;
       b.row.hidden = !vis;
-      if (vis) b.sync(c);
+      if (vis) b.sync(c, lim);
     }
   }
 
@@ -93,18 +95,34 @@ export class ParamPanel {
       if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
     });
     const setFill = () => range.style.setProperty('--fill', `${((+range.value - f.min) / (f.max - f.min)) * 100}%`);
+    const why = h('p', { class: 'why', hidden: true });
     const row = h('div', { class: compact ? 'row row-compact' : 'row', title: f.hint ?? '' },
       h('label', { for: id }, f.label, f.hint && !compact ? h('span', { class: 'hint', title: f.hint }, '?') : null),
       h('div', { class: 'num' }, input, f.unit ? h('span', { class: 'unit' }, f.unit) : null),
-      compact ? null : range);
+      compact ? null : range,
+      why);
+    const pct = (v: number) => `${Math.min(100, Math.max(0, ((v - f.min) / (f.max - f.min)) * 100))}%`;
     this.bound.push({
       field: f,
       row,
-      sync: (c) => {
+      sync: (c, lim) => {
         const v = Number(getPath(c, f.path) ?? 0);
         if (document.activeElement !== input) input.value = fmtNum(v, f.step);
         if (document.activeElement !== range) range.value = String(v);
         setFill();
+        // forbidden zones from the rest of the configuration
+        const l = lim[f.path];
+        range.style.setProperty('--lo', l?.min !== undefined ? pct(l.min) : '0%');
+        range.style.setProperty('--hi', l?.max !== undefined ? pct(l.max) : '100%');
+        const bad = l ? (l.min !== undefined && v < l.min - 1e-9 ? l.whyMin : l.max !== undefined && v > l.max + 1e-9 ? l.whyMax : undefined) : undefined;
+        row.classList.toggle('bad', !!bad);
+        why.hidden = !bad;
+        if (bad && l) {
+          const range2 = l.min !== undefined && v < l.min ? `не меньше ${fmtNum(l.min, f.step)}` : `не больше ${fmtNum(l.max!, f.step)}`;
+          why.textContent = `${bad} — ${range2}${f.unit ? ' ' + f.unit : ''}`;
+        }
+        const tip = [l?.min !== undefined ? `от ${fmtNum(l.min, f.step)}: ${l.whyMin}` : '', l?.max !== undefined ? `до ${fmtNum(l.max, f.step)}: ${l.whyMax}` : ''].filter(Boolean).join('\n');
+        range.title = tip;
       },
     });
     return row;

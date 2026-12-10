@@ -1,12 +1,14 @@
 /// <reference lib="webworker" />
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
 import { buildAssembly } from '../assembly/build';
+import { checkAssembly } from '../assembly/check';
+import { makeCheckOps } from '../cad/checkOps';
 import type { Assembly } from '../assembly/types';
 import { hashNode } from '../cad/csg';
 import { ManifoldEvaluator, QUALITY_EXPORT, QUALITY_PREVIEW, loadManifold, type MeshData } from '../cad/evalManifold';
 import { exportFile } from '../export/files';
 import type { Config } from '../model/config';
-import type { FromWorker, MeshPayload, PartMeta, ToWorker } from './protocol';
+import type { ClashPayload, FromWorker, MeshPayload, PartMeta, ToWorker } from './protocol';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 const post = (m: FromWorker, transfer: Transferable[] = []) => ctx.postMessage(m, transfer);
@@ -92,6 +94,24 @@ function measure(asm: Assembly, meshes: Map<string, MeshData>): void {
 }
 
 let latestBuild = 0;
+let checkEv: ManifoldEvaluator | null = null;
+
+/** Clashes, steering sweep and belly clearance; runs after the preview is on screen. */
+async function runChecks(seq: number, cfg: Config, asm: Assembly, meshes: Map<string, MeshData>) {
+  await new Promise((r) => setTimeout(r, 0));
+  if (seq !== latestBuild) return;
+  const t0 = performance.now();
+  checkEv ??= await evaluator('preview');
+  const res = checkAssembly(asm, makeCheckOps(checkEv, asm, meshes), { clearance: cfg.body.clearance, maxAngle: cfg.steering.kind === 'servo' ? cfg.steering.maxAngle : null });
+  const clashes: ClashPayload[] = [];
+  const transfer: Transferable[] = [];
+  for (const c of res.clashes) {
+    if (!c.mesh) continue;
+    clashes.push({ a: c.a, b: c.b, volume: c.volume, positions: c.mesh.positions, indices: c.mesh.indices });
+    transfer.push(c.mesh.positions.buffer, c.mesh.indices.buffer);
+  }
+  post({ type: 'checks', seq, clashes, steer: res.steer, ground: res.ground, warnings: res.warnings, passed: res.passed, ms: Math.round(performance.now() - t0) }, transfer);
+}
 
 async function handleBuild(seq: number, cfg: Config) {
   latestBuild = seq;
@@ -120,6 +140,7 @@ async function handleBuild(seq: number, cfg: Config) {
   const { parts: _p, ...rest } = asm;
   void _p;
   post({ type: 'result', seq, parts, meshes: payload, asm: rest, ms: Math.round(performance.now() - t0) }, transfer);
+  await runChecks(seq, cfg, asm, meshes);
 }
 
 async function handleExport(seq: number, cfg: Config, what: ToWorker & { type: 'export' }) {

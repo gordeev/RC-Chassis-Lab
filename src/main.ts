@@ -39,6 +39,7 @@ const undoStack: Config[] = [];
 const redoStack: Config[] = [];
 let dragging = false;
 let last: BuildView | null = null;
+let resultSeq = 0;
 let selected: string | null = null;
 
 // ------------------------------------------------------------------ DOM shell
@@ -169,8 +170,10 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
       empty.hidden = true;
       const counts = new Map<string, number>();
       for (const i of m.asm.instances) counts.set(i.part, (counts.get(i.part) ?? 0) + 1);
-      last = { parts: m.parts, counts, bom: m.asm.bom, warnings: m.asm.warnings, stats: m.asm.stats };
+      last = { parts: m.parts, counts, bom: m.asm.bom, warnings: m.asm.warnings, stats: m.asm.stats, checks: null };
+      resultSeq = m.seq;
       viewer.setAssembly(m.parts, m.meshes, m.asm.instances, m.asm.dims);
+      viewer.markClashesStale();
       sidePanels.render(last, cfg);
       statsStrip(stats, last, cfg);
       if (selected && !m.parts.some((p) => p.id === selected)) select(null);
@@ -180,6 +183,19 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
         pending = false;
         build();
       } else busy.classList.remove('on');
+      break;
+    }
+    case 'checks': {
+      if (m.seq !== resultSeq || !last) break;
+      const { type: _t, seq: _s, ...checks } = m;
+      void _t;
+      void _s;
+      last.checks = checks;
+      viewer.setClashes(checks.clashes);
+      sidePanels.render(last, cfg);
+      statsStrip(stats, last, cfg);
+      const errs = checks.warnings.filter((w) => w.level === 'error').length;
+      if (errs) status.textContent = `${last.parts.length} деталей · проблем: ${errs}`;
       break;
     }
     case 'file':

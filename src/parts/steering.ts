@@ -40,7 +40,7 @@ export function knuckle(g: KnuckleGeom, o: { axleD: number; tol: number; kingpin
 }
 
 /** Front beam for plate chassis: bar along Y with C-hub forks at both ends, mounting pad down to the plate. */
-export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; padDown: number; padL: number; tol: number; m: number; kingpinM: number }): { node: S3; holes: [number, number][] } {
+export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; padDown: number; padL: number; padX?: number; tol: number; m: number; kingpinM: number }): { node: S3; holes: [number, number][] } {
   const barH = o.gap + 2 * o.tab;
   const barW = 10;
   // the knuckle (body + arm root) swings within `swing` of the kingpin between the forks
@@ -53,11 +53,13 @@ export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; 
       forks.push(move(cyl(o.r + 1, o.tab, { center: true }), 0, s * o.kp, z));
     }
   }
-  const pad = move(box(o.padL, 2 * o.kp * 0.55, 4, 'xy'), 0, 0, -barH / 2 - o.padDown);
+  // the pad may sit ahead of the bar (padX) to leave room for the servo behind it
+  const px = o.padX ?? 0;
+  const pad = move(box(o.padL, 2 * o.kp * 0.55, 4, 'xy'), px, 0, -barH / 2 - o.padDown);
   const post = move(box(barW, 2 * o.kp * 0.4, o.padDown + 1, 'xy'), 0, 0, -barH / 2 - o.padDown);
-  const holes: [number, number][] = [[-o.padL / 2 + 5, -o.kp * 0.35], [-o.padL / 2 + 5, o.kp * 0.35], [o.padL / 2 - 5, -o.kp * 0.35], [o.padL / 2 - 5, o.kp * 0.35]];
+  const holes: [number, number][] = [[px - o.padL / 2 + 5, -o.kp * 0.35], [px - o.padL / 2 + 5, o.kp * 0.35], [px + o.padL / 2 - 5, -o.kp * 0.35], [px + o.padL / 2 - 5, o.kp * 0.35]];
   const node = diff(
-    union(bar, ...forks, o.padDown > 0 ? union(pad, post) : move(box(o.padL, 2 * o.kp * 0.55, 4, 'xy'), 0, 0, -barH / 2)),
+    union(bar, ...forks, o.padDown > 0 ? union(pad, post) : move(box(o.padL, 2 * o.kp * 0.55, 4, 'xy'), px, 0, -barH / 2)),
     ...[-1, 1].map((s) => move(holeZ(screwSpec(o.kingpinM).clearance + o.tol, 200), 0, s * o.kp, 0)),
     // clearance for the knuckle between the forks
     ...[-1, 1].map((s) => move(cyl(swing, o.gap, { center: true }), 0, s * o.kp, 0)),
@@ -67,11 +69,11 @@ export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; 
 }
 
 /** Flat link with two eyes, centre distance `len` along X from the origin. Base z=0. */
-export function link(len: number, o: { eyeR: number; hole: number; t: number; w?: number }): S3 {
+export function link(len: number, o: { eyeR: number; hole: number; t: number; w?: number; hole2?: number }): S3 {
   const w = o.w ?? o.eyeR * 1.3;
   const bar = move(box(len, w, o.t, 'y'), 0, 0, 0);
   const eyes = union(cyl(o.eyeR, o.t), move(cyl(o.eyeR, o.t), len, 0, 0));
-  return diff(union(bar, eyes), holeZ(o.hole), move(holeZ(o.hole), len, 0, 0));
+  return diff(union(bar, eyes), holeZ(o.hole), move(holeZ(o.hole2 ?? o.hole), len, 0, 0));
 }
 
 /** Threaded rod with ball ends (bought), along X from 0 to len. */

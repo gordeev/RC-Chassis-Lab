@@ -71,11 +71,16 @@ export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: 
   const baseL = Math.max(m.d + 16, 30);
   const baseT = 3;
   const plateH = o.axisZ + r + 4;
-  const extraX = o.bearingAt ? Math.abs(o.bearingAt[0]) + (o.bearingD ?? 10) / 2 + 5 : 0;
-  const plateL = Math.max(baseL, extraX * 2);
+  // face plate spans the motor and (if any) the axle bearing, not symmetric about the motor
+  const bx0 = o.bearingAt ? o.bearingAt[0] - (o.bearingD ?? 10) / 2 - 5 : 0;
+  const bx1 = o.bearingAt ? o.bearingAt[0] + (o.bearingD ?? 10) / 2 + 5 : 0;
+  const px0 = Math.min(-baseL / 2, bx0);
+  const px1 = Math.max(baseL / 2, bx1);
+  const plateL = px1 - px0;
+  const pcx = (px0 + px1) / 2;
   const topZ = Math.max(plateH, o.bearingAt ? o.bearingAt[1] + (o.bearingD ?? 10) / 2 + 4 : 0);
   // face plate in XZ (thickness along Y), from y=0 to y=w (gears are on the +Y side)
-  let face: S3 = move(extrude(rect(plateL, topZ, 4), w), 0, topZ / 2, 0);
+  let face: S3 = move(extrude(rect(plateL, topZ, 4), w), pcx, topZ / 2, 0);
   face = rotate(face, 90, 0, 0); // extrusion axis Z -> -Y ; spans y ∈ [-w, 0]
   face = move(face, 0, w, 0); // y ∈ [0, w]
   const cuts: S3[] = [];
@@ -101,10 +106,10 @@ export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: 
   const cradle = move(box(m.d + 2 * w, depth, cradleH, 'x'), 0, -depth, 0);
   const canCut = move(rotate(extrude(flattedCircle(m.d + 2 * o.tol, (m.flat || m.d) + 2 * o.tol, true), depth + 2), 90, 0, 0), 0, 1, o.axisZ);
   const canCutTop = move(box(m.d + 2 * o.tol, depth + 2, 100, 'x'), 0, -depth - 1, o.axisZ);
-  const base = move(box(plateL, depth + w + 8, baseT, 'x'), 0, -depth - 8, 0);
+  const base = move(box(plateL, depth + w + 8, baseT, 'x'), pcx, -depth - 8, 0);
   const holes: [number, number][] = [
-    [-plateL / 2 + 5, -depth - 4],
-    [plateL / 2 - 5, -depth - 4],
+    [px0 + 5, -depth - 4],
+    [px1 - 5, -depth - 4],
   ];
   let node = union(face, cradle, base);
   node = diff(node, canCut, canCutTop, ...cuts, ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)), move(zipTieSlots(m.d + 2 * w + 3), 0, -depth / 2, 0));

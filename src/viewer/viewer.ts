@@ -31,6 +31,9 @@ export class Viewer {
   readonly controls: OrbitControls;
   private readonly root = new THREE.Group(); // Z-up vehicle frame -> Y-up world
   private readonly dimGroup = new THREE.Group();
+  private readonly clashGroup = new THREE.Group();
+  private clashMat = new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.85, depthTest: false });
+  private clashParts = new Set<string>();
   private parts = new Map<string, PartView>();
   private mats = new Map<string, THREE.MeshPhysicalMaterial>();
   private edgeMat = new THREE.LineBasicMaterial({ color: 0x0b0d10, transparent: true, opacity: 0.35 });
@@ -104,6 +107,7 @@ export class Viewer {
     this.root.rotation.x = -Math.PI / 2;
     this.scene.add(this.root);
     this.root.add(this.dimGroup);
+    this.root.add(this.clashGroup);
 
     const ro = new ResizeObserver(() => this.resize());
     ro.observe(host);
@@ -298,10 +302,38 @@ export class Viewer {
     this.dimGroup.visible = this.opts.dims;
   }
 
+  /** Geometry changed: the shown clashes are from the previous build until new ones arrive. */
+  markClashesStale() {
+    this.clashMat.opacity = 0.3;
+  }
+
+  /** Red volumes where parts overlap (assembled pose only); the parts get a red tint. */
+  setClashes(list: { a: string; b: string; positions: Float32Array; indices: Uint32Array }[]) {
+    for (const c of [...this.clashGroup.children]) {
+      (c as THREE.Mesh).geometry.dispose();
+      this.clashGroup.remove(c);
+    }
+    this.clashParts = new Set(list.flatMap((c) => [c.a, c.b]));
+    this.clashMat.opacity = 0.85;
+    for (const c of list) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(c.positions, 3));
+      g.setIndex(new THREE.BufferAttribute(c.indices, 1));
+      const mesh = new THREE.Mesh(g, this.clashMat);
+      mesh.renderOrder = 10;
+      this.clashGroup.add(mesh);
+    }
+    this.clashGroup.visible = this.opts.explode === 0;
+    this.refreshHighlight();
+  }
+
   setOptions(o: Partial<ViewOptions>) {
     const prevEdges = this.opts.edges;
     this.opts = { ...this.opts, ...o };
-    if (o.explode !== undefined) this.applyTransforms();
+    if (o.explode !== undefined) {
+      this.applyTransforms();
+      this.clashGroup.visible = this.opts.explode === 0;
+    }
     if (prevEdges !== this.opts.edges || o.showBought !== undefined || o.xray !== undefined || o.dims !== undefined || o.edges !== undefined) this.applyVisibility();
     this.labels.domElement.style.display = this.opts.dims ? '' : 'none';
   }
@@ -402,10 +434,11 @@ export class Viewer {
     for (const v of this.parts.values()) {
       const base = this.material(v.meta.finish);
       const on = v.meta.id === this.selected || v.meta.id === this.hovered;
-      if (on) {
+      const bad = this.clashParts.has(v.meta.id);
+      if (on || bad) {
         const m = base.clone();
-        m.emissive = new THREE.Color(v.meta.id === this.selected ? 0x3d8bff : 0x2a5db0);
-        m.emissiveIntensity = v.meta.id === this.selected ? 0.55 : 0.3;
+        m.emissive = new THREE.Color(on ? (v.meta.id === this.selected ? 0x3d8bff : 0x2a5db0) : 0x8a1810);
+        m.emissiveIntensity = on ? (v.meta.id === this.selected ? 0.55 : 0.3) : 0.45;
         m.transparent = false;
         m.opacity = 1;
         m.depthWrite = true;

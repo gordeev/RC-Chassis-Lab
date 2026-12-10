@@ -106,17 +106,23 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
   const deckL = Math.max(deck.l + 8, 40);
   const deckW = Math.max(deck.w + 8, 30);
   const span = x1 - x0;
-  const sideBySide = holderL + deckL + 8 <= span;
-  const bx = sideBySide ? x0 + holderL / 2 : (x0 + x1) / 2;
-  if (holderW > maxW) ctx.warn('warn', `Аккумулятор (${Math.round(holderW)} мм) шире посадочного места (${Math.round(maxW)} мм) — увеличьте ширину шасси или выберите другой формат`);
-  if (holderL > span + 10) ctx.warn('warn', `Аккумулятор (${Math.round(holderL)} мм) не помещается по длине между узлами (${Math.round(span)} мм) — увеличьте длину/базу`);
+  // lengthwise if it fits, else across the chassis if that fits
+  const across = holderL > span && holderW <= span && holderL <= maxW;
+  const lx = across ? holderW : holderL;
+  const ly = across ? holderL : holderW;
+  const sideBySide = lx + deckL + 8 <= span;
+  const bx = sideBySide ? x0 + lx / 2 : (x0 + x1) / 2;
+  if (ly > maxW) ctx.warn('error', `Аккумулятор (${Math.round(ly)} мм) шире посадочного места (${Math.round(maxW)} мм) — увеличьте ширину шасси или выберите другой формат`);
+  // x0/x1 already keep a few mm from the neighbours: allow that much overhang (real overlaps show as clashes)
+  if (lx > span + 8) ctx.warn('error', `Аккумулятор (${Math.round(Math.min(holderL, holderW))}×${Math.round(Math.max(holderL, holderW))} мм) не помещается между узлами (${Math.round(span)} мм свободно) — увеличьте длину/базу или возьмите меньше`);
   const hid = printPart(ctx, 'battery-holder', b.kind === 'flat' ? 'Ложемент аккумулятора' : `Держатель ${b.series * b.parallel}× ${b.name}`, 'mounts', bh.node, { note: 'Крепление стяжкой-липучкой через прорези' });
-  ctx.place(hid, T().move(bx, 0, z), [0, 0, 1]);
-  for (const [hx, hy] of bh.baseHoles) s.holes.push({ x: bx + hx, y: hy, m: c.print.screw });
-  s.keepouts.push({ x: bx, y: 0, w: holderL, h: holderW });
+  const turn = across ? 90 : 0;
+  ctx.place(hid, T().rot(0, 0, turn).move(bx, 0, z), [0, 0, 1]);
+  for (const [hx, hy] of bh.baseHoles) s.holes.push(across ? { x: bx - hy, y: hx, m: c.print.screw } : { x: bx + hx, y: hy, m: c.print.screw });
+  s.keepouts.push({ x: bx, y: 0, w: lx, h: ly });
   ctx.screw(c.print.screw, c.body.thickness + 3 + 4, bh.baseHoles.length);
   const bm = buyPart(ctx, 'battery', b.kind === 'flat' ? b.name : `${b.series}S${b.parallel}P ${b.name}`, 'electronics', batteryMock(b), 'battery');
-  ctx.place(bm, T().move(bx, 0, z + bh.floor + (b.kind === 'cyl' ? 0.2 : 0)), [0, 0, 1.6]);
+  ctx.place(bm, T().rot(0, 0, turn).move(bx, 0, z + bh.floor + (b.kind === 'cyl' ? 0.2 : 0)), [0, 0, 1.6]);
   const volts = b.kind === 'cyl' ? b.series * b.voltage : b.voltage;
   const cap = b.kind === 'cyl' ? b.parallel * b.capacity : b.capacity;
   ctx.buy('electronics', 'Аккумулятор', b.kind === 'cyl' ? `${b.series}S${b.parallel}P ${b.name} (${volts.toFixed(1)} В, ${cap} мА·ч)` : `${b.name} (${volts.toFixed(1)} В)`, b.kind === 'cyl' ? b.series * b.parallel : 1, b.kind === 'cyl' ? 'шт. ячеек' : undefined);
@@ -124,14 +130,23 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
   ctx.buy('material', 'Ремешок-липучка', '10×200 мм', 1);
 
   if (c.boards.length === 0) return;
-  const posts: [number, number][] = [[-deckL / 2 + 4, -deckW / 2 + 4], [deckL / 2 - 4, -deckW / 2 + 4], [deckL / 2 - 4, deckW / 2 - 4], [-deckL / 2 + 4, deckW / 2 - 4]];
-  const deckNode = electronicsDeck(deck.slots, { l: deck.l, w: deck.w, tol: c.print.tol, screw: c.print.screw, posts });
+  // stacked over the battery: the deck overhangs the holder so the posts stand clear of it
+  let dl = deck.l;
+  let dw = deck.w;
+  if (!sideBySide) {
+    if (span >= lx + 20 || maxW < ly + 20) dl = Math.max(dl, lx + 12);
+    else dw = Math.max(dw, ly + 12);
+  }
+  const pL = Math.max(dl + 8, 40);
+  const pW = Math.max(dw + 8, 30);
+  const posts: [number, number][] = [[-pL / 2 + 4, -pW / 2 + 4], [pL / 2 - 4, -pW / 2 + 4], [pL / 2 - 4, pW / 2 - 4], [-pL / 2 + 4, pW / 2 - 4]];
+  const deckNode = electronicsDeck(deck.slots, { l: dl, w: dw, tol: c.print.tol, screw: c.print.screw, posts });
   const did = printPart(ctx, 'electronics-deck', 'Площадка электроники', 'electronics', deckNode, { note: 'Платы на стойках/клипсах, кабели через прорези' });
   let dx: number;
   let dz: number;
   let postH: number;
   if (sideBySide) {
-    dx = x0 + holderL + 8 + deckL / 2;
+    dx = x0 + lx + 8 + deckL / 2;
     postH = 6;
   } else {
     dx = bx;
@@ -212,7 +227,7 @@ function freeIntervals(lo: number, hi: number, busy: [number, number][]): [numbe
  * side `side` (gears outboard toward the wheel). Mount base sits on z = baseZ.
  * Returns the motor zone along X for payload planning.
  */
-function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: number; side: 1 | -1; yFace: number; tag: string; forward: 1 | -1 }): { x0: number; x1: number; ratio: number } {
+function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: number; side: 1 | -1; yFace: number; tag: string; forward: 1 | -1 }): { x0: number; x1: number; yMin: number; yMax: number; ratio: number } {
   const c = ctx.cfg;
   const m = c.motor;
   const d = c.drive;
@@ -276,7 +291,69 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
   s.extraCuts.push(move(box(ro * 2 + 6, gw + 5, 400, 'xy'), o.ax, gy + (o.side * gw) / 2, -200));
   if (o.az - ro < 4) ctx.warn('error', `Ведомая шестерня (Ø${(2 * ro).toFixed(0)}) почти касается земли — уменьшите число зубьев/модуль или увеличьте колёса`);
   ctx.buy('electronics', 'Мотор', motorSpecLine(c), 1);
-  return { x0: Math.min(o.ax, mx) - r - 8, x1: Math.max(o.ax, mx) + r + 8, ratio: d.spur / d.pinion };
+  // footprint of mount + motor + gears (payload planning, neighbouring parts)
+  const half = Math.max(Math.max(m.d + 16, 30) / 2, r);
+  const back = wall + Math.max(m.len + 4, Math.min(m.len * 0.75, 40) + 8);
+  const far = o.yFace + o.side * (1.2 + gw + 1);
+  const near = o.yFace - o.side * back;
+  return {
+    x0: Math.min(mx - half, o.ax - ro) - 3,
+    x1: Math.max(mx + half, o.ax + ro) + 3,
+    yMin: Math.min(far, near),
+    yMax: Math.max(far, near),
+    ratio: d.spur / d.pinion,
+  };
+}
+
+/**
+ * Cradle under a TT gear motor placed with `mtf`: finds where the gearbox
+ * really is (any orientation), seats it in a pocket and bolts to the surface at zTop.
+ * Returns the x-range taken by gearbox + can.
+ */
+function addTTCradle(ctx: Ctx, s: Surface, mtf: Tf, zTop: number): { x0: number; x1: number } {
+  const c = ctx.cfg;
+  const m = c.motor;
+  const gb = m.gearbox!;
+  const tol = c.print.tol;
+  const corners = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => {
+    const out: number[][] = [];
+    for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) out.push(mtf.point([x, y, z]));
+    return out;
+  };
+  const gbPts = corners(-gb.h / 2, gb.h / 2, -gb.w / 2, gb.w / 2, m.len, m.len + gb.len);
+  const allPts = [...gbPts, ...corners(-m.d / 2, m.d / 2, -m.d / 2, m.d / 2, 0, m.len)];
+  const ext = (pts: number[][], k: number) => [Math.min(...pts.map((p) => p[k])), Math.max(...pts.map((p) => p[k]))];
+  const [gx0, gx1] = ext(gbPts, 0);
+  const [gy0, gy1] = ext(gbPts, 1);
+  const [gz0] = ext(gbPts, 2);
+  const [ax0, ax1] = ext(allPts, 0);
+  const canPts = corners(-m.d / 2, m.d / 2, -m.d / 2, m.d / 2, 0, m.len);
+  const [cx0, cx1] = ext(canPts, 0);
+  const [cz0] = ext(canPts, 2);
+  const L = gx1 - gx0;
+  const Wc = gy1 - gy0;
+  // floor under the gearbox if there is room, else the gearbox rests on the plate between the walls
+  const cradleH = gz0 - zTop >= 2 ? gz0 - zTop : Math.max(0, gz0 - zTop - 0.3);
+  const ox = gx0 - 5; // cradle start (vehicle x)
+  // modelled with the can on the low-x end; turned 180° when the can points to +x
+  const canPlus = cx0 + cx1 > gx0 + gx1;
+  const toLocal = (x: number) => (canPlus ? ox + L + 10 - x : x - ox);
+  const canL0 = Math.min(toLocal(cx0), toLocal(cx1));
+  const cradle = diff(
+    union(box(L + 10, Wc + 8, cradleH + 6, 'y'), move(box(L + 24, Wc + 8, 3, 'y'), -7, 0, 0)),
+    move(box(L + 1, Wc + 2 * tol, 40, 'y'), 4.5, 0, cradleH >= 2 ? cradleH : -1),
+    // the motor can hangs off one end of the gearbox
+    move(box(cx1 - cx0 + 1, m.d + 2 * tol + 1, 60, 'y'), canL0 - 0.5, 0, Math.max(-1, cz0 - zTop - 0.3)),
+    move(rotate(cyl(1.6, 40, { center: true }), 90, 0, 0), L * 0.55, 0, cradleH + 3),
+    ...[-6, L + 12].map((hx) => move(cyl((screwSpec(c.print.screw).clearance + tol) / 2, 20, { center: true }), hx, 0, 0)),
+  );
+  const cid = printPart(ctx, 'tt-cradle', 'Ложемент мотор-редуктора', 'mounts', cradle, { note: 'Мотор фиксируется винтом M3 сквозь корпус редуктора' });
+  const cy = (gy0 + gy1) / 2;
+  ctx.place(cid, canPlus ? T().rot(0, 0, 180).move(ox + L + 10, cy, zTop) : T().move(ox, cy, zTop), [0, 0, 0.6]);
+  for (const hx of [-6, L + 12]) s.holes.push({ x: canPlus ? ox + L + 10 - hx : ox + hx, y: cy, m: c.print.screw });
+  s.keepouts.push({ x: (ax0 + ax1) / 2, y: cy, w: ax1 - ax0 + 16, h: Wc + 12 });
+  ctx.screw(3, Wc + 12, 1, 'фиксация TT');
+  return { x0: Math.min(ax0, ox - 7), x1: Math.max(ax1, ox + L + 17) };
 }
 
 // ------------------------------------------------------------------ buggy (plate, spool, servo)
@@ -307,21 +384,32 @@ function buildBuggy(ctx: Ctx): void {
   const plateW = c.body.width;
   const wi = ht - g.w / 2; // wheel inner face
 
-  // ---- rear drive
-  const yFace = Math.min(plateW / 2 - 2, wi - Math.max(5, c.drive.module * 7) - 4);
-  const fwd = addSideDrive(ctx, s, { ax: rearX, az: R, baseZ: zTop, side: -1, yFace: -yFace, tag: '', forward: 1 });
+  // ---- rear drive: motor + spur stage in the middle of the axle (gears inboard),
+  // bearing blocks near both wheels
+  const gwDrive = Math.max(5, c.drive.module * 7);
+  const fwd = addSideDrive(ctx, s, { ax: rearX, az: R, baseZ: zTop, side: 1, yFace: -1.2 - gwDrive / 2, tag: '', forward: 1 });
   const bb = bearingBlock(b, { h: R - zTop, tol, screw: c.print.screw });
   const bbId = printPart(ctx, 'bearing-block', 'Опора подшипника', 'drive', bb.node);
-  const bbY = Math.min(plateW / 2 - (b.B + 3) / 2 - 1, wi - (b.B + 3) / 2 - 2);
-  ctx.place(bbId, T().move(rearX, bbY, zTop), [0, 0.5, 0.5]);
-  for (const [hx, hy] of bb.holes) s.holes.push({ x: rearX + hx, y: bbY + hy, m: c.print.screw });
-  ctx.screw(c.print.screw, t + 8, 2);
-  ctx.buy('hardware', 'Подшипник', bearingLabel(b), 1, undefined, 'в опоре оси');
+  const bbT = b.B + 3;
+  const bbY = Math.min(plateW / 2 - bbT / 2 - 1, wi - bbT / 2 - 2);
+  let blocks = 0;
+  for (const sy of [1, -1] as const) {
+    // the motor body sits on the right half: skip that block if it would land on the motor mount
+    if (sy < 0 && -bbY + bbT / 2 + 2 > fwd.yMin) {
+      ctx.warn('info', 'Правая опора оси не помещается рядом с мотором: ось держат подшипник моторамы и левая опора');
+      continue;
+    }
+    ctx.place(bbId, T().rot(0, 0, sy > 0 ? 0 : 180).move(rearX, sy * bbY, zTop), [0, sy * 0.5, 0.5]);
+    for (const [hx, hy] of bb.holes) s.holes.push({ x: rearX + sy * hx, y: sy * bbY + sy * hy, m: c.print.screw });
+    blocks++;
+  }
+  ctx.screw(c.print.screw, t + 8, 2 * blocks);
+  ctx.buy('hardware', 'Подшипник', bearingLabel(b), blocks, undefined, 'в опорах оси');
   const axleLen = 2 * ht + g.w - 6;
   addAxleRod(ctx, 'rear', rearX, R, axleLen, c.drive.axleD);
   if (c.drive.axle === 'diff') ctx.warn('info', 'Для багги на плите используется сплошная ось (spool); дифференциал доступен в мостах трака/краулера');
 
-  // ---- front steering: beam + knuckles + tie rod + servo
+  // ---- front steering: beam + knuckles; the servo horn drives each knuckle through its own link
   const kp = wi - 7;
   const stubLen = wi - kp - 1;
   const la = Math.max(14, Math.min(22, wb * 0.09));
@@ -329,7 +417,10 @@ function buildBuggy(ctx: Ctx): void {
   const arm: [number, number] = [-la * Math.cos(alpha), -la * Math.sin(alpha)];
   const kg = { gap, stubLen, arm, armZ: 0 };
   const padDown = R - gap / 2 - tab - zTop;
-  const beam = frontBeam({ kp, gap, tab, r: kingR, padDown, padL: 26, tol, m: c.print.screw, kingpinM: 3 });
+  const padL = 26;
+  // pad ahead of the bar when the nose is long enough: room for the servo behind the beam
+  const padX = Math.max(0, Math.min(7, c.body.length / 2 - frontX - padL / 2 - 3));
+  const beam = frontBeam({ kp, gap, tab, r: kingR, padDown, padL, padX, tol, m: c.print.screw, kingpinM: 3 });
   const beamId = printPart(ctx, 'front-beam', 'Передняя балка (C-хабы)', 'steering', beam.node, { note: 'Печать вверх дном не нужна: опоры под нижние проушины' });
   ctx.place(beamId, T().move(frontX, 0, R), [0, 0, -0.4]);
   for (const [hx, hy] of beam.holes) s.holes.push({ x: frontX + hx, y: hy, m: c.print.screw });
@@ -341,7 +432,7 @@ function buildBuggy(ctx: Ctx): void {
   const kri = ctx.place(krId, T().move(0, 0, -(gap / 2 - 0.3)).move(frontX, -kp, R), [0, -1, 0]);
   ctx.screw(3, gap + 2 * tab + 4, 2, 'шкворни');
   ctx.nut(3, 2);
-  // stub axles = steel screws/rods through knuckle and wheel
+  // stub axles = steel rods through knuckle and wheel
   const stubL = stubLen + g.w + 8;
   const stubId = buyPart(ctx, 'stub-axle', `Полуось Ø${c.drive.axleD}`, 'steering', rodMock(c.drive.axleD, stubL), 'steel');
   const sli = ctx.place(stubId, T().rot(-90, 0, 0).move(frontX, kp - 2, R));
@@ -349,22 +440,19 @@ function buildBuggy(ctx: Ctx): void {
   ctx.steer.push({ label: 'левое', pivot: [frontX, kp, R], axis: [0, 0, 1], members: [kli, sli], wheelAt: { x: frontX, side: 1 } });
   ctx.steer.push({ label: 'правое', pivot: [frontX, -kp, R], axis: [0, 0, 1], members: [kri, sri], wheelAt: { x: frontX, side: -1 } });
   ctx.buy('drivetrain', 'Пруток стальной (полуоси)', `Ø${c.drive.axleD}×${Math.ceil(stubL)} мм`, 2);
-  // tie rod between arm tips
-  const tipL: V3 = [frontX + arm[0], kp + arm[1], R];
-  const tipR: V3 = [frontX + arm[0], -kp - arm[1], R];
-  const tie = alignX(tipR, tipL);
-  const linkId = c.make.links === 'print'
-    ? printPart(ctx, `link-${Math.round(tie.len)}`, `Рулевая тяга ${Math.round(tie.len)} мм`, 'steering', diff(link(tie.len, { eyeR: 4, hole: 3.4, t: 4 }), move(cyl(1.3, 20, { center: true }), tie.len / 2, 0, 0)), { finish: 'accent' })
-    : buyPart(ctx, `link-${Math.round(tie.len)}`, 'Рулевая тяга', 'steering', rodEndMock(tie.len), 'steel');
-  ctx.place(linkId, T().move(0, 0, 2).then(tie.tf), [0, 0, 0.6]);
-  if (c.make.links === 'buy') ctx.buy('drivetrain', 'Тяга M3 с шаровыми наконечниками', `${Math.round(tie.len)} мм`, 1);
-  ctx.screw(3, 12, 2, 'тяга-кулак');
-  // servo: upright behind the tie rod, spline forward, horn → drag link → tie rod centre
+  addSteerWells(ctx, s, frontX, kp, wi, g.w, R);
+
+  // servo upright behind the beam, spline forward. The horn tip sits on the line
+  // of the knuckle arm tips; the body and its mount stay behind that line.
   const sv = c.servo;
   const lift = 3.5;
-  const spl = servoSpline(sv);
-  const servoX = tipL[0] - 14 - spl[0];
-  const splX = servoX - spl[0];
+  const tipX = frontX + arm[0];
+  const baseHalf = (sv.flangeL + 16) / 2;
+  const padBack = frontX + padX - padL / 2;
+  const earFront = (sv.flangeL - sv.bodyL) / 2 + 3; // ears + towers ahead of the body
+  const servoX = Math.min(tipX - 6 - earFront - sv.bodyL / 2, padBack - 2 - baseHalf);
+  const splX = servoX + sv.bodyL / 2 - sv.shaftX;
+  const hornLen = tipX - splX;
   const mountRes = servoMount(sv, { tol, screw: c.print.screw, lift });
   const smId = printPart(ctx, 'servo-mount', `Крепление серво ${sv.name}`, 'steering', mountRes.node);
   ctx.place(smId, T().rot(0, 0, 180).move(servoX, 0, zTop), [0, 0, 0.6]);
@@ -374,44 +462,98 @@ function buildBuggy(ctx: Ctx): void {
   const svId = buyPart(ctx, 'servo', sv.name, 'steering', servoMock(sv), 'servo', `${sv.torque} кг·см`);
   ctx.place(svId, T().rot(0, 0, 180).move(servoX, 0, zTop + lift), [0, 0, 1.2]);
   ctx.buy('electronics', 'Сервопривод', `${sv.name}, ${sv.torque} кг·см, ${sv.bodyL}×${sv.bodyW} мм`, 1);
-  const hornLen = Math.min(18, Math.max(10, la * 0.8));
-  const splZ = zTop + lift + spl[2];
-  ctx.place(buyPart(ctx, 'servo-horn', 'Качалка серво', 'steering', hornMock(sv, hornLen), 'dark'), T().move(splX, 0, splZ), [0, 0, 1.4]);
-  const dl = alignX([splX + hornLen, 0, splZ + 2], [tipL[0], 0, R + 4]);
-  const dlId = printPart(ctx, `link-${Math.round(dl.len)}`, `Тяга серво ${Math.round(dl.len)} мм`, 'steering', link(Math.max(6, dl.len), { eyeR: 3.5, hole: 2.2, t: 3 }), { finish: 'accent' });
-  ctx.place(dlId, T().move(0, 0, -1.5).then(dl.tf), [0, 0, 1]);
-  ctx.linkage.push(linkId, dlId, 'servo-horn');
-  ctx.screw(2, 8, 2, 'тяга серво');
-  ctx.dim('Рычаг кулака', [frontX, kp, R + 12], [tipL[0], tipL[1], R + 12]);
+  const splZ = zTop + lift + sv.shaftTopZ;
+  const hornId = buyPart(ctx, 'servo-horn', 'Качалка серво', 'steering', hornMock(sv, hornLen), 'dark');
+  ctx.place(hornId, T().move(splX, 0, splZ), [0, 0, 1.4]);
+  if (hornLen > 28) ctx.warn('warn', `Качалка серво ${Math.round(hornLen)} мм — длиннее стандартных; серво стоит далеко от линии рычагов (укоротите серво или увеличьте вынос носа)`);
+  const needSin = (la * Math.sin((c.steering.maxAngle * Math.PI) / 180)) / hornLen;
+  if (needSin > Math.sin((55 * Math.PI) / 180)) ctx.warn('warn', `Серво не довернёт колёса на ${c.steering.maxAngle}°: качалка ${Math.round(hornLen)} мм короче рычага кулака ${Math.round(la)} мм`);
+  // two links: horn tip -> each knuckle arm tip (left one on top of the horn, right one above it)
+  const hornTop = splZ + 4;
+  const linkT = 3;
+  const span2 = kp + arm[1];
+  const tilt = Math.abs(Math.atan2(hornTop - R - 2, span2));
+  const lift2 = 3.6 * Math.sin(tilt) + linkT * (1 / Math.cos(tilt) - 1) + 0.4; // eye edge drop of a tilted link
+  let linkId = '';
+  for (const sy of [1, -1] as const) {
+    const zH = hornTop + lift2 + (sy > 0 ? 0 : linkT + lift2);
+    const ln = alignX([tipX, 0, zH], [tipX, sy * span2, R + 2 + lift2]);
+    const L = Math.round(ln.len);
+    linkId = c.make.links === 'print'
+      ? printPart(ctx, `steer-link-${L}`, `Рулевая тяга ${L} мм`, 'steering', link(ln.len, { eyeR: 3.6, hole: 2.4, hole2: 3.4, t: linkT }), { finish: 'accent', note: 'Две тяги: от качалки к каждому кулаку' })
+      : buyPart(ctx, `steer-link-${L}`, 'Рулевая тяга', 'steering', rodEndMock(ln.len), 'steel');
+    ctx.place(linkId, ln.tf, [0, sy * 0.4, 1]);
+  }
+  if (c.make.links === 'buy') ctx.buy('drivetrain', 'Тяга M3 с шаровыми наконечниками', `${Math.round(Math.hypot(kp + arm[1], hornTop - R))} мм`, 2);
+  ctx.linkage.push(linkId, hornId);
+  ctx.screw(2, 10, 1, 'тяги к качалке');
+  ctx.screw(3, 10, 2, 'тяги к кулакам');
+  ctx.nut(2, 1);
+  ctx.dim('Рычаг кулака', [frontX, kp, R + 12], [tipX, kp + arm[1], R + 12]);
 
   // ---- payload between motor zone and servo zone
-  const servoZone0 = servoX - sv.flangeL / 2 - 10;
+  const servoZone0 = servoX - baseHalf - 4;
   addPayload(ctx, s, fwd.x1, servoZone0, zTop, plateW - 6);
-  s.keepouts.push({ x: servoX, y: 0, w: sv.flangeL + 16, h: sv.bodyW + 14 });
-  s.keepouts.push({ x: frontX, y: 0, w: 30, h: 2 * kp * 0.55 + 10 });
+  s.keepouts.push({ x: servoX, y: 0, w: 2 * baseHalf + 4, h: sv.bodyW + 14 });
+  s.keepouts.push({ x: frontX + padX, y: 0, w: padL + 4, h: 2 * kp * 0.55 + 10 });
 
-  // ---- plate + bumpers
+  // ---- bumpers (under the plate nose/tail) + plate
+  if (c.body.bumpers) addBumpers(ctx, c.body.length / 2, -c.body.length / 2, clear, plateW, true, s);
   const plate = diff(
     chassisPlate({ L: c.body.length, W: plateW, t, r: 8, pattern: c.body.lightening, holes: s.holes.map((h) => ({ ...h })), keepouts: s.keepouts, tol, noseTaper: plateW * 0.16 }),
     ...s.extraCuts.map((cut) => move(cut, 0, 0, -clear)),
   );
   const pid = printPart(ctx, 'chassis-plate', 'Плита шасси', 'chassis', plate, { note: 'Заполнение 30–40 %, 4 периметра' });
   ctx.place(pid, T().move(0, 0, clear), [0, 0, -0.6]);
-  if (c.body.bumpers) addBumpers(ctx, c.body.length / 2, -c.body.length / 2, clear, plateW, true);
   ctx.dim('Колёсная база', [rearX, ht + g.w / 2 + 8, 0.5], [frontX, ht + g.w / 2 + 8, 0.5]);
   ctx.dim('Клиренс', [0, -plateW / 2 - 4, 0], [0, -plateW / 2 - 4, clear]);
   ctx.stats.gearRatio = fwd.ratio;
 }
 
-function addBumpers(ctx: Ctx, xf: number, xr: number, zBase: number, W: number, onPlate: boolean): void {
+/**
+ * Front and rear bumpers. With `under` the tabs bolt to the underside of a
+ * plate whose bottom is at zBase (holes go into `s`); otherwise the bumper hangs at zBase.
+ */
+function addBumpers(ctx: Ctx, xf: number, xr: number, zBase: number, W: number, under: boolean, s?: Surface): void {
   const c = ctx.cfg;
   const bw = Math.min(W * 0.9, 140);
-  const node = bumper({ W: bw, depth: 18, h: 10, tabSpan: Math.min(bw * 0.5, W - 20), m: c.print.screw, tol: c.print.tol });
+  const depth = 18;
+  const tabSpan = Math.min(bw * 0.5, W - 20);
+  const node = bumper({ W: bw, depth, h: 10, tabSpan, m: c.print.screw, tol: c.print.tol });
   const id = printPart(ctx, 'bumper', 'Бампер', 'chassis', node, { finish: 'accent', note: 'PETG/TPU' });
-  const z = onPlate ? zBase + c.body.thickness : zBase;
+  const z = under ? zBase - 3 : zBase;
   ctx.place(id, T().move(xf + 6, 0, z), [1, 0, 0]);
   ctx.place(id, T().rot(0, 0, 180).move(xr - 6, 0, z), [-1, 0, 0]);
+  if (under && s) {
+    for (const sy of [-1, 1]) {
+      s.holes.push({ x: xf + 6 - depth + 1, y: (sy * tabSpan) / 2, m: c.print.screw });
+      s.holes.push({ x: xr - 6 + depth - 1, y: (sy * tabSpan) / 2, m: c.print.screw });
+    }
+  }
   ctx.screw(c.print.screw, c.body.thickness + 6, 4);
+  ctx.nut(c.print.screw, 4);
+}
+
+/**
+ * Wheel wells: cut the plate where the steered tyre sweeps (± max angle + 4°
+ * about its kingpin) so it can turn; keep the lightening pattern away.
+ */
+function addSteerWells(ctx: Ctx, s: Surface, x: number, kp: number, wi: number, w: number, R: number): void {
+  const maxA = ctx.cfg.steering.maxAngle + 4;
+  const cx = wi - kp + w / 2; // tyre centre from the kingpin, along Y
+  let yIn = Infinity;
+  for (const side of [1, -1] as const) {
+    const boxes: S3[] = [];
+    for (let a = -maxA; a <= maxA + 0.01; a += 2) {
+      boxes.push(move(rotate(move(box(2 * R + 6, w + 6, 400, true), 0, cx, 0), 0, 0, a), 0, 0, 0));
+      const rad = (a * Math.PI) / 180;
+      for (const [px, py] of [[-R - 3, cx - w / 2 - 3], [R + 3, cx - w / 2 - 3]]) yIn = Math.min(yIn, px * Math.sin(rad) * -1 + py * Math.cos(rad));
+    }
+    const well = union(...boxes);
+    s.extraCuts.push(side > 0 ? move(well, x, kp, 0) : move(mirror(well, 0, 1, 0), x, -kp, 0));
+  }
+  const inner = kp + yIn; // innermost swept point, vehicle Y (left side)
+  for (const side of [1, -1]) s.keepouts.push({ x, y: side * (inner + 200), w: 2 * R + 14, h: 400 + 12 });
 }
 
 // ------------------------------------------------------------------ solid-axle trucks (truck / crawler)
@@ -773,19 +915,23 @@ function buildTank(ctx: Ctx): void {
   const Rs = sprocketPitchR(tr.sprocketTeeth, tr.pitch);
   const rr = tr.roadWheelD / 2;
   const rwZ = rr + tr.linkThickness;
-  const hc = Math.max(Rs + tr.linkThickness + 6, rwZ + 4, zTop - 2);
+  const ttHalf = c.motor.kind === 'tt' && c.motor.gearbox ? Math.max(c.motor.gearbox.w, c.motor.d) / 2 + 2.5 : 0;
+  const hc = Math.max(Rs + tr.linkThickness + 6, rwZ + 4, zTop - 2, zTop + ttHalf);
   const s: Surface = { holes: [], keepouts: [], extraCuts: [] };
   const rearX = -wb / 2;
   const frontX = wb / 2;
   // road wheels between sprocket and idler
   const n = tr.roadWheels;
-  const span0 = rearX + Rs * 0.9;
-  const span1 = frontX - Rs * 0.9;
-  const rwXs = Array.from({ length: n }, (_, i) => span0 + ((span1 - span0) * (i + 0.5)) / n);
-  if ((span1 - span0) / n < tr.roadWheelD + 2) ctx.warn('warn', 'Катки перекрываются — уменьшите их диаметр или количество, или увеличьте базу');
+  // first/last wheel just clear of the sprocket teeth and the idler (they sit higher)
+  const RsOut = Rs + tr.linkThickness / 2 + 2;
+  const dxEnd = Math.sqrt(Math.max(0, (RsOut + rr + 2) ** 2 - (hc - rwZ) ** 2));
+  const span0 = rearX + Math.max(dxEnd, rr + 2);
+  const span1 = frontX - Math.max(dxEnd, rr + 2);
+  const rwXs = n === 1 ? [(span0 + span1) / 2] : Array.from({ length: n }, (_, i) => span0 + ((span1 - span0) * i) / (n - 1));
+  if (n > 1 && (span1 - span0) / (n - 1) < tr.roadWheelD + 2) ctx.warn('error', 'Катки перекрываются — уменьшите их диаметр или количество, или увеличьте базу');
   // side plates
   const plateL = wb + 2 * Rs + 10;
-  const zLow = rwZ - rr * 0.5 - 6;
+  const zLow = rwZ - 5.5;
   const zHigh = Math.max(hc + Rs * 0.5 + 4, zTop + 16);
   const plateH = zHigh - zLow;
   const pcz = (zHigh + zLow) / 2;
@@ -798,7 +944,8 @@ function buildTank(ctx: Ctx): void {
   const sp = sidePlate({ L: plateL, H: plateH, t: sideT, holes: axleHoles, mountHoles: plateMount, tol });
   const spId = printPart(ctx, 'side-plate', 'Борт (ходовая)', 'chassis', sp, { finish: 'accent' });
   for (const sy of [-1, 1]) {
-    const tf = sy > 0 ? T().rot(90, 0, 0).move(0, W / 2 + sideT, pcz) : T().rot(-90, 0, 0).move(0, -W / 2 - sideT, pcz);
+    // same face orientation on both sides so the axle holes keep their heights
+    const tf = sy > 0 ? T().rot(90, 0, 0).move(0, W / 2 + sideT, pcz) : T().rot(90, 0, 0).move(0, -W / 2, pcz);
     ctx.place(spId, tf, [0, sy * 0.6, 0]);
   }
   // L-brackets join plate and sides: reuse cross member flange idea — the hull plate gets edge lips
@@ -844,27 +991,13 @@ function buildTank(ctx: Ctx): void {
     if (c.motor.kind === 'tt' && c.motor.gearbox) {
       const gb = c.motor.gearbox;
       const out = motorOutput(c.motor);
-      const yOut = sy * (W / 2 - gb.h / 2 - 1);
+      const yOut = sy * (W / 2 - 3 - (gb.h + 8) / 2 - 0.5); // inside the hull lips
       const base = sy > 0 ? T().rot(0, 90, 0).rot(90, 0, 0) : T().rot(0, 90, 0).rot(-90, 0, 0);
       const local = base.point(out.p);
       const mtf = base.move(rearX - local[0], yOut - local[1], hc - local[2]);
       const mo = buyPart(ctx, 'motor', c.motor.name, 'drive', motorMock(c.motor), 'motor', motorSpecLine(c));
       ctx.place(mo, mtf, [0, -sy * 0.6, 0.6]);
-      // cradle under the gearbox
-      const cradleH = Math.max(2, hc - gb.w / 2 - zTop);
-      const cradle = diff(
-        union(box(gb.len + 10, gb.h + 8, cradleH + 6, 'y'), move(box(gb.len + 24, gb.h + 8, 3, 'y'), -7, 0, 0)),
-        move(box(gb.len + 1, gb.h + 2 * tol, 20, 'y'), 4.5, 0, cradleH),
-        move(rotate(cyl(1.6, 40, { center: true }), 90, 0, 0), gb.len * 0.55, 0, cradleH + 3),
-        ...[-6, gb.len + 12].map((x) => move(cyl((screwSpec(c.print.screw).clearance + tol) / 2, 20, { center: true }), x, 0, 0)),
-      );
-      const cid = printPart(ctx, 'tt-cradle', 'Ложемент мотор-редуктора', 'mounts', cradle, { note: 'Мотор фиксируется винтом M3 сквозь корпус редуктора' });
-      const gx0 = rearX - (out.p[2] - c.motor.len - gb.len + gb.outX) ;
-      void gx0;
-      ctx.place(cid, T().move(rearX - gb.outX - 4.5, yOut, zTop), [0, 0, 0.6]);
-      s.holes.push({ x: rearX - gb.outX - 4.5 - 6, y: yOut, m: c.print.screw }, { x: rearX - gb.outX - 4.5 + gb.len + 12, y: yOut, m: c.print.screw });
-      s.keepouts.push({ x: rearX + 10, y: yOut, w: c.motor.len + gb.len + 20, h: gb.h + 10 });
-      ctx.screw(3, gb.h + 12, 1, 'фиксация TT');
+      addTTCradle(ctx, s, mtf, zTop);
     } else {
       addSideDrive(ctx, s, { ax: rearX, az: hc, baseZ: zTop, side: sy, yFace: sy * (W / 2 - 2), tag: sy > 0 ? 'Л' : 'П', forward: 1 });
     }
@@ -934,7 +1067,7 @@ function buildSkid(ctx: Ctx): void {
         const out = motorOutput(m);
         // motor along X pointing inward (toward the vehicle centre), output shaft along ±Y into the wheel
         const base = sy > 0 ? T().rot(0, 90, 0).rot(90, 0, 0) : T().rot(0, 90, 0).rot(-90, 0, 0);
-        const dirIn = x > 0 ? T().rot(0, 0, 180) : T();
+        const dirIn = x > 0 ? T() : T().rot(0, 0, 180);
         const b2 = base.then(dirIn);
         const local = b2.point(out.p);
         const yOut = sy * Math.min(W / 2 - gb.h / 2 - 1, wi - gb.h / 2 - 3);
@@ -942,26 +1075,9 @@ function buildSkid(ctx: Ctx): void {
         const mtf = b2.move(x - local[0], yOut - local[1], R - local[2]);
         const mo = buyPart(ctx, 'motor', m.name, 'drive', motorMock(m), 'motor', motorSpecLine(c));
         ctx.place(mo, mtf, [0, -sy * 0.5, 0.6]);
-        const cradleH = Math.max(2, R - gb.w / 2 - zTop);
-        const cradle = diff(
-          union(box(gb.len + 10, gb.h + 8, cradleH + 6, 'y'), move(box(gb.len + 24, gb.h + 8, 3, 'y'), -7, 0, 0)),
-          move(box(gb.len + 1, gb.h + 2 * tol, 20, 'y'), 4.5, 0, cradleH),
-          move(rotate(cyl(1.6, 40, { center: true }), 90, 0, 0), gb.len * 0.55, 0, cradleH + 3),
-          ...[-6, gb.len + 12].map((hx) => move(cyl((screwSpec(c.print.screw).clearance + tol) / 2, 20, { center: true }), hx, 0, 0)),
-        );
-        const cid = printPart(ctx, 'tt-cradle', 'Ложемент мотор-редуктора', 'mounts', cradle);
-        const dir = x > 0 ? -1 : 1; // gearbox extends toward the centre
-        const cx0 = x - gb.outX - 4.5;
-        const ctf = dir > 0 ? T().move(cx0, yOut, zTop) : T().rot(0, 0, 180).move(x + gb.outX + 4.5, yOut, zTop);
-        ctx.place(cid, ctf, [0, 0, 0.6]);
-        for (const hx of [-6, gb.len + 12]) {
-          const p = ctf.point([hx, 0, 0]);
-          s.holes.push({ x: p[0], y: p[1], m: c.print.screw });
-        }
-        const reach = gb.len + m.len + 6;
-        if (x > 0) zone1 = Math.min(zone1, x - reach + gb.outX);
-        else zone0 = Math.max(zone0, x + reach - gb.outX);
-        s.keepouts.push({ x: x + (x > 0 ? -1 : 1) * reach / 2, y: yOut, w: reach + 8, h: gb.h + 10 });
+        const span = addTTCradle(ctx, s, mtf, zTop);
+        if (x > 0) zone1 = Math.min(zone1, span.x0 - 4);
+        else zone0 = Math.max(zone0, span.x1 + 4);
       } else if (driven) {
         const z = addSideDrive(ctx, s, { ax: x, az: R, baseZ: zTop, side: sy, yFace: sy * Math.min(W / 2 - 2, wi - 10), tag: `${x > 0 ? 'П' : 'З'}${sy > 0 ? 'Л' : 'П'}`, forward: x > 0 ? -1 : 1 });
         if (x > 0) zone1 = Math.min(zone1, z.x0); else zone0 = Math.max(zone0, z.x1);
@@ -996,10 +1112,10 @@ function buildSkid(ctx: Ctx): void {
     }
   }
   addPayload(ctx, s, px0, px1, zTop, pW);
+  if (c.body.bumpers) addBumpers(ctx, c.body.length / 2, -c.body.length / 2, clear, W, true, s);
   const plate = diff(chassisPlate({ L: c.body.length, W, t, r: 8, pattern: c.body.lightening, holes: s.holes, keepouts: s.keepouts, tol }), ...s.extraCuts.map((cut) => move(cut, 0, 0, -clear)));
   const pid = printPart(ctx, 'chassis-plate', 'Плита шасси', 'chassis', plate);
   ctx.place(pid, T().move(0, 0, clear), [0, 0, -0.6]);
-  if (c.body.bumpers) addBumpers(ctx, c.body.length / 2, -c.body.length / 2, clear, W, true);
   ctx.dim('Колёсная база', [-wb / 2, ht + g.w / 2 + 8, 0.5], [wb / 2, ht + g.w / 2 + 8, 0.5]);
   ctx.dim('Клиренс', [0, -W / 2 - 4, 0], [0, -W / 2 - 4, clear]);
   ctx.stats.gearRatio = tt ? m.gearbox!.ratio : c.drive.spur / c.drive.pinion;

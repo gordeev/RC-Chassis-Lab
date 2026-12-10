@@ -1,6 +1,6 @@
 import type { BomItem, PartGroup, Warning } from '../assembly/types';
 import type { Config } from '../model/config';
-import type { PartMeta } from '../worker/protocol';
+import type { ChecksPayload, PartMeta } from '../worker/protocol';
 import { fill, h, svgEl } from './dom';
 import { icon } from './icons';
 
@@ -10,6 +10,8 @@ export interface BuildView {
   bom: BomItem[];
   warnings: Warning[];
   stats: { overall: [number, number, number]; gearRatio: number; topSpeedKmh?: number; turnRadius?: number; trackLinks?: number };
+  /** functional checks of this build; null while they run */
+  checks: ChecksPayload | null;
 }
 
 const GROUP_TITLE: Record<PartGroup, string> = {
@@ -152,14 +154,30 @@ export class SidePanels {
   }
 
   private renderChecks(v: BuildView) {
-    const n = v.warnings.filter((w) => w.level !== 'info').length;
-    fill(this.tabs.checks, 'Проверки', n ? h('span', { class: 'tab-count' }, String(n)) : null);
+    const all = [...v.warnings, ...(v.checks?.warnings ?? [])];
+    const n = all.filter((w) => w.level !== 'info').length;
+    const errs = all.some((w) => w.level === 'error');
+    fill(this.tabs.checks, 'Проверки', n ? h('span', { class: errs ? 'tab-count tab-count-err' : 'tab-count' }, String(n)) : null);
     const order = { error: 0, warn: 1, info: 2 } as const;
-    const list = [...v.warnings].sort((a, b) => order[a.level] - order[b.level]);
+    const list = all.sort((a, b) => order[a.level] - order[b.level]);
+    const clashOf = new Map((v.checks?.clashes ?? []).map((c) => [c.a, c]));
+    const items = list.map((w) => {
+      const li = h('li', { class: `check check-${w.level}` }, svgEl(icon(w.level === 'error' ? 'error' : w.level === 'warn' ? 'warn' : 'info')), h('span', {}, w.msg));
+      // a clash line selects one of the two parts
+      const m = /^«(.+?)» пересекается с «(.+?)»/.exec(w.msg);
+      const part = m ? v.parts.find((p) => p.name === m[1]) : undefined;
+      if (part && clashOf.size) {
+        li.classList.add('check-link');
+        li.addEventListener('click', () => this.hd.select(part.id));
+      }
+      return li;
+    });
+    const passed = (v.checks?.passed ?? []).map((t) => h('li', { class: 'check check-ok' }, svgEl(icon('ok')), h('span', {}, t)));
+    const pending = v.checks ? null : h('li', { class: 'check check-pending' }, h('span', { class: 'spin' }), h('span', {}, 'Проверяю пересечения, поворот колёс и клиренс…'));
     this.bodies.checks.replaceChildren(
-      list.length === 0
+      list.length === 0 && v.checks && passed.length === 0
         ? h('div', { class: 'empty' }, svgEl(icon('ok'), 'ico ico-ok'), h('p', {}, 'Размеры согласованы: всё помещается, зазоры соблюдены.'))
-        : h('ul', { class: 'checks' }, ...list.map((w) => h('li', { class: `check check-${w.level}` }, svgEl(icon(w.level === 'error' ? 'error' : w.level === 'warn' ? 'warn' : 'info')), h('span', {}, w.msg)))),
+        : h('ul', { class: 'checks' }, pending, ...items, ...passed),
     );
   }
 }
@@ -171,6 +189,12 @@ export function statsStrip(host: HTMLElement, v: BuildView, cfg: Config) {
     ['Передача', `${v.stats.gearRatio.toFixed(1)} : 1`],
   ];
   if (v.stats.topSpeedKmh) items.push(['Скорость', `≈ ${v.stats.topSpeedKmh.toFixed(v.stats.topSpeedKmh < 10 ? 1 : 0)} км/ч`]);
+  if (v.checks?.steer) {
+    const st = v.checks.steer;
+    const a = Math.min(st.left, st.right);
+    items.push(['Поворот колёс', a < st.wanted ? `±${a}° из ${st.wanted}°` : `±${a}°`]);
+  }
+  if (v.checks?.ground) items.push(['Клиренс', `${Math.max(0, Math.round(v.checks.ground.z))} мм`]);
   if (v.stats.turnRadius) items.push(['Разворот', `R ${Math.round(v.stats.turnRadius)} мм`]);
   else if (cfg.steering.kind === 'skid') items.push(['Разворот', 'на месте']);
   if (v.stats.trackLinks) items.push(['Траки', `${v.stats.trackLinks} на борт`]);
