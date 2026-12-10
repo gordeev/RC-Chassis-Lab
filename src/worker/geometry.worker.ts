@@ -28,13 +28,14 @@ function trim(cache: Map<string, MeshData>) {
   }
 }
 
-export async function evalAll(asm: Assembly, kind: 'preview' | 'export', onProgress?: (d: number, t: number) => void): Promise<Map<string, MeshData>> {
+export async function evalAll(asm: Assembly, kind: 'preview' | 'export', onProgress?: (d: number, t: number) => void, hashes?: Map<string, string>): Promise<Map<string, MeshData>> {
   const ev = await evaluator(kind);
   const cache = caches[kind];
   const out = new Map<string, MeshData>();
   let i = 0;
   for (const p of asm.parts) {
     const h = hashNode(p.node);
+    hashes?.set(p.id, h);
     let m = cache.get(h);
     if (!m) {
       try {
@@ -117,9 +118,10 @@ async function handleBuild(seq: number, cfg: Config) {
   latestBuild = seq;
   const t0 = performance.now();
   const asm = buildAssembly(cfg);
+  const hashes = new Map<string, string>();
   const meshes = await evalAll(asm, 'preview', (d, t) => {
     if (d % 6 === 0) post({ type: 'progress', seq, done: d, total: t });
-  });
+  }, hashes);
   if (seq !== latestBuild) return; // superseded
   measure(asm, meshes);
   const parts: PartMeta[] = [];
@@ -134,7 +136,7 @@ async function handleBuild(seq: number, cfg: Config) {
     parts.push({ ...meta, volume: m.volume, min: m.min, max: m.max, tris: m.tris, fitsBed: fits });
     const positions = m.positions.slice();
     const indices = m.indices.slice();
-    payload.push({ id: p.id, positions, indices });
+    payload.push({ id: p.id, key: hashes.get(p.id) ?? '', positions, indices });
     transfer.push(positions.buffer, indices.buffer);
   }
   const { parts: _p, ...rest } = asm;

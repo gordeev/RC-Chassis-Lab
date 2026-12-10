@@ -169,7 +169,7 @@ export class Viewer {
     return m;
   }
 
-  /** Replace the scene content. Geometry is reused for unchanged parts (same id + mesh size). */
+  /** Replace the scene content. Geometry is reused for unchanged parts (same id + same CSG hash). */
   setAssembly(parts: PartMeta[], meshes: MeshPayload[], instances: Instance[], dims: Dimension[]) {
     const byId = new Map(meshes.map((m) => [m.id, m]));
     const inst = new Map<string, Instance[]>();
@@ -183,7 +183,7 @@ export class Viewer {
       const mesh = byId.get(meta.id);
       const list = inst.get(meta.id) ?? [];
       if (!mesh || list.length === 0) continue;
-      const key = `${mesh.positions.length}:${mesh.indices.length}:${mesh.positions[0]}:${mesh.positions[mesh.positions.length - 1]}`;
+      const key = mesh.key;
       const old = this.parts.get(meta.id);
       let geo: THREE.BufferGeometry;
       if (old && old.key === key) {

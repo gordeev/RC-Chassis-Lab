@@ -13,6 +13,8 @@ export type PartMeta = Omit<PartDef, 'node'> & {
 
 export interface MeshPayload {
   id: string;
+  /** hash of the part's CSG tree: same key, same geometry */
+  key: string;
   positions: Float32Array;
   indices: Uint32Array;
 }
