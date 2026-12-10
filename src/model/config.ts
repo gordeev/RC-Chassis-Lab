@@ -131,6 +131,11 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 export function mergeDeep<T>(base: T, patch: unknown): T {
   if (!isObj(base) || !isObj(patch)) return (patch === undefined ? base : (patch as T));
   const out: Record<string, unknown> = { ...base };
+  // Catalog specs (motor, servo, battery, spring...) carry an `id` and optional
+  // fields (gearbox, d/len vs l/w/h). Picking another spec must bring its
+  // optional fields and drop the old spec's nested ones.
+  const spec = typeof base.id === 'string' && typeof patch.id === 'string';
+  if (spec && base.id !== patch.id) for (const k of Object.keys(out)) if (isObj(out[k]) && !(k in patch)) delete out[k];
   for (const k of Object.keys(base)) {
     if (!(k in patch)) continue;
     const pv = patch[k];
@@ -140,6 +145,12 @@ export function mergeDeep<T>(base: T, patch: unknown): T {
     else if (Array.isArray(bv)) out[k] = Array.isArray(pv) ? pv : bv;
     else if (typeof pv === typeof bv) out[k] = pv;
   }
+  if (spec)
+    for (const k of Object.keys(patch)) {
+      if (k in base) continue;
+      const pv = patch[k];
+      if (typeof pv === 'number' || typeof pv === 'string' || typeof pv === 'boolean' || isObj(pv)) out[k] = structuredClone(pv);
+    }
   return out as T;
 }
 

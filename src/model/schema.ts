@@ -1,0 +1,234 @@
+/**
+ * Declarative UI schema: which Config fields the panel shows, with labels,
+ * units, ranges and visibility rules. The UI renders this; nothing here
+ * touches the DOM.
+ */
+import { BATTERIES, BOARDS, MOTORS, SERVOS, SPRINGS } from './catalog';
+import type { Config } from './config';
+
+type Show = (c: Config) => boolean;
+export interface Opt { value: string | number; label: string }
+
+export type Field =
+  | { kind: 'number'; path: string; label: string; unit?: string; min: number; max: number; step: number; hint?: string; show?: Show }
+  | { kind: 'select'; path: string; label: string; options: Opt[]; hint?: string; show?: Show }
+  | { kind: 'segmented'; path: string; label: string; options: Opt[]; hint?: string; show?: Show }
+  | { kind: 'toggle'; path: string; label: string; hint?: string; show?: Show }
+  | { kind: 'color'; path: string; label: string; show?: Show }
+  | { kind: 'catalog'; path: string; label: string; items: { id: string; name: string }[]; describe: (c: Config) => string; show?: Show }
+  | { kind: 'boards'; path: string; label: string; show?: Show }
+  | { kind: 'info'; text: (c: Config) => string; show?: Show };
+
+export interface Section {
+  id: string;
+  title: string;
+  icon: string;
+  fields: Field[];
+  /** custom-spec sub fields, collapsed under "Размеры вручную" */
+  advanced?: Field[];
+  show?: Show;
+}
+
+const wheeled: Show = (c) => c.type !== 'tank';
+const solidAxle: Show = (c) => c.type === 'truck' || c.type === 'crawler';
+const servoSteer: Show = (c) => c.steering.kind === 'servo';
+const MAKE: Opt[] = [{ value: 'print', label: 'Печать' }, { value: 'buy', label: 'Покупка' }];
+
+export const SECTIONS: Section[] = [
+  {
+    id: 'dims',
+    title: 'Габариты',
+    icon: 'ruler',
+    fields: [
+      { kind: 'number', path: 'body.wheelbase', label: 'Колёсная база', unit: 'мм', min: 60, max: 600, step: 1, hint: 'Между осями (танк: звезда–ленивец)' },
+      { kind: 'number', path: 'body.track', label: 'Колея', unit: 'мм', min: 50, max: 500, step: 1, hint: 'Между центрами колёс/гусениц' },
+      { kind: 'number', path: 'body.clearance', label: 'Клиренс', unit: 'мм', min: 3, max: 150, step: 1, hint: 'От земли до днища шасси/рамы' },
+      { kind: 'number', path: 'body.length', label: 'Длина шасси', unit: 'мм', min: 60, max: 800, step: 1 },
+      { kind: 'number', path: 'body.width', label: 'Ширина шасси', unit: 'мм', min: 30, max: 400, step: 1, hint: 'Плита или рама по наружным лонжеронам' },
+      { kind: 'number', path: 'body.thickness', label: 'Толщина плиты', unit: 'мм', min: 2, max: 10, step: 0.5 },
+      { kind: 'segmented', path: 'body.lightening', label: 'Облегчение', options: [{ value: 'none', label: 'Нет' }, { value: 'hex', label: 'Соты' }, { value: 'circles', label: 'Круги' }, { value: 'slots', label: 'Пазы' }] },
+      { kind: 'toggle', path: 'body.bumpers', label: 'Бамперы' },
+    ],
+  },
+  {
+    id: 'wheels',
+    title: 'Колёса',
+    icon: 'wheel',
+    show: wheeled,
+    fields: [
+      { kind: 'number', path: 'wheels.d', label: 'Диаметр', unit: 'мм', min: 30, max: 250, step: 1 },
+      { kind: 'number', path: 'wheels.w', label: 'Ширина', unit: 'мм', min: 8, max: 120, step: 1 },
+      { kind: 'segmented', path: 'wheels.rim', label: 'Диск', options: [{ value: 'spoke5', label: '5 спиц' }, { value: 'dish', label: 'Колпак' }, { value: 'beadlock', label: 'Бедлок' }, { value: 'mesh', label: 'Сетка' }] },
+      { kind: 'segmented', path: 'wheels.tread', label: 'Протектор', options: [{ value: 'knobby', label: 'Шипы' }, { value: 'crawler', label: 'Краулер' }, { value: 'chevron', label: 'Ёлка' }, { value: 'slick', label: 'Слик' }] },
+      { kind: 'number', path: 'wheels.rimRatio', label: 'Диск / шина', min: 0.4, max: 0.9, step: 0.01, hint: 'Отношение диаметра диска к диаметру шины' },
+      { kind: 'segmented', path: 'wheels.hub', label: 'Ступица', options: [{ value: 'hex12', label: 'Шестигр. 12' }, { value: 'hex7', label: 'Шестигр. 7' }, { value: 'bearing', label: 'Подшипники' }] },
+    ],
+  },
+  {
+    id: 'tracks',
+    title: 'Гусеницы',
+    icon: 'track',
+    show: (c) => c.type === 'tank',
+    fields: [
+      { kind: 'number', path: 'tracks.width', label: 'Ширина трака', unit: 'мм', min: 10, max: 120, step: 1 },
+      { kind: 'number', path: 'tracks.pitch', label: 'Шаг трака', unit: 'мм', min: 6, max: 30, step: 0.5 },
+      { kind: 'number', path: 'tracks.sprocketTeeth', label: 'Зубья звезды', min: 7, max: 24, step: 1 },
+      { kind: 'number', path: 'tracks.roadWheels', label: 'Катков на борт', min: 2, max: 8, step: 1 },
+      { kind: 'number', path: 'tracks.roadWheelD', label: 'Диаметр катка', unit: 'мм', min: 10, max: 100, step: 1 },
+      { kind: 'number', path: 'tracks.linkThickness', label: 'Толщина трака', unit: 'мм', min: 2, max: 8, step: 0.5 },
+      { kind: 'number', path: 'tracks.pinD', label: 'Палец трака', unit: 'мм', min: 1, max: 4, step: 0.05, hint: '1.75 — кусок филамента' },
+    ],
+  },
+  {
+    id: 'drive',
+    title: 'Трансмиссия',
+    icon: 'gear',
+    fields: [
+      { kind: 'segmented', path: 'drive.layout', label: 'Привод', show: solidAxle, options: [{ value: 'rwd', label: 'Задний' }, { value: 'fwd', label: 'Передний' }, { value: 'awd', label: '4×4' }] },
+      { kind: 'segmented', path: 'drive.axle', label: 'Мост', show: solidAxle, options: [{ value: 'spool', label: 'Блокировка' }, { value: 'diff', label: 'Дифференциал' }] },
+      { kind: 'info', text: (c) => c.drive.transfer === 'shaft' ? 'Мотор в раздатке на раме, момент на мосты через карданы.' : c.type === 'buggy' ? 'Прямой привод: шестерня мотора на ведомой шестерне сплошной оси.' : 'Независимые моторы бортов, поворот разностью скоростей.' },
+      { kind: 'number', path: 'drive.motorsPerSide', label: 'Моторов на борт', min: 1, max: 2, step: 1, show: (c) => c.type === 'skid' },
+      { kind: 'number', path: 'drive.module', label: 'Модуль шестерён', unit: 'm', min: 0.3, max: 2, step: 0.1, show: (c) => c.motor.kind !== 'tt' },
+      { kind: 'number', path: 'drive.pinion', label: 'Пиньон', unit: 'зуб', min: 8, max: 40, step: 1, show: (c) => c.motor.kind !== 'tt' },
+      { kind: 'number', path: 'drive.spur', label: 'Ведомая', unit: 'зуб', min: 15, max: 120, step: 1, show: (c) => c.motor.kind !== 'tt' },
+      { kind: 'number', path: 'drive.ring', label: 'Коронная', unit: 'зуб', min: 15, max: 60, step: 1, show: solidAxle },
+      { kind: 'number', path: 'drive.ringPinion', label: 'Ведущая моста', unit: 'зуб', min: 6, max: 20, step: 1, show: solidAxle },
+      { kind: 'select', path: 'drive.axleD', label: 'Диаметр осей', options: [3, 4, 5, 6].map((d) => ({ value: d, label: `${d} мм` })) },
+    ],
+  },
+  {
+    id: 'suspension',
+    title: 'Подвеска',
+    icon: 'spring',
+    show: solidAxle,
+    fields: [
+      { kind: 'segmented', path: 'suspension.kind', label: 'Тип', options: [{ value: 'leaf', label: 'Рессоры' }, { value: 'coil', label: 'Пружины' }, { value: 'rigid', label: 'Жёсткая' }] },
+      { kind: 'number', path: 'suspension.leaves', label: 'Листов', min: 1, max: 6, step: 1, show: (c) => c.suspension.kind === 'leaf' },
+      { kind: 'number', path: 'suspension.leafWidth', label: 'Ширина листа', unit: 'мм', min: 4, max: 30, step: 0.5, show: (c) => c.suspension.kind === 'leaf' },
+      { kind: 'number', path: 'suspension.leafThickness', label: 'Толщина листа', unit: 'мм', min: 0.6, max: 4, step: 0.1, show: (c) => c.suspension.kind === 'leaf' },
+      { kind: 'catalog', path: 'suspension.spring', label: 'Пружина', items: SPRINGS, describe: (c) => `${c.suspension.spring.wireD}×Ø${c.suspension.spring.od}×${c.suspension.spring.freeLen} мм, ${c.suspension.spring.rate} Н/мм`, show: (c) => c.suspension.kind === 'coil' },
+      { kind: 'number', path: 'suspension.spring.wireD', label: 'Проволока', unit: 'мм', min: 0.3, max: 3, step: 0.05, show: (c) => c.suspension.kind === 'coil' },
+      { kind: 'number', path: 'suspension.spring.od', label: 'Наружный Ø', unit: 'мм', min: 4, max: 30, step: 0.5, show: (c) => c.suspension.kind === 'coil' },
+      { kind: 'number', path: 'suspension.spring.freeLen', label: 'Длина своб.', unit: 'мм', min: 10, max: 120, step: 1, show: (c) => c.suspension.kind === 'coil' },
+    ],
+  },
+  {
+    id: 'steering',
+    title: 'Рулевое',
+    icon: 'steer',
+    show: servoSteer,
+    fields: [
+      { kind: 'number', path: 'steering.maxAngle', label: 'Угол поворота', unit: '°', min: 10, max: 45, step: 1 },
+      { kind: 'toggle', path: 'steering.ackermann', label: 'Аккерман', hint: 'Рычаги кулаков направлены на центр задней оси' },
+      { kind: 'catalog', path: 'servo', label: 'Сервопривод', items: SERVOS, describe: (c) => `${c.servo.bodyL}×${c.servo.bodyW}×${c.servo.bodyH} мм, уши ${c.servo.flangeL} мм, ${c.servo.torque} кг·см` },
+    ],
+    advanced: [
+      { kind: 'number', path: 'servo.bodyL', label: 'Корпус L', unit: 'мм', min: 10, max: 80, step: 0.1 },
+      { kind: 'number', path: 'servo.bodyW', label: 'Корпус W', unit: 'мм', min: 6, max: 40, step: 0.1 },
+      { kind: 'number', path: 'servo.bodyH', label: 'Корпус H', unit: 'мм', min: 8, max: 60, step: 0.1 },
+      { kind: 'number', path: 'servo.flangeL', label: 'Ушки, длина', unit: 'мм', min: 12, max: 90, step: 0.1 },
+      { kind: 'number', path: 'servo.flangeZ', label: 'Ушки, высота', unit: 'мм', min: 2, max: 50, step: 0.1 },
+      { kind: 'number', path: 'servo.holeSpacing', label: 'Шаг отверстий', unit: 'мм', min: 10, max: 80, step: 0.1 },
+      { kind: 'number', path: 'servo.holeD', label: 'Отверстие', unit: 'мм', min: 1, max: 6, step: 0.1 },
+      { kind: 'number', path: 'servo.shaftX', label: 'Вал от торца', unit: 'мм', min: 2, max: 30, step: 0.1 },
+      { kind: 'number', path: 'servo.shaftTopZ', label: 'Высота вала', unit: 'мм', min: 8, max: 70, step: 0.1 },
+    ],
+  },
+  {
+    id: 'motor',
+    title: 'Мотор',
+    icon: 'motor',
+    fields: [
+      { kind: 'catalog', path: 'motor', label: 'Модель', items: MOTORS, describe: (c) => `Ø${c.motor.d}${c.motor.flat ? ` / срез ${c.motor.flat}` : ''} × ${c.motor.len} мм, вал ${c.motor.shaftD} мм${c.motor.holeSpacing ? `, крепёж M${c.motor.screw} шаг ${c.motor.holeSpacing}` : ''}` },
+    ],
+    advanced: [
+      { kind: 'number', path: 'motor.d', label: 'Диаметр', unit: 'мм', min: 6, max: 60, step: 0.1 },
+      { kind: 'number', path: 'motor.flat', label: 'Срез боковин', unit: 'мм', min: 0, max: 60, step: 0.1, hint: 'Расстояние между лысками, 0 — круглый' },
+      { kind: 'number', path: 'motor.len', label: 'Длина корпуса', unit: 'мм', min: 8, max: 120, step: 0.1 },
+      { kind: 'number', path: 'motor.shaftD', label: 'Вал Ø', unit: 'мм', min: 1, max: 8, step: 0.05 },
+      { kind: 'number', path: 'motor.shaftLen', label: 'Вал, длина', unit: 'мм', min: 2, max: 40, step: 0.5 },
+      { kind: 'number', path: 'motor.bossD', label: 'Буртик Ø', unit: 'мм', min: 0, max: 20, step: 0.1 },
+      { kind: 'number', path: 'motor.holeSpacing', label: 'Шаг крепежа', unit: 'мм', min: 0, max: 50, step: 0.1 },
+      { kind: 'number', path: 'motor.holeSpacing2', label: 'Шаг крепежа 2', unit: 'мм', min: 0, max: 50, step: 0.1 },
+      { kind: 'select', path: 'motor.screw', label: 'Винты', options: [1.6, 2, 2.5, 3].map((m) => ({ value: m, label: `M${m}` })) },
+    ],
+  },
+  {
+    id: 'battery',
+    title: 'Аккумулятор',
+    icon: 'battery',
+    fields: [
+      { kind: 'catalog', path: 'battery', label: 'Тип', items: BATTERIES, describe: (c) => c.battery.kind === 'cyl' ? `Ячейки Ø${c.battery.d}×${c.battery.len} мм · ${c.battery.series}S${c.battery.parallel}P = ${(c.battery.series * c.battery.voltage).toFixed(1)} В` : `Плоский ${c.battery.l}×${c.battery.w}×${c.battery.h} мм · ${c.battery.voltage} В` },
+      { kind: 'number', path: 'battery.series', label: 'Последовательно (S)', min: 1, max: 6, step: 1, show: (c) => c.battery.kind === 'cyl' },
+      { kind: 'number', path: 'battery.parallel', label: 'Параллельно (P)', min: 1, max: 4, step: 1, show: (c) => c.battery.kind === 'cyl' },
+    ],
+    advanced: [
+      { kind: 'number', path: 'battery.d', label: 'Ячейка Ø', unit: 'мм', min: 8, max: 40, step: 0.1, show: (c) => c.battery.kind === 'cyl' },
+      { kind: 'number', path: 'battery.len', label: 'Ячейка L', unit: 'мм', min: 20, max: 100, step: 0.1, show: (c) => c.battery.kind === 'cyl' },
+      { kind: 'number', path: 'battery.l', label: 'Длина', unit: 'мм', min: 20, max: 200, step: 0.5, show: (c) => c.battery.kind === 'flat' },
+      { kind: 'number', path: 'battery.w', label: 'Ширина', unit: 'мм', min: 10, max: 100, step: 0.5, show: (c) => c.battery.kind === 'flat' },
+      { kind: 'number', path: 'battery.h', label: 'Высота', unit: 'мм', min: 4, max: 60, step: 0.5, show: (c) => c.battery.kind === 'flat' },
+    ],
+  },
+  {
+    id: 'electronics',
+    title: 'Электроника',
+    icon: 'chip',
+    fields: [{ kind: 'boards', path: 'boards', label: 'Платы' }],
+  },
+  {
+    id: 'make',
+    title: 'Печать и сборка',
+    icon: 'printer',
+    fields: [
+      { kind: 'segmented', path: 'make.tires', label: 'Шины', options: MAKE, show: wheeled },
+      { kind: 'segmented', path: 'make.axles', label: 'Оси', options: MAKE, hint: 'Покупка = стальной пруток' },
+      { kind: 'segmented', path: 'make.gears', label: 'Шестерни', options: MAKE },
+      { kind: 'segmented', path: 'make.links', label: 'Тяги', options: MAKE, show: (c) => c.type !== 'tank' && c.type !== 'skid' },
+      { kind: 'segmented', path: 'make.leafSprings', label: 'Рессоры', options: MAKE, show: (c) => solidAxle(c) && c.suspension.kind === 'leaf' },
+      { kind: 'segmented', path: 'make.shocks', label: 'Амортизаторы', options: MAKE, show: (c) => solidAxle(c) && c.suspension.kind === 'coil' },
+      { kind: 'segmented', path: 'make.driveshafts', label: 'Карданы', options: MAKE, show: (c) => c.drive.transfer === 'shaft' },
+      { kind: 'select', path: 'print.material', label: 'Пластик', options: ['PLA', 'PETG', 'ABS', 'ASA'].map((m) => ({ value: m, label: m })) },
+      { kind: 'color', path: 'print.color', label: 'Цвет деталей' },
+      { kind: 'color', path: 'print.accent', label: 'Цвет акцентов' },
+      { kind: 'number', path: 'print.tol', label: 'Допуск посадок', unit: 'мм', min: 0, max: 0.8, step: 0.05 },
+      { kind: 'select', path: 'print.screw', label: 'Основной крепёж', options: [2.5, 3, 4].map((m) => ({ value: m, label: `M${m}` })) },
+      { kind: 'number', path: 'print.bedX', label: 'Стол X', unit: 'мм', min: 80, max: 1000, step: 1 },
+      { kind: 'number', path: 'print.bedY', label: 'Стол Y', unit: 'мм', min: 80, max: 1000, step: 1 },
+      { kind: 'number', path: 'print.bedZ', label: 'Стол Z', unit: 'мм', min: 50, max: 1000, step: 1 },
+    ],
+  },
+];
+
+export const BOARD_CATALOG = BOARDS;
+
+// ------------------------------------------------------------------ path helpers
+
+export function getPath(obj: unknown, path: string): unknown {
+  let cur: unknown = obj;
+  for (const k of path.split('.')) {
+    if (cur === null || typeof cur !== 'object') return undefined;
+    cur = (cur as Record<string, unknown>)[k];
+  }
+  return cur;
+}
+
+export function setPath<T>(obj: T, path: string, value: unknown): T {
+  const keys = path.split('.');
+  const root = structuredClone(obj) as Record<string, unknown>;
+  let cur = root;
+  for (let i = 0; i < keys.length - 1; i++) {
+    const next = cur[keys[i]];
+    if (next === null || typeof next !== 'object') return obj;
+    cur = next as Record<string, unknown>;
+  }
+  cur[keys[keys.length - 1]] = value;
+  return root as T;
+}
+
+/** Every field path in the schema (used by tests). */
+export function allPaths(): string[] {
+  const out: string[] = [];
+  for (const s of SECTIONS) for (const f of [...s.fields, ...(s.advanced ?? [])]) if ('path' in f) out.push(f.path);
+  return out;
+}
