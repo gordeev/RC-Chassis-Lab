@@ -3,6 +3,7 @@ import type { S3 } from '../src/cad/csg';
 import { ManifoldEvaluator, loadManifold } from '../src/cad/evalManifold';
 import { presetConfig } from '../src/model/presets';
 import { rim, rimPrint, tire } from '../src/parts/wheels';
+import { buildAssembly } from '../src/assembly/build';
 
 /** Area (mm²) of faces that overhang more than 45° and are not on the bed. */
 function overhang(ev: ManifoldEvaluator, node: S3): number {
@@ -45,6 +46,20 @@ describe('wheels print without supports', () => {
       c.wheels.hub = hub;
       // only the roof of the collar / bearing seat (a bridged circle) may overhang
       expect(overhang(ev, rimPrint(rim(c), c).node), `${style} ${hub}`).toBeLessThan(80);
+    }
+  });
+});
+
+// Printed driveshafts and the U-joints in the knuckles print standing as modelled, no supports.
+describe('driveshaft parts print without supports', () => {
+  it('yokes, blocks, tube, rod', async () => {
+    const ev = new ManifoldEvaluator(await loadManifold());
+    const asm = buildAssembly(presetConfig('crawler'));
+    const ids = ['uj-yoke', 'uj-block', 'ds-tube-front', 'ds-rod-front', 'ds-tube-rear', 'ds-rod-rear'];
+    for (const id of ids) {
+      const p = asm.parts.find((x) => x.id === id);
+      expect(p, id).toBeDefined();
+      expect(overhang(ev, p!.node), id).toBeLessThan(25);
     }
   });
 });

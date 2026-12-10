@@ -4,7 +4,7 @@
  * through the origin, stub axle along +Y at z=0, steering arm toward -X.
  */
 import type { S3, V3 } from '../cad/csg';
-import { box, cyl, cylY, diff, extrude, move, poly, rect, rotate, union } from '../cad/csg';
+import { box, cyl, cylY, diff, extrude, inter, move, poly, rect, rotate, union } from '../cad/csg';
 import { Tf } from '../cad/transform';
 import { screwSpec } from '../model/catalog/hardware';
 import { holeZ, screwClear, screwTap } from './common';
@@ -34,11 +34,14 @@ export function knuckleStubStart(o: { axleD: number; tol: number; kingpinM: numb
  * is a C open to the axle, with a chamber for the drive joint between the
  * upper and lower kingpin bosses (split kingpins, one screw from each side).
  */
-export function knuckle(g: KnuckleGeom, o: { axleD: number; tol: number; kingpinM: number; jointR?: number }): S3 {
+export function knuckle(g: KnuckleGeom, o: { axleD: number; tol: number; kingpinM: number; jointR?: number; journal?: { r: number; len: number } }): S3 {
   const r = knuckleRadius(o.axleD, o.jointR);
   const h = g.gap - 0.6;
   const body = cyl(r, h, { center: true });
-  const stub = move(cylY(o.axleD / 2 + 3, g.stubLen - 1), 0, 0, 0);
+  // `journal`: the printed joint's stub yoke runs in a bore of the stub boss, out to `len` from the kingpin
+  const stub = o.journal
+    ? cylY(Math.max(o.axleD / 2 + 3, o.journal.r + 2), Math.max(g.stubLen - 1, o.journal.len))
+    : cylY(o.axleD / 2 + 3, g.stubLen - 1);
   const [ax, ay] = g.arm;
   const len = Math.hypot(ax, ay);
   const ang = (Math.atan2(ay, ax) * 180) / Math.PI;
@@ -51,6 +54,11 @@ export function knuckle(g: KnuckleGeom, o: { axleD: number; tol: number; kingpin
     // chamber for the joint, the inboard half open for the inner shaft to swing in
     cuts.push(cyl(jr, 2 * jr, { center: true }), move(box(2 * r + 2, r + 1, 2 * jr, true), 0, -(r + 1) / 2, 0));
     cuts.push(cylY(o.axleD / 2 + o.tol / 2 + 0.3, 200));
+    // teardrop bore: the knuckle prints kingpin-up, so the journal's roof rises at 45° instead of bridging
+    if (o.journal) {
+      const jr = o.journal.r;
+      cuts.push(cylY(jr, 200), inter(rotate(move(box(2 * jr, 200, 2 * jr, 'x'), 0, 0, -jr), 0, 45, 0), move(box(4 * jr, 200, 4 * jr, 'x'), 0, 0, 0)));
+    }
   } else {
     cuts.push(move(cylY(o.axleD / 2 + o.tol / 2, 200), 0, knuckleStubStart(o), 0));
   }

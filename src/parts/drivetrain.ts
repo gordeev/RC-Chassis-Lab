@@ -259,13 +259,103 @@ export function driveshaft(L: number, d: number): S3 {
   return union(yoke(0, false), tube, yoke(L, true));
 }
 
-/** Printed telescopic shaft pair: hex tube + hex rod. Both along Z, base z=0. */
-export function printedShaftPair(L: number, af: number, tol: number): { tube: S3; rod: S3 } {
-  const tubeLen = L * 0.58;
-  const rodLen = L * 0.62;
-  const tube = diff(union(cyl(af * 0.85, tubeLen), cyl(af * 1.1, 6)), move(hexPrism(af + tol + 0.2, tubeLen), 0, 0, 3), holeZ(3.2));
-  const rod = union(hexPrism(af, rodLen), cyl(af * 1.1, 6));
-  return { tube, rod: diff(rod, move(rotate(cyl(1.6, af * 3, { center: true }), 90, 0, 0), 0, 0, 3)) };
+// ---------------------------------------------------------------- printed universal joints
+
+/**
+ * Printed universal joint for a `d` shaft: two yokes (pairs of ears with a pin
+ * hole) and a square block between them. The two steel pins sit `off` apart
+ * along the shaft so they never cross; every part prints standing as modelled
+ * (ears up, pin holes horizontal), no supports.
+ */
+export interface UJoint {
+  d: number;
+  pin: number; // steel pin (or M2 screw) diameter
+  bs: number; // block side
+  off: number; // pin axes apart along the shaft
+  blockL: number; // block length along the shaft
+  gap: number; // between the ears of one yoke
+  earT: number;
+  earW: number;
+  e: number; // ear base to its pin (room for the block to swing)
+  rb: number; // envelope radius of the ears
+  hubR: number;
+  hubL: number;
+  pinL: number;
+}
+
+export function uJoint(d: number): UJoint {
+  const pin = d < 4 ? 1.5 : 2;
+  const bs = pin + 4;
+  const off = pin + 1.4;
+  const blockL = off + pin + 3;
+  const gap = bs + 0.6;
+  const earT = 2.2;
+  const earW = bs;
+  const rb = Math.hypot(gap / 2 + earT, earW / 2);
+  return {
+    d, pin, bs, off, blockL, gap, earT, earW, rb,
+    e: Math.hypot((blockL - off) / 2, bs / 2) + 0.6,
+    hubR: Math.max(d / 2 + 2.4, rb),
+    hubL: Math.max(7, d * 1.4),
+    pinL: Math.floor(gap + 2 * earT - 0.4),
+  };
+}
+
+/** Ears standing on z=0 (normal Y), round tops, pin at z=e; and the pin-hole cut. */
+function ujEars(u: UJoint, tol: number): { ears: S3; hole: S3 } {
+  const ear = (y0: number) => move(union(box(u.earW, u.earT, u.e, 'x'), move(cylY(u.earW / 2, u.earT), 0, 0, u.e)), 0, y0, 0);
+  return {
+    ears: union(ear(u.gap / 2), ear(-u.gap / 2 - u.earT)),
+    hole: move(cylY((u.pin + tol) / 2, u.gap + 2 * u.earT + 2, { center: true }), 0, 0, u.e),
+  };
+}
+
+/** Yoke on a steel shaft: hub with the bore and an M3 set screw, ears on top. Pin at z = `pinZ`. */
+export function ujShaftYoke(u: UJoint, tol: number): { node: S3; pinZ: number } {
+  const { ears, hole } = ujEars(u, tol);
+  const node = diff(
+    union(cyl(u.hubR, u.hubL), move(ears, 0, 0, u.hubL)),
+    holeZ(u.d + tol, 2 * u.hubL + 1),
+    move(cylX(screwSpec(3).tap / 2, u.hubR + 1), 0, 0, u.hubL / 2),
+    move(hole, 0, 0, u.hubL),
+  );
+  return { node, pinZ: u.hubL + u.e };
+}
+
+/** Joint block, z ∈ [0, blockL]: pin hole along Y below the middle, along X above it (pins press in). */
+export function ujBlock(u: UJoint): S3 {
+  const zc = u.blockL / 2;
+  return diff(
+    box(u.bs, u.bs, u.blockL, 'xy'),
+    move(cylY((u.pin + 0.1) / 2, u.bs + 2, { center: true }), 0, 0, zc - u.off / 2),
+    move(cylX((u.pin + 0.1) / 2, u.bs + 2, { center: true }), 0, 0, zc + u.off / 2),
+  );
+}
+
+/**
+ * Telescopic middle shaft: a tube with a hex bore open at the bottom and a hex
+ * rod, each ending in a 45° cone and a yoke at the top. Printed standing as
+ * modelled. `tubePinZ` / `rodPinZ`: pin height above the part's bottom.
+ */
+export function ujMiddle(u: UJoint, o: { tubeLen: number; rodLen: number; af: number; tol: number }): { tube: S3; rod: S3; tubePinZ: number; rodPinZ: number; afT: number } {
+  const { ears, hole } = ujEars(u, o.tol);
+  const afT = o.af + 3.6 + o.tol;
+  const head = (z: number, rIn: number) => {
+    const cone = Math.max(0.6, u.rb - rIn);
+    return { node: union(move(cyl(rIn, cone, { r2: u.rb }), 0, 0, z), move(cyl(u.rb, 1.5), 0, 0, z + cone), move(ears, 0, 0, z + cone + 1.5)), pin: z + cone + 1.5 + u.e, holeAt: z + cone + 1.5 };
+  };
+  const ht = head(o.tubeLen, afT / 2);
+  const hr = head(o.rodLen, o.af / 2);
+  // the bore ends in a 45° cone (no flat ceiling to bridge)
+  const boreR = (o.af + o.tol + 0.2) / Math.sqrt(3);
+  const tube = diff(union(hexPrism(afT, o.tubeLen), ht.node), move(hexPrism(o.af + o.tol + 0.2, o.tubeLen - 2), 0, 0, -0.01), move(cyl(boreR, boreR, { r2: 0.05 }), 0, 0, o.tubeLen - 2.02), move(hole, 0, 0, ht.holeAt));
+  const rod = diff(union(hexPrism(o.af, o.rodLen), hr.node), move(hole, 0, 0, hr.holeAt));
+  return { tube, rod, tubePinZ: ht.pin, rodPinZ: hr.pin, afT };
+}
+
+/** Heads (cone + collar + ears to the pin) of the middle shaft parts: length past the hex body. */
+export function ujHeadLen(u: UJoint, rIn: number): number {
+  return Math.max(0.6, u.rb - rIn) + 1.5 + u.e;
 }
 
 export { gearOuterR, gearPitchR };
