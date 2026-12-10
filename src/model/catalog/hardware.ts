@@ -18,7 +18,7 @@ export const SCREWS: ScrewSpec[] = [
   { m: 4, clearance: 4.5, tap: 3.5, headD: 7.0, headH: 4.0, nutAF: 7.0, nutH: 3.2, insertD: 5.6, insertL: 6 },
 ];
 
-/** Grouped by bore (1 … 6), light series first within a bore. Bores 1…2 take bicycle spokes as axles. */
+/** Grouped by bore (1 … 7), light series first within a bore. Bores 1…2 take bicycle spokes as axles. */
 export const BEARINGS: BearingSpec[] = [
   { id: '681', d: 1, D: 3, B: 1 },
   { id: '681X', d: 1.5, D: 4, B: 2 },
@@ -41,10 +41,21 @@ export const BEARINGS: BearingSpec[] = [
   { id: 'MR106', d: 6, D: 10, B: 3 },
   { id: '686', d: 6, D: 13, B: 5 },
   { id: '626', d: 6, D: 19, B: 6 },
+  { id: '687', d: 7, D: 14, B: 5 },
+  { id: '697', d: 7, D: 17, B: 5 },
+  { id: '627', d: 7, D: 22, B: 7 },
+];
+
+/**
+ * A bought bearing kit the user owns: the subset of catalogue ids on its shelves.
+ * Automatic bearing selection can be limited to it (`Config.print.bearingKit`).
+ */
+export const BEARING_KITS: { id: string; name: string; ids: string[] }[] = [
+  { id: 'kit42', name: 'Набор 42 шт.: 623, 627, 693, 685, 624, 687', ids: ['623', '627', '693', '685', '624', '687'] },
 ];
 
 /** First choice per axle/shaft diameter (matches `Config.drive.axleD`). */
-const SHAFT_DEFAULTS: Record<number, string> = { 1.5: '681X', 2: 'MR52', 3: '693', 4: 'MR104', 5: 'MR105', 6: '686' };
+const SHAFT_DEFAULTS: Record<number, string> = { 1.5: '681X', 2: 'MR52', 3: '693', 4: 'MR104', 5: 'MR105', 6: '686', 7: '687' };
 
 /** Guard against float noise in requested diameters coming from UI arithmetic. */
 const EPS = 1e-9;
@@ -52,6 +63,7 @@ const EPS = 1e-9;
 const SCREWS_BY_M = [...SCREWS].sort((a, b) => a.m - b.m);
 const BEARINGS_BY_SIZE = [...BEARINGS].sort((a, b) => a.d - b.d || a.D - b.D || a.B - b.B);
 const BEARINGS_BY_ID = new Map<string, BearingSpec>(BEARINGS.map((b) => [b.id, b]));
+const KIT_IDS = new Map<string, Set<string>>(BEARING_KITS.map((k) => [k.id, new Set(k.ids)]));
 
 /** Screw for a nominal size: exact match, else the nearest larger, else the largest. */
 export function screwSpec(m: number): ScrewSpec {
@@ -87,15 +99,30 @@ export function bearingBore(axleD: number): number {
 }
 
 /**
+ * Bearing for a shaft of diameter `d` when the automatic choice must come from kit `kit`:
+ * among the kit's bearings of the bore `bearingBore(d)` runs in (i.e. same bore as the
+ * automatic choice), the lightest one (smallest outer, then width). `kit` "" or an unknown
+ * kit ignores the kit and {@link bearingForShaft} answers; so does a bore the kit has no shelf for.
+ */
+export function bearingForShaftKit(d: number, kit: string): BearingSpec {
+  const ids = KIT_IDS.get(kit);
+  if (!ids) return bearingForShaft(d);
+  const bore = bearingBore(d);
+  // BEARINGS_BY_SIZE is sorted by bore, then outer, then width: the first hit is the lightest
+  for (const b of BEARINGS_BY_SIZE) if (ids.has(b.id) && Math.abs(b.d - bore) < EPS) return b;
+  return bearingForShaft(d);
+}
+
+/**
  * Wheel-hub bearing: the user's catalogue choice `id` when its bore is the bore
  * an axle of `axleD` runs in, else the automatic choice for that shaft.
- * `id` "" is "Авто", `id` "custom" is the hand-typed size `custom` (id "custom", its own d/D/B).
+ * `id` "" is "Авто" (from the bearing kit `kit` when set), `id` "custom" is the hand-typed size `custom` (id "custom", its own d/D/B).
  */
-export function wheelBearingFor(id: string, axleD: number, custom?: CustomBearingSize): BearingSpec {
+export function wheelBearingFor(id: string, axleD: number, custom?: CustomBearingSize, kit = ''): BearingSpec {
   if (id === 'custom' && custom) return { id: 'custom', d: custom.d, D: custom.D, B: custom.B };
   const b = id === '' ? undefined : BEARINGS_BY_ID.get(id);
   if (b && Math.abs(b.d - bearingBore(axleD)) < EPS) return b;
-  return bearingForShaft(axleD);
+  return bearingForShaftKit(axleD, kit);
 }
 
 /** Shop label, e.g. "MR105 5×10×4" (× = U+00D7). */

@@ -1,4 +1,4 @@
-import { bearingForShaft } from './catalog/hardware';
+import { bearingForShaftKit } from './catalog/hardware';
 import { gearSizes, trackOf, type Config } from './config';
 
 /**
@@ -93,7 +93,7 @@ export function paramLimits(c: Config): Record<string, Limit> {
 
       // 6. The axle (on its bearing/kingpin carrier) must stay above the plate.
       const t = c.body.thickness;
-      const b = bearingForShaft(c.drive.axleD);
+      const b = bearingForShaftKit(c.drive.axleD, c.print.bearingKit);
       const kingR = Math.max(5, c.drive.axleD / 2 + 3.5);
       const gap = Math.max(14, 2 * kingR + 4);
       const maxClear = Math.floor(Math.min(R - t - b.D / 2 - 5, R - gap / 2 - 4 - t - 2));
@@ -104,7 +104,7 @@ export function paramLimits(c: Config): Record<string, Limit> {
     if (c.type === 'skid') {
       const t = c.body.thickness;
       const m = c.motor;
-      const unit = m.kind === 'tt' && m.gearbox ? m.gearbox.w / 2 + 1 : m.kind === 'n20' && m.gearbox ? m.d / 2 + 2 : bearingForShaft(c.drive.axleD).D / 2 + 5;
+      const unit = m.kind === 'tt' && m.gearbox ? m.gearbox.w / 2 + 1 : m.kind === 'n20' && m.gearbox ? m.d / 2 + 2 : bearingForShaftKit(c.drive.axleD, c.print.bearingKit).D / 2 + 5;
       const idler = c.drive.motorsPerSide === 1 ? c.drive.axleD / 2 + 6 : 0;
       setMax('body.clearance', Math.floor(R - t - Math.max(unit, idler)), `Колёса Ø${mm(c.wheels.d)}: моторы и оси стоят на плите под осью колёс`);
       // side gear drives: the spur hangs at the axle height

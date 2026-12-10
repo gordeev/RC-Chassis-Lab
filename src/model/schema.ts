@@ -97,7 +97,7 @@ export const SECTIONS: Section[] = [
       {
         kind: 'info',
         text: (c) => {
-          const b = wheelBearingFor(c.wheels.bearing, c.drive.axleD, c.wheels.bearingCustom);
+          const b = wheelBearingFor(c.wheels.bearing, c.drive.axleD, c.wheels.bearingCustom, c.print.bearingKit);
           const name = b.id === 'custom' ? `свой ${b.d}×${b.D}×${b.B}` : bearingLabel(b);
           const smallBore = b.d < c.drive.axleD ? ' — внутренний Ø меньше оси!' : '';
           return `Ступица на 2 подшипниках ${name} (внутр. Ø${b.d}, наружн. Ø${b.D}, ширина ${b.B} мм) на колесо; посадка в диск с натягом, снаружи — шайба и стопорное кольцо.${smallBore}`;
@@ -235,6 +235,13 @@ export const SECTIONS: Section[] = [
       { kind: 'segmented', path: 'make.leafSprings', label: 'Рессоры', options: MAKE, show: (c) => solidAxle(c) && c.suspension.kind === 'leaf' },
       { kind: 'segmented', path: 'make.shocks', label: 'Амортизаторы', options: MAKE, show: (c) => solidAxle(c) && c.suspension.kind === 'coil' },
       { kind: 'segmented', path: 'make.driveshafts', label: 'Карданы', options: MAKE, show: (c) => c.drive.transfer === 'shaft' },
+      {
+        kind: 'segmented',
+        path: 'print.bearingKit',
+        label: 'Подшипники',
+        options: [{ value: '', label: 'Любые' }, { value: 'kit42', label: 'Из набора 42 шт.' }],
+        hint: 'Автоматический выбор подшипников берёт размеры из набора: 623, 627, 693, 685, 624, 687',
+      },
       { kind: 'select', path: 'print.material', label: 'Пластик', options: ['PLA', 'PETG', 'ABS', 'ASA'].map((m) => ({ value: m, label: m })) },
       { kind: 'color', path: 'print.color', label: 'Цвет деталей' },
       { kind: 'color', path: 'print.accent', label: 'Цвет акцентов' },

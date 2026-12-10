@@ -30,7 +30,7 @@ function makeConfig(): Config {
     battery: { id: '18650', name: '18650 cell', kind: 'cyl', d: 18.3, len: 65, voltage: 3.7, capacity: 3000, mass: 47, chemistry: 'Li-ion', series: 2, parallel: 2 },
     boards: [{ id: '30a-esc', name: '30A ESC', role: 'esc', l: 35, w: 25, h: 9, holes: [{ x: 3, y: 3 }], holeD: 3 }],
     make: { axles: 'print', tires: 'buy', leafSprings: 'print', driveshafts: 'print', links: 'print', gears: 'print', shocks: 'buy' },
-    print: { bedX: 220, bedY: 220, bedZ: 250, tol: 0.2, screw: 3, material: 'PLA', color: '#1d6fb8', accent: '#ff8800' },
+    print: { bedX: 220, bedY: 220, bedZ: 250, tol: 0.2, screw: 3, material: 'PLA', color: '#1d6fb8', accent: '#ff8800', bearingKit: '' },
   };
 }
 

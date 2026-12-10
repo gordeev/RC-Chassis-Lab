@@ -7,7 +7,7 @@ import type { S3 } from '../cad/csg';
 import { box, cyl, cylY, diff, move, rotate, mirror, union } from '../cad/csg';
 import { gearCenterDistance, gearOuterR } from '../cad/profiles';
 import { Tf } from '../cad/transform';
-import { bearingForShaft, bearingLabel, screwSpec } from '../model/catalog/hardware';
+import { bearingForShaftKit, bearingLabel, screwSpec } from '../model/catalog/hardware';
 import { gearSizes, trackOf, type Config } from '../model/config';
 import { Ctx } from './ctx';
 import type { Assembly, Finish, PartDef } from './types';
@@ -277,7 +277,7 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
   const m = c.motor;
   const d = c.drive;
   const tol = c.print.tol;
-  const b = bearingForShaft(d.axleD);
+  const b = bearingForShaftKit(d.axleD, c.print.bearingKit);
   const C = gearCenterDistance(d.module, d.pinion, d.spur);
   const r = m.d / 2;
   // motor centre height: above the base with clearance, as close to the axle height as possible
@@ -443,7 +443,7 @@ function buildBuggy(ctx: Ctx): void {
   const wb = c.body.wheelbase;
   const ht = c.body.track / 2;
   const t = c.body.thickness;
-  const b = bearingForShaft(c.drive.axleD);
+  const b = bearingForShaftKit(c.drive.axleD, c.print.bearingKit);
   const kingR = Math.max(5, c.drive.axleD / 2 + 3.5);
   const gap = Math.max(14, 2 * kingR + 4);
   const tab = 4;
@@ -697,7 +697,7 @@ function buildSolidAxle(ctx: Ctx): void {
   const wb = c.body.wheelbase;
   const ht = c.body.track / 2;
   const d = c.drive;
-  const b = bearingForShaft(d.axleD);
+  const b = bearingForShaftKit(d.axleD, c.print.bearingKit);
   const { bevelM, bevelFace } = gearSizes(c);
   const ringR = gearOuterR(bevelM, d.ring);
   const wi = ht - g.w / 2;
@@ -1483,7 +1483,7 @@ function buildSkid(ctx: Ctx): void {
   const limits: [number, string][] = [];
   if (tt) limits.push([R - m.gearbox!.w / 2 - 1 - t, 'мотор-редуктор TT стоит на плите соосно колесу']);
   else if (coax) limits.push([R - m.d / 2 - 2 - t, `мотор ${m.name} лежит в мотораме соосно колесу`]);
-  else limits.push([R - t - bearingForShaft(ad).D / 2 - 5, 'оси должны быть выше плиты']);
+  else limits.push([R - t - bearingForShaftKit(ad, c.print.bearingKit).D / 2 - 5, 'оси должны быть выше плиты']);
   if (freeX !== null) limits.push([R - t - ad / 2 - 6, 'опоры общей оси передних колёс стоят на плите']);
   for (const [maxClear, why] of limits) {
     if (clear > maxClear) {

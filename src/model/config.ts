@@ -1,4 +1,4 @@
-import { bearing, bearingBore } from './catalog/hardware';
+import { BEARING_KITS, bearing, bearingBore } from './catalog/hardware';
 import type { BatterySpec, BoardSpec, CustomBearingSize, MotorSpec, ServoSpec, SpringSpec } from './catalog/types';
 
 /**
@@ -136,6 +136,8 @@ export interface Config {
     material: 'PLA' | 'PETG' | 'ABS' | 'ASA';
     color: string;
     accent: string;
+    /** bearing kit id from `BEARING_KITS` the automatic bearing choice uses; '' = any catalogue bearing */
+    bearingKit: string;
   };
 }
 
@@ -276,6 +278,8 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   c.print.bedX = clamp(c.print.bedX, 80, 1000);
   c.print.bedY = clamp(c.print.bedY, 80, 1000);
   c.print.bedZ = clamp(c.print.bedZ, 50, 1000);
+  // a bought bearing kit must exist; '' (and junk) is "any catalogue bearing"
+  if (!BEARING_KITS.some((k) => k.id === c.print.bearingKit)) c.print.bearingKit = '';
 
   // ---- cross-field rules
   if (c.type === 'tank') {

@@ -249,7 +249,7 @@ describe('wheels.bearing schema', () => {
 
   it('has one selector per catalogue bore with the catalogue options', () => {
     const bores = [...new Set(BEARINGS.map((b) => b.d))].sort((a, b) => a - b);
-    expect(bores).toEqual([1, 1.5, 2, 3, 4, 5, 6]);
+    expect(bores).toEqual([1, 1.5, 2, 3, 4, 5, 6, 7]);
     expect(selects).toHaveLength(bores.length);
     for (const bore of bores) {
       const f = selects[bores.indexOf(bore)];

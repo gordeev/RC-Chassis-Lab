@@ -24,7 +24,7 @@ export interface WheelGeom {
 
 /** Hub bearing: the catalogue choice (or the typed size) from `wheels.bearing`. */
 export function wheelBearing(c: Config): BearingSpec {
-  return wheelBearingFor(c.wheels.bearing, c.drive.axleD, c.wheels.bearingCustom);
+  return wheelBearingFor(c.wheels.bearing, c.drive.axleD, c.wheels.bearingCustom, c.print.bearingKit);
 }
 
 /** Hex hub across flats and pocket depth for the hub style. */

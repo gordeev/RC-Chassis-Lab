@@ -105,6 +105,14 @@ export interface BoardSpec {
   holeD: number;
   /** turned 90° on the deck from the automatic orientation (long side along X) */
   rot?: 0 | 90;
+  /** motor channels the board drives itself (a receiver with built-in drivers: 2) */
+  motorOut?: number;
+  /** supply voltage range, V */
+  vin?: [number, number];
+  /** battery/servo connector on the board, e.g. "PH2.0", "XH2.54" */
+  connector?: string;
+  /** sizes are catalogue estimates, not measured from the real board */
+  approx?: boolean;
 }
 
 export interface SpringSpec {

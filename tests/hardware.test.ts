@@ -33,6 +33,7 @@ describe('ball bearings', () => {
     expect(BEARINGS.map((b) => b.id)).toEqual([
       '681', '681X', '691X', 'MR52', '692', 'MR62', 'MR63',
       '683', '693', '623', 'MR74', 'MR84', 'MR104', '624', 'MR85', 'MR105', '685', '625', 'MR106', '686', '626',
+      '687', '697', '627',
     ]);
   });
 
@@ -56,12 +57,13 @@ describe('ball bearings', () => {
     expect(bearingForShaft(4).id).toBe('MR104');
     expect(bearingForShaft(5).id).toBe('MR105');
     expect(bearingForShaft(6).id).toBe('686');
+    expect(bearingForShaft(7).id).toBe('687');
   });
 
   it('picks the smallest fitting bearing for other shafts, else the largest bore', () => {
     expect(bearingForShaft(3.5).d).toBeGreaterThanOrEqual(3.5);
     expect(bearingForShaft(5.5).id).toBe('MR106');
-    expect(bearingForShaft(20).id).toBe('626');
+    expect(bearingForShaft(20).id).toBe('627');
     for (let d = 1; d <= 6; d += 0.5) expect(bearingForShaft(d).d).toBeGreaterThanOrEqual(d);
   });
 
@@ -83,7 +85,7 @@ describe('ball bearings', () => {
     expect(bearingBore(4)).toBe(4);
     expect(bearingBore(5)).toBe(5);
     // beyond the catalogue the largest bore is the best there is
-    expect(bearingBore(8)).toBe(6);
+    expect(bearingBore(8)).toBe(7);
     for (const d of [1.5, 1.7, 2, 2.5, 3, 4, 5, 6]) expect(bearingBore(d)).toBeGreaterThanOrEqual(d - 0.3);
   });
 

@@ -148,6 +148,7 @@ function makeBaseConfig(): Config {
       material: 'PLA',
       color: '#1d6fb8',
       accent: '#ff8800',
+      bearingKit: '',
     },
   };
 }
