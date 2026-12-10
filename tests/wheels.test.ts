@@ -160,7 +160,8 @@ describe('any axle diameter', () => {
     const c = wheelCfg({ hub: 'bearing', axleD: 1.7 });
     const asm = buildAssembly(c);
     expect(asm.warnings.filter((w) => w.level === 'error')).toEqual([]);
-    expect(bomQty(asm, 'Подшипник', bearingLabel(bearing('MR52')!))).toBe(10);
+    // 8 in the wheel hubs + 3 on the rear axle (mount face plate and a block next to each wheel)
+    expect(bomQty(asm, 'Подшипник', bearingLabel(bearing('MR52')!))).toBe(11);
     expect(bomQty(asm, 'Стопорное кольцо с винтом', 'Ø1.7, наружн. Ø5×4')).toBe(4);
     expect(asm.instances.filter((i) => i.part === 'collar-1.7')).toHaveLength(4);
   });
@@ -231,8 +232,8 @@ describe('bearing hub build', () => {
     expect(bomQty(asm, 'Подшипник', spec)).toBe(8);
     expect(bomQty(asm, 'Шайба', `M${picked.drive.axleD}`)).toBe(4);
     expect(hashNode(rim(picked))).not.toBe(hashNode(rim(auto)));
-    // automatic choice: the same 8 wheel bearings, merged into the buggy's MR105 line (2 more for the gearbox)
-    expect(bomQty(buildAssembly(auto), 'Подшипник', bearingLabel(bearingForShaft(5)))).toBe(10);
+    // automatic choice: the same 8 wheel bearings, merged into the buggy's MR105 line (3 more on the rear axle)
+    expect(bomQty(buildAssembly(auto), 'Подшипник', bearingLabel(bearingForShaft(5)))).toBe(11);
   });
 });
 

@@ -164,7 +164,7 @@ export const SECTIONS: Section[] = [
     icon: 'steer',
     show: servoSteer,
     fields: [
-      { kind: 'number', path: 'steering.maxAngle', label: 'Угол поворота', unit: '°', min: 10, max: 45, step: 1 },
+      { kind: 'number', path: 'steering.maxAngle', label: 'Угол поворота', unit: '°', min: 10, max: 60, step: 1 },
       { kind: 'toggle', path: 'steering.ackermann', label: 'Аккерман', hint: 'Рычаги кулаков направлены на центр задней оси' },
       { kind: 'segmented', path: 'steering.servoMount', label: 'Серво', options: [{ value: 'bridge', label: 'Над балкой' }, { value: 'plate', label: 'На плите' }], hint: 'Над балкой: качалка штифтом прямо в цельную рулевую тягу. На плите: две тяги от качалки к кулакам', show: (c) => c.type === 'buggy' },
       { kind: 'catalog', path: 'servo', label: 'Сервопривод', items: SERVOS, describe: (c) => `${c.servo.bodyL}×${c.servo.bodyW}×${c.servo.bodyH} мм, уши ${c.servo.flangeL} мм, ${c.servo.torque} кг·см` },

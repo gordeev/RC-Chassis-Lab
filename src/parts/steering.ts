@@ -91,6 +91,34 @@ export function knucklePrint(k: S3, g: KnuckleGeom): { node: S3; toVehicle: Tf }
   return { node: move(rotate(k, 180, 0, 0), 0, 0, lift), toVehicle: Tf.of().move(0, 0, -lift).rot(180, 0, 0) };
 }
 
+/** Thickness of `frontBeam` along X (its bar and forks span ±FRONT_BEAM_W/2 around the kingpins). */
+export const FRONT_BEAM_W = 10;
+
+/**
+ * How far inboard of its kingpin a knuckle reaches inside the front beam's bar band
+ * (|x| ≤ FRONT_BEAM_W/2 + 1) while it steers ±maxAngle: the body (radius r) and the arm
+ * (length `la` at Ackermann angle `alpha`, rad, rearward). The beam's fork clearance must exceed it.
+ */
+export function knuckleReach(r: number, la: number, alpha: number, maxAngle: number): number {
+  const band = FRONT_BEAM_W / 2 + 1;
+  let reach = r;
+  for (let a = -maxAngle - 2; a <= maxAngle + 2.01; a += 1) {
+    const phi = alpha + (a * Math.PI) / 180; // arm direction from -X toward the inboard side
+    const c = Math.cos(phi);
+    const sn = Math.sin(phi);
+    for (let l = 0; l <= la + 4; l += 0.5) {
+      const hw = l >= la ? 4 : r * 0.75 + ((3.5 - r * 0.75) * l) / la;
+      for (const k of [-1, 1]) {
+        // arm point l along the arm, offset k·hw across it; inboard = +, rearward x = -
+        const x = -l * c - k * hw * sn;
+        const y = l * sn + k * hw * c;
+        if (Math.abs(x) <= band) reach = Math.max(reach, y);
+      }
+    }
+  }
+  return reach;
+}
+
 /**
  * Front beam for a plate chassis: a flat C-hub profile in the YZ plane (bar,
  * forks above and below each knuckle, post down to the pad) extruded `barW`
@@ -101,12 +129,12 @@ export function knucklePrint(k: S3, g: KnuckleGeom): { node: S3; toVehicle: Tf }
  * `notch` lowers the bar top between ±halfW (room for a servo horn above);
  * `topHoles` are tapped holes along Z into the bar top at those y.
  */
-export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; padDown: number; padL: number; padW: number; tol: number; m: number; kingpinM: number; notch?: { halfW: number; top: number }; topHoles?: number[]; topM?: number }): { node: S3; toVehicle: Tf; holes: [number, number][]; barW: number; top: number } {
-  const barW = 10;
+export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; padDown: number; padL: number; padW: number; tol: number; m: number; kingpinM: number; notch?: { halfW: number; top: number }; topHoles?: number[]; topM?: number; swing?: number }): { node: S3; toVehicle: Tf; holes: [number, number][]; barW: number; top: number } {
+  const barW = FRONT_BEAM_W;
   const barH = o.gap + 2 * o.tab;
   const zb = -barH / 2;
   // the knuckle (body + arm root) swings within `swing` of the kingpin between the forks
-  const swing = o.r + 6;
+  const swing = Math.max(o.r + 6, o.swing ?? 0);
   const parts: S3[] = [box(barW, 2 * (o.kp - swing), barH, true)];
   for (const s of [-1, 1]) {
     const y0 = s * (o.kp - swing - 1);

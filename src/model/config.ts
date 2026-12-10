@@ -269,7 +269,7 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   // a hand-picked hub bearing must exist and fit the bore the axle runs in, else it is automatic; 'custom' is a typed size
   if (w.bearing !== 'custom' && (typeof w.bearing !== 'string' || bearing(w.bearing)?.d !== bearingBore(d.axleD))) w.bearing = '';
 
-  c.steering.maxAngle = clamp(c.steering.maxAngle, 10, 45);
+  c.steering.maxAngle = clamp(c.steering.maxAngle, 10, 60);
   if (c.steering.servoMount !== 'plate') c.steering.servoMount = 'bridge';
   c.battery.series = Math.round(clamp(c.battery.series, 1, 6));
   c.battery.parallel = Math.round(clamp(c.battery.parallel, 1, 4));

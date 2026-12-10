@@ -9,13 +9,17 @@ export interface MountHole { x: number; y: number; m: number }
 
 /**
  * Flat chassis plate centred on the origin, base z=0. Lightening cut-outs avoid
- * every keep-out rectangle (component footprints) and every mount hole.
+ * every keep-out rectangle (component footprints) and every mount hole. `wings`:
+ * local widenings (rounded, full width 2·halfW, `len` along X at `x`), e.g. to
+ * carry bearing blocks out next to the wheels; they are never lightened.
  */
-export function chassisPlate(o: { L: number; W: number; t: number; r: number; pattern: 'none' | 'slots' | 'hex' | 'circles'; holes: MountHole[]; keepouts: Keepout[]; tol: number; noseTaper?: number }): S3 {
+export function chassisPlate(o: { L: number; W: number; t: number; r: number; pattern: 'none' | 'slots' | 'hex' | 'circles'; holes: MountHole[]; keepouts: Keepout[]; tol: number; noseTaper?: number; wings?: { x: number; len: number; halfW: number }[] }): S3 {
   const taper = o.noseTaper ?? 0;
-  const outline = taper > 0
+  const body = taper > 0
     ? extrude(poly(roundedTaper(o.L, o.W, taper, o.r)), o.t)
     : extrude(rect(o.L, o.W, o.r), o.t);
+  const wings = (o.wings ?? []).filter((w) => w.halfW > o.W / 2 + 0.5);
+  const outline = wings.length ? union(body, ...wings.map((w) => move(extrude(rect(w.len, 2 * w.halfW, Math.min(4, w.len / 2 - 0.5)), o.t), w.x, 0, 0))) : body;
   const cuts: S3[] = [];
   const margin = 7;
   const holeKeep = o.holes.map((h) => ({ x: h.x, y: h.y, w: 12, h: 12 }));
