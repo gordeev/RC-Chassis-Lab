@@ -12,7 +12,7 @@ export async function runChecks(cfg: Config): Promise<{ asm: Assembly; res: Chec
   const asm = buildAssembly(cfg);
   const meshes = new Map<string, MeshData>();
   for (const p of asm.parts) meshes.set(p.id, ev.toMesh(p.node));
-  const res = checkAssembly(asm, makeCheckOps(ev, asm, meshes), { clearance: cfg.body.clearance, maxAngle: cfg.steering.kind === 'servo' ? cfg.steering.maxAngle : null, withMeshes: false });
+  const res = checkAssembly(asm, makeCheckOps(ev, asm, meshes), { clearance: cfg.body.clearance, maxAngle: cfg.steering.kind !== 'skid' ? cfg.steering.maxAngle : null, withMeshes: false });
   return { asm, res, meshes };
 }
 

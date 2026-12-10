@@ -3,7 +3,7 @@
  * units, ranges and visibility rules. The UI renders this; nothing here
  * touches the DOM.
  */
-import { BATTERIES, BOARDS, MOTORS, SERVOS, SPRINGS } from './catalog';
+import { BATTERIES, BOARDS, LINEARS, MOTORS, SERVOS, SPRINGS } from './catalog';
 import { BEARINGS, bearingBore, bearingForShaft, bearingLabel, wheelBearingFor } from './catalog/hardware';
 import type { Config } from './config';
 
@@ -33,6 +33,7 @@ export interface Section {
 const wheeled: Show = (c) => c.type !== 'tank';
 const solidAxle: Show = (c) => c.type === 'truck' || c.type === 'crawler';
 const servoSteer: Show = (c) => c.steering.kind === 'servo';
+const linearSteer: Show = (c) => c.steering.kind === 'linear';
 const MAKE: Opt[] = [{ value: 'print', label: 'Печать' }, { value: 'buy', label: 'Покупка' }];
 
 /** Bores the hub-bearing selectors are grouped by, ascending (1 … 6). */
@@ -164,23 +165,34 @@ export const SECTIONS: Section[] = [
     id: 'steering',
     title: 'Рулевое',
     icon: 'steer',
-    show: servoSteer,
+    show: (c) => c.steering.kind !== 'skid',
     fields: [
+      { kind: 'segmented', path: 'steering.kind', label: 'Привод руля', options: [{ value: 'servo', label: 'Серво' }, { value: 'linear', label: 'Линейный шаговый' }], hint: 'Линейный: ползун микро-актуатора толкает цельную рулевую тягу; рычаги кулаков по ходу ползуна', show: (c) => c.type === 'buggy' },
       { kind: 'number', path: 'steering.maxAngle', label: 'Угол поворота', unit: '°', min: 10, max: 60, step: 1 },
       { kind: 'toggle', path: 'steering.ackermann', label: 'Аккерман', hint: 'Рычаги кулаков направлены на центр задней оси' },
-      { kind: 'segmented', path: 'steering.servoMount', label: 'Серво', options: [{ value: 'bridge', label: 'Над балкой' }, { value: 'plate', label: 'На плите' }], hint: 'Над балкой: качалка штифтом прямо в цельную рулевую тягу. На плите: две тяги от качалки к кулакам', show: (c) => c.type === 'buggy' },
-      { kind: 'catalog', path: 'servo', label: 'Сервопривод', items: SERVOS, describe: (c) => `${c.servo.bodyL}×${c.servo.bodyW}×${c.servo.bodyH} мм, уши ${c.servo.flangeL} мм, ${c.servo.torque} кг·см` },
+      { kind: 'segmented', path: 'steering.servoMount', label: 'Серво', options: [{ value: 'bridge', label: 'Над балкой' }, { value: 'plate', label: 'На плите' }], hint: 'Над балкой: качалка штифтом прямо в цельную рулевую тягу. На плите: две тяги от качалки к кулакам', show: (c) => c.type === 'buggy' && servoSteer(c) },
+      { kind: 'catalog', path: 'servo', label: 'Сервопривод', items: SERVOS, describe: (c) => `${c.servo.bodyL}×${c.servo.bodyW}×${c.servo.bodyH} мм, уши ${c.servo.flangeL} мм, ${c.servo.torque} кг·см`, show: servoSteer },
+      { kind: 'catalog', path: 'linear', label: 'Актуатор', items: LINEARS, describe: (c) => `${c.linear.len}×${c.linear.frameW}×${c.linear.h} мм, ход ${c.linear.stroke} мм, ${c.linear.voltage} В, ${c.linear.ohm} Ом${c.linear.approx ? ' · размеры примерные — измерьте свой' : ''}`, show: linearSteer },
     ],
     advanced: [
-      { kind: 'number', path: 'servo.bodyL', label: 'Корпус L', unit: 'мм', min: 10, max: 80, step: 0.1 },
-      { kind: 'number', path: 'servo.bodyW', label: 'Корпус W', unit: 'мм', min: 6, max: 40, step: 0.1 },
-      { kind: 'number', path: 'servo.bodyH', label: 'Корпус H', unit: 'мм', min: 8, max: 60, step: 0.1 },
-      { kind: 'number', path: 'servo.flangeL', label: 'Ушки, длина', unit: 'мм', min: 12, max: 90, step: 0.1 },
-      { kind: 'number', path: 'servo.flangeZ', label: 'Ушки, высота', unit: 'мм', min: 2, max: 50, step: 0.1 },
-      { kind: 'number', path: 'servo.holeSpacing', label: 'Шаг отверстий', unit: 'мм', min: 10, max: 80, step: 0.1 },
-      { kind: 'number', path: 'servo.holeD', label: 'Отверстие', unit: 'мм', min: 1, max: 6, step: 0.1 },
-      { kind: 'number', path: 'servo.shaftX', label: 'Вал от торца', unit: 'мм', min: 2, max: 30, step: 0.1 },
-      { kind: 'number', path: 'servo.shaftTopZ', label: 'Высота вала', unit: 'мм', min: 8, max: 70, step: 0.1 },
+      { kind: 'number', path: 'linear.len', label: 'Длина', unit: 'мм', min: 15, max: 80, step: 0.1, show: linearSteer },
+      { kind: 'number', path: 'linear.frameW', label: 'Ширина рамки', unit: 'мм', min: 3, max: 20, step: 0.1, show: linearSteer },
+      { kind: 'number', path: 'linear.h', label: 'Высота до ползуна', unit: 'мм', min: 3, max: 20, step: 0.1, show: linearSteer },
+      { kind: 'number', path: 'linear.motorD', label: 'Мотор Ø', unit: 'мм', min: 3, max: 20, step: 0.1, show: linearSteer },
+      { kind: 'number', path: 'linear.motorL', label: 'Мотор, длина', unit: 'мм', min: 4, max: 40, step: 0.1, show: linearSteer },
+      { kind: 'number', path: 'linear.stroke', label: 'Ход ползуна', unit: 'мм', min: 4, max: 40, step: 0.5, show: linearSteer },
+      { kind: 'number', path: 'linear.holeSpacing', label: 'Шаг крепёжных отв.', unit: 'мм', min: 5, max: 60, step: 0.1, show: linearSteer },
+      { kind: 'number', path: 'linear.holeD', label: 'Крепёжное отв.', unit: 'мм', min: 1, max: 3, step: 0.1, show: linearSteer },
+      { kind: 'number', path: 'linear.pinD', label: 'Отверстие ползуна', unit: 'мм', min: 0.8, max: 3, step: 0.1, show: linearSteer },
+      { kind: 'number', show: servoSteer, path: 'servo.bodyL', label: 'Корпус L', unit: 'мм', min: 10, max: 80, step: 0.1 },
+      { kind: 'number', show: servoSteer, path: 'servo.bodyW', label: 'Корпус W', unit: 'мм', min: 6, max: 40, step: 0.1 },
+      { kind: 'number', show: servoSteer, path: 'servo.bodyH', label: 'Корпус H', unit: 'мм', min: 8, max: 60, step: 0.1 },
+      { kind: 'number', show: servoSteer, path: 'servo.flangeL', label: 'Ушки, длина', unit: 'мм', min: 12, max: 90, step: 0.1 },
+      { kind: 'number', show: servoSteer, path: 'servo.flangeZ', label: 'Ушки, высота', unit: 'мм', min: 2, max: 50, step: 0.1 },
+      { kind: 'number', show: servoSteer, path: 'servo.holeSpacing', label: 'Шаг отверстий', unit: 'мм', min: 10, max: 80, step: 0.1 },
+      { kind: 'number', show: servoSteer, path: 'servo.holeD', label: 'Отверстие', unit: 'мм', min: 1, max: 6, step: 0.1 },
+      { kind: 'number', show: servoSteer, path: 'servo.shaftX', label: 'Вал от торца', unit: 'мм', min: 2, max: 30, step: 0.1 },
+      { kind: 'number', show: servoSteer, path: 'servo.shaftTopZ', label: 'Высота вала', unit: 'мм', min: 8, max: 70, step: 0.1 },
     ],
   },
   {
@@ -282,7 +294,7 @@ export function setPath<T>(obj: T, path: string, value: unknown): T {
   return root as T;
 }
 
-const SPEC_PATHS = ['suspension.spring', 'motor', 'servo', 'battery'];
+const SPEC_PATHS = ['suspension.spring', 'motor', 'servo', 'battery', 'linear'];
 const NOT_SPEC = new Set(['battery.series', 'battery.parallel']);
 
 /**

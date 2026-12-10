@@ -45,6 +45,35 @@ export interface MotorSpec {
   mass: number;
 }
 
+/**
+ * Micro linear stepper actuator (lead screw + slider on a U-frame, often with a planetary gearhead).
+ * Local frame: screw along X, centred on the frame; base bottom z=0; slider top at z = h.
+ */
+export interface LinearSpec {
+  id: string;
+  name: string;
+  /** overall length (motor + gearhead + frame), frame width, height to the slider top */
+  len: number;
+  frameW: number;
+  h: number;
+  /** motor (+ gearhead) diameter and length, at the -X end */
+  motorD: number;
+  motorL: number;
+  /** total slider travel, slider block length along the screw, pin hole in its top */
+  stroke: number;
+  sliderL: number;
+  pinD: number;
+  /** two mounting holes in the frame base, spacing along X (about the frame part's centre), diameter */
+  holeSpacing: number;
+  holeD: number;
+  voltage: number;
+  /** coil resistance per phase, Ω */
+  ohm: number;
+  mass: number;
+  /** dimensions estimated from photos: measure yours */
+  approx?: boolean;
+}
+
 export interface ServoSpec {
   id: string;
   name: string;

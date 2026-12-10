@@ -9,8 +9,10 @@ export { SERVOS } from './servos';
 export { BATTERIES } from './batteries';
 export { BOARDS } from './boards';
 export { SPRINGS } from './springs';
+export { LINEARS } from './linear';
 
-import type { BatterySpec, BoardSpec, MotorSpec, ServoSpec, SpringSpec } from './types';
+import type { BatterySpec, BoardSpec, LinearSpec, MotorSpec, ServoSpec, SpringSpec } from './types';
+import { LINEARS } from './linear';
 import { MOTORS } from './motors';
 import { SERVOS } from './servos';
 import { BATTERIES } from './batteries';
@@ -23,6 +25,10 @@ export function getMotor(id: string): MotorSpec | undefined {
 
 export function getServo(id: string): ServoSpec | undefined {
   return SERVOS.find((s) => s.id === id);
+}
+
+export function getLinear(id: string): LinearSpec | undefined {
+  return LINEARS.find((l) => l.id === id);
 }
 
 export function getBattery(id: string): BatterySpec | undefined {

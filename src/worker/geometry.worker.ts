@@ -104,7 +104,7 @@ async function runChecks(seq: number, cfg: Config, asm: Assembly, meshes: Map<st
   if (seq !== latestBuild) return;
   const t0 = performance.now();
   checkEv ??= await evaluator('preview');
-  const res = checkAssembly(asm, makeCheckOps(checkEv, asm, meshes), { clearance: cfg.body.clearance, maxAngle: cfg.steering.kind === 'servo' ? cfg.steering.maxAngle : null });
+  const res = checkAssembly(asm, makeCheckOps(checkEv, asm, meshes), { clearance: cfg.body.clearance, maxAngle: cfg.steering.kind !== 'skid' ? cfg.steering.maxAngle : null });
   const clashes: ClashPayload[] = [];
   const transfer: Transferable[] = [];
   for (const c of res.clashes) {
@@ -164,7 +164,7 @@ async function handleRemedies(seq: number, cfg: Config, warning: Warning, baseli
     // a problem the build itself reports needs no meshes
     if (asm.warnings.some((w) => problemKey(w) === key)) return asm.warnings;
     const meshes = await evalAll(asm, 'preview');
-    const res = checkAssembly(asm, makeCheckOps(ev, asm, meshes), { clearance: c.body.clearance, maxAngle: c.steering.kind === 'servo' ? c.steering.maxAngle : null, withMeshes: false });
+    const res = checkAssembly(asm, makeCheckOps(ev, asm, meshes), { clearance: c.body.clearance, maxAngle: c.steering.kind !== 'skid' ? c.steering.maxAngle : null, withMeshes: false });
     return [...asm.warnings, ...res.warnings];
   };
   const r = await findRemedies(cfg, warning, baseline, probe, {

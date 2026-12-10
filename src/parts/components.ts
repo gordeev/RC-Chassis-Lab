@@ -9,7 +9,7 @@ import type { S3, V3 } from '../cad/csg';
 import { box, cyl, diff, extrude, inter, move, poly, rect, rotate, union, cylX, cylY } from '../cad/csg';
 import { flattedCircle } from '../cad/profiles';
 import { Tf } from '../cad/transform';
-import type { BatterySpec, BoardSpec, MotorSpec, ServoSpec } from '../model/catalog/types';
+import type { BatterySpec, BoardSpec, LinearSpec, MotorSpec, ServoSpec } from '../model/catalog/types';
 import { screwSpec } from '../model/catalog/hardware';
 import { holeZ, screwClear, screwTap, slotZ, zipTieSlots } from './common';
 
@@ -234,6 +234,53 @@ export function servoBridge(s: ServoSpec, o: { tol: number; screw: number; drop:
     ...[-1, 1].map((sy) => (o.legTap ? move(screwTap(o.screw, 24), o.legX, sy * legY, -o.drop) : move(screwClear(o.screw, o.tol, 200), o.legX, sy * legY, 0))),
   );
   return { node: move(rotate(node, 180, 0, 0), 0, 0, T), toVehicle: Tf.of().move(0, 0, -T).rot(180, 0, 0), legY, L };
+}
+
+// ------------------------------------------------------------------ linear actuator
+
+/** Centre of the frame part (between the motor and the far end) along the actuator X: the slider's mid-stroke position. */
+export const linearMid = (l: LinearSpec): number => (-l.len / 2 + l.motorL + l.len / 2) / 2;
+
+/** Micro linear stepper mock: motor + gearhead at -X, U-frame with the lead screw, slider at mid-stroke. Base z=0. */
+export function linearMock(l: LinearSpec): S3 {
+  const fx0 = -l.len / 2 + l.motorL;
+  const fL = l.len / 2 - fx0;
+  const fc = linearMid(l);
+  const za = Math.max(l.motorD / 2, l.h / 2);
+  const motor = move(cylX(l.motorD / 2, l.motorL), -l.len / 2, 0, za);
+  const base = diff(move(box(fL, l.frameW, 1, 'xy'), fc, 0, 0), ...[-1, 1].map((s) => move(holeZ(l.holeD, 4), fc + (s * l.holeSpacing) / 2, 0, -1)));
+  const walls = [fx0 + 0.5, l.len / 2 - 0.5].map((x) => move(box(1, l.frameW, l.h - 0.8, 'xy'), x, 0, 0));
+  const screw = move(cylX(0.6, fL - 1), fx0 + 0.5, 0, za);
+  const slider = diff(move(box(l.sliderL, l.frameW - 1.2, l.h - 1.2, 'xy'), fc, 0, 1.2), move(holeZ(l.pinD, 3), fc, 0, l.h - 2.5));
+  return union(motor, base, ...walls, screw, slider);
+}
+
+/**
+ * Pedestal that lifts a linear actuator to height `h` (its top), with a 0.8 mm locating pocket for the
+ * frame base, tapped holes for the actuator's two base screws and two screw flanges on its +Y side
+ * (so it is no longer than the actuator along X). Same X as the actuator; base z=0, prints as modelled.
+ * `back`: how far the flanges reach along +Y.
+ */
+export function linearCradle(l: LinearSpec, o: { h: number; tol: number; screw: number }): { node: S3; seat: number; holes: [number, number][]; halfW: number; back: number } {
+  const W = l.frameW + 4.8;
+  const L = l.len + 4;
+  const sc = screwSpec(o.screw);
+  const tabL = sc.headD + 4;
+  const tabX = L / 2 - tabL / 2;
+  const tabY = W / 2 + tabL / 2 - 0.5;
+  const block = box(L, W, o.h, 'xy');
+  const tabs = [-1, 1].map((s) => move(box(tabL, tabL, 3, 'xy'), s * tabX, tabY, 0));
+  const fc = linearMid(l);
+  const fL = l.len / 2 - (-l.len / 2 + l.motorL);
+  const node = diff(
+    union(block, ...tabs),
+    // frame pocket, and a deeper bay under the round motor
+    move(box(fL + 2 * o.tol, l.frameW + 2 * o.tol, 2, 'xy'), fc, 0, o.h - 0.8),
+    move(box(l.motorL + 2 * o.tol, l.motorD + 2 * o.tol, 2, 'xy'), -l.len / 2 + l.motorL / 2, 0, o.h - 0.8),
+    ...[-1, 1].map((s) => move(holeZ(l.holeD * 0.8, 7), fc + (s * l.holeSpacing) / 2, 0, o.h - 6)),
+    ...[-1, 1].map((s) => move(screwClear(o.screw, o.tol, 20), s * tabX, tabY, -1)),
+  );
+  return { node, seat: o.h - 0.8, holes: [[-tabX, tabY], [tabX, tabY]], halfW: W / 2, back: tabY + tabL / 2 };
 }
 
 // ------------------------------------------------------------------ battery

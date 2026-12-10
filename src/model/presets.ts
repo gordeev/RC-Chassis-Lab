@@ -1,4 +1,4 @@
-import { cloneSpec, getBattery, getBoard, getMotor, getServo, getSpring } from './catalog';
+import { cloneSpec, getBattery, getBoard, getLinear, getMotor, getServo, getSpring } from './catalog';
 import type { BoardSpec } from './catalog/types';
 import type { ChassisType, Config, ConfigPatch } from './config';
 import { DEFAULT_BEARING_CUSTOM, mergeDeep, normalizeConfig } from './config';
@@ -24,6 +24,7 @@ export function baseConfig(): Config {
     tracks: { width: 36, pitch: 12, sprocketTeeth: 11, roadWheels: 4, roadWheelD: 30, linkThickness: 4, pinD: 1.75 },
     motor: must(getMotor('370'), 'motor'),
     servo: must(getServo('mg996r'), 'servo'),
+    linear: must(getLinear('ls5-12'), 'linear'),
     battery: { ...must(getBattery('lipo-2s-1000'), 'battery'), series: 2, parallel: 1 },
     boards: boards('esc-brushed-30a', 'rx-4ch'),
     make: { axles: 'buy', tires: 'print', leafSprings: 'print', driveshafts: 'print', links: 'print', gears: 'print', shocks: 'buy' },

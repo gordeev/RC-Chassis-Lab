@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { LINEARS } from '../src/model/catalog';
 import type { Config } from '../src/model/config';
 import { normalizeConfig } from '../src/model/config';
 import { decodeConfig, encodeConfig, fromBase64Url, toBase64Url } from '../src/model/share';
@@ -86,6 +87,7 @@ function makeBaseConfig(): Config {
       rpm: 200,
       mass: 40,
     },
+    linear: structuredClone(LINEARS[0]),
     servo: {
       id: 'sg90',
       name: 'SG90',

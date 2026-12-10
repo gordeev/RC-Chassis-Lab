@@ -1,5 +1,5 @@
 import { BEARING_KITS, bearing, bearingBore } from './catalog/hardware';
-import type { BatterySpec, BoardSpec, CustomBearingSize, MotorSpec, ServoSpec, SpringSpec } from './catalog/types';
+import type { BatterySpec, BoardSpec, CustomBearingSize, LinearSpec, MotorSpec, ServoSpec, SpringSpec } from './catalog/types';
 
 /**
  * The whole design. JSON-serialisable; persisted in share links and project
@@ -65,7 +65,8 @@ export interface Config {
   };
 
   steering: {
-    kind: 'servo' | 'skid';
+    /** linear: a micro linear stepper pushes the one-piece tie rod (buggy) */
+    kind: 'servo' | 'skid' | 'linear';
     /** max wheel lock, degrees */
     maxAngle: number;
     ackermann: boolean;
@@ -114,6 +115,8 @@ export interface Config {
 
   motor: MotorSpec;
   servo: ServoSpec;
+  /** steering actuator when `steering.kind === 'linear'` */
+  linear: LinearSpec;
   battery: BatterySpec & { series: number; parallel: number };
   boards: BoardSpec[];
 
@@ -296,7 +299,7 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   if (d.layout === 'dual') {
     c.steering.kind = 'skid';
   } else {
-    c.steering.kind = 'servo';
+    if (c.steering.kind !== 'linear' || c.type !== 'buggy') c.steering.kind = 'servo';
     d.motorsPerSide = 1;
   }
   if (d.layout === 'awd') d.transfer = 'shaft';

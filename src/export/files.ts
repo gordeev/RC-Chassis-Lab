@@ -55,7 +55,7 @@ export function paramsOf(c: Config): Record<string, string | number> {
     clearance: c.body.clearance,
     wheels: `${c.wheels.d}x${c.wheels.w}`,
     motor: c.motor.name,
-    servo: c.steering.kind === 'servo' ? c.servo.name : '-',
+    servo: c.steering.kind === 'servo' ? c.servo.name : c.steering.kind === 'linear' ? c.linear.name : '-',
     battery: c.battery.name,
     material: c.print.material,
     tolerance: c.print.tol,

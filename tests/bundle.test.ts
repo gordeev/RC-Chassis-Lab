@@ -5,6 +5,7 @@ import type { S3 } from '../src/cad/csg';
 import { loadManifold, ManifoldEvaluator } from '../src/cad/evalManifold';
 import { translation } from '../src/cad/transform';
 import type { Assembly, BomItem, Instance, PartDef } from '../src/assembly/types';
+import { LINEARS } from '../src/model/catalog';
 import type { Config } from '../src/model/config';
 import { bomToCsv, bomToMarkdown, printedQty } from '../src/export/bom';
 import { buildBundle, bundleFileName, type BundleMesh } from '../src/export/bundle';
@@ -26,6 +27,7 @@ function makeConfig(): Config {
     wheels: { d: 110, w: 40, dRear: 0, wRear: 0, rim: 'spoke5', tread: 'knobby', rimRatio: 0.65, hub: 'hex12', bearing: '', bearingCustom: { d: 4, D: 9, B: 4 } },
     tracks: { width: 60, pitch: 12, sprocketTeeth: 12, roadWheels: 5, roadWheelD: 40, linkThickness: 4, pinD: 2 },
     motor: { id: 'n20-6v', name: 'N20 6V 200rpm', kind: 'n20', d: 27.5, flat: 24, len: 32, shaftD: 2, shaftLen: 4, bossD: 0, bossH: 0, holeSpacing: 0, holeSpacing2: 0, screw: 2.5, gearbox: { len: 16, w: 24, h: 10, outX: 8, ratio: 75 }, voltage: '3–6 V', rpm: 200, mass: 40 },
+    linear: structuredClone(LINEARS[0]),
     servo: { id: 'sg90', name: 'SG90', bodyL: 22, bodyW: 12.4, bodyH: 22.6, flangeL: 32.6, flangeT: 2.2, flangeZ: 12.4, holeSpacing: 25.4, holeD: 2, holeSpacingW: 0, shaftX: 9.3, shaftTopZ: 26, splineD: 5.9, splineT: 21, torque: 1.8, speed: 0.1, mass: 9 },
     battery: { id: '18650', name: '18650 cell', kind: 'cyl', d: 18.3, len: 65, voltage: 3.7, capacity: 3000, mass: 47, chemistry: 'Li-ion', series: 2, parallel: 2 },
     boards: [{ id: '30a-esc', name: '30A ESC', role: 'esc', l: 35, w: 25, h: 9, holes: [{ x: 3, y: 3 }], holeD: 3 }],

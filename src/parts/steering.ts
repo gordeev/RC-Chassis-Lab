@@ -100,7 +100,7 @@ export const FRONT_BEAM_W = 10;
  * (length `la` at Ackermann angle `alpha`, rad, rearward). The beam's fork clearance must exceed it.
  */
 export function knuckleReach(r: number, la: number, alpha: number, maxAngle: number): number {
-  const band = FRONT_BEAM_W / 2 + 1;
+  const band = FRONT_BEAM_W / 2 + 2;
   let reach = r;
   for (let a = -maxAngle - 2; a <= maxAngle + 2.01; a += 1) {
     const phi = alpha + (a * Math.PI) / 180; // arm direction from -X toward the inboard side
@@ -167,12 +167,16 @@ export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; 
  * boss in the middle with a short slot along X (the servo horn pin of a
  * one-piece tie rod: the slot takes up the Ackermann mismatch).
  */
-export function link(len: number, o: { eyeR: number; hole: number; t: number; w?: number; hole2?: number; mid?: { r: number; hole: number; slot: number } }): S3 {
+export function link(len: number, o: { eyeR: number; hole: number; t: number; w?: number; hole2?: number; mid?: { r: number; hole: number; slot: number; across?: boolean; at?: number } }): S3 {
   const w = o.w ?? o.eyeR * 1.3;
   const bar = move(box(len, w, o.t, 'y'), 0, 0, 0);
-  const eyes = union(cyl(o.eyeR, o.t), move(cyl(o.eyeR, o.t), len, 0, 0), ...(o.mid ? [move(cyl(o.mid.r, o.t), len / 2, 0, 0)] : []));
+  const midX = o.mid?.at ?? len / 2;
+  const eyes = union(cyl(o.eyeR, o.t), move(cyl(o.eyeR, o.t), len, 0, 0), ...(o.mid ? [move(cyl(o.mid.r, o.t), midX, 0, 0)] : []));
   const cuts = [holeZ(o.hole), move(holeZ(o.hole2 ?? o.hole), len, 0, 0)];
-  if (o.mid) cuts.push(move(union(move(holeZ(o.mid.hole), -o.mid.slot / 2, 0, 0), move(holeZ(o.mid.hole), o.mid.slot / 2, 0, 0), box(o.mid.slot, o.mid.hole, 100, true)), len / 2, 0, 0));
+  if (o.mid) {
+    const slot = union(move(holeZ(o.mid.hole), -o.mid.slot / 2, 0, 0), move(holeZ(o.mid.hole), o.mid.slot / 2, 0, 0), box(o.mid.slot, o.mid.hole, 100, true));
+    cuts.push(move(o.mid.across ? rotate(slot, 0, 0, 90) : slot, midX, 0, 0));
+  }
   return diff(union(bar, eyes), ...cuts);
 }
 
