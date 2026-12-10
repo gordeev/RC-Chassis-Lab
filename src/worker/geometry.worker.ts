@@ -58,8 +58,15 @@ function fitsBed(m: MeshData, c: Config): boolean {
   const sy = m.max[1] - m.min[1];
   const sz = m.max[2] - m.min[2];
   const { bedX, bedY, bedZ } = c.print;
-  const xy = (sx <= bedX && sy <= bedY) || (sx <= bedY && sy <= bedX) || Math.hypot(sx, sy) <= Math.min(bedX, bedY) * 1.35;
-  return xy && sz <= bedZ;
+  if (sz > bedZ) return false;
+  // footprint may be turned on the bed: try every degree of rotation
+  for (let deg = 0; deg <= 90; deg++) {
+    const a = (deg * Math.PI) / 180;
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    if (sx * c + sy * s <= bedX && sx * s + sy * c <= bedY) return true;
+  }
+  return false;
 }
 
 /** Overall size of the placed assembly from each instance's transformed mesh box. */
