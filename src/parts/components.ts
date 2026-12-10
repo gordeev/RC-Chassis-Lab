@@ -27,8 +27,9 @@ export function motorMock(m: MotorSpec): S3 {
     parts.push(canBody(m.d, m.flat, m.len));
     parts.push(move(box(g.h, g.w, g.len, 'xy'), 0, 0, m.len));
     const zo = m.len + g.len - g.outX;
-    const shaft = diff(cylX(m.shaftD / 2, g.w + 2 * m.shaftLen, { center: true }), box(100, 100, 100, true));
-    parts.push(move(union(cylX(m.shaftD / 2, g.h + 2 * m.shaftLen + 0.01, { center: true }), shaft), 0, 0, zo));
+    // double-D output shaft (3.7 across the flats), flats facing local ±Z, through both gearbox faces
+    const shaft = inter(cylX(m.shaftD / 2, g.h + 2 * m.shaftLen + 0.01, { center: true }), box(g.h + 2 * m.shaftLen + 2, m.shaftD + 1, 3.7, true));
+    parts.push(move(shaft, 0, 0, zo));
     parts.push(move(cylX(3.2, g.h + 1, { center: true }), 0, 0, zo));
     return union(...parts);
   }

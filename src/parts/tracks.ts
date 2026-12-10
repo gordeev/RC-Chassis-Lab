@@ -1,20 +1,25 @@
 /** Tracked running gear: sprocket, idler, road wheels, links, side plates; belt path. */
 import type { S3 } from '../cad/csg';
-import { box, cyl, cylY, diff, extrude, move, rect, union } from '../cad/csg';
+import { box, cyl, cylY, diff, extrude, inter, move, poly, rect, union } from '../cad/csg';
 import { sprocketProfile } from '../cad/profiles';
-import { flattedCircle } from '../cad/profiles';
+import { circleHull, flattedCircle } from '../cad/profiles';
 import { holeZ, screwClear } from './common';
 
 export const sprocketPitchR = (z: number, pitch: number) => pitch / (2 * Math.sin(Math.PI / z));
 
-/** Drive sprocket: two toothed discs with a hub. Axis Z, base z=0. Bore: D-shaft (TT) or round + set screw. */
-export function sprocket(o: { z: number; pitch: number; pinD: number; width: number; bore: number; boreFlat?: number; tol: number }): S3 {
+/**
+ * Drive sprocket: two toothed discs with a hub. Axis Z, base z=0. Bore: D-shaft (TT, `boreFlat` with
+ * `single` = one flat as on N20) or round + set screw. `boss`: a hub stalk of radius `r` from z=0 down
+ * to z=-len (through the side plate to a short motor shaft).
+ */
+export function sprocket(o: { z: number; pitch: number; pinD: number; width: number; bore: number; boreFlat?: number; single?: boolean; tol: number; boss?: { len: number; r: number } }): S3 {
   const disc = extrude(sprocketProfile(o.z, o.pitch, o.pinD), 4);
   const rp = sprocketPitchR(o.z, o.pitch);
   const gap = o.width * 0.38;
   const hub = cyl(rp * 0.55, 8 + gap);
-  const body = union(disc, move(disc, 0, 0, 4 + gap), hub);
-  const bore = o.boreFlat ? extrude(flattedCircle(o.bore + o.tol, o.boreFlat + o.tol, true), 100) : holeZ(o.bore + o.tol, 200);
+  const boss = o.boss && o.boss.len > 0 ? move(cyl(o.boss.r, o.boss.len + 0.5), 0, 0, -o.boss.len) : null;
+  const body = union(disc, move(disc, 0, 0, 4 + gap), hub, ...(boss ? [boss] : []));
+  const bore = o.boreFlat ? move(extrude(flattedCircle(o.bore + o.tol, o.boreFlat + o.tol, !o.single), 140), 0, 0, -40) : holeZ(o.bore + o.tol, 200);
   const lighten = [0, 1, 2, 3, 4].map((i) => {
     const a = (i * 2 * Math.PI) / 5;
     return move(holeZ(rp * 0.28), Math.cos(a) * rp * 0.55, Math.sin(a) * rp * 0.55, 0);
@@ -60,15 +65,33 @@ export function trackLink(o: { pitch: number; width: number; t: number; pinD: nu
     move(cylY(r + 0.4, centreW + 0.8, { center: true }), -p / 2, 0, r));
 }
 
-/** Side plate (one per side): vertical plate with axle holes. Print flat: plate in XY, base z=0. */
-export function sidePlate(o: { L: number; H: number; t: number; holes: { x: number; y: number; d: number }[]; mountHoles: { x: number; y: number; m: number }[]; tol: number }): S3 {
-  const body = extrude(rect(o.L, o.H, 6), o.t);
+/**
+ * Side plate (one per side): vertical plate with axle holes. Print flat: plate in XY, base z=0.
+ * With `outline` the plate is the convex hull of those circles (axles, inside the track loop) and
+ * the `band` rectangle [x0, x1, y0, y1] (hull mount): no corner reaches past the track; else a
+ * rounded L×H rectangle.
+ */
+export function sidePlate(o: {
+  L: number; H: number; t: number; holes: { x: number; y: number; d: number }[]; mountHoles: { x: number; y: number; m: number }[]; tol: number;
+  outline?: { circles: { x: number; y: number; r: number }[]; band: [number, number, number, number] };
+}): S3 {
+  const ol = o.outline;
+  const hull = (inset: number) => {
+    if (!ol) return null;
+    const [x0, x1, y0, y1] = ol.band;
+    const corners: [number, number][] = [[x0 + inset, y0 + inset], [x1 - inset, y0 + inset], [x1 - inset, y1 - inset], [x0 + inset, y1 - inset]];
+    return poly(circleHull(ol.circles.map((c) => ({ ...c, r: Math.max(0.5, c.r - inset) })), corners));
+  };
+  const body = ol ? extrude(hull(0)!, o.t) : extrude(rect(o.L, o.H, 6), o.t);
+  // windows keep a 5 mm rim inside the outline
+  const keep = ol ? move(extrude(hull(5)!, 30), 0, 0, -10) : null;
   const lighten: S3[] = [];
   const n = Math.floor(o.L / 30);
   for (let i = 0; i < n; i++) {
     const x = -o.L / 2 + 20 + i * ((o.L - 40) / Math.max(1, n - 1));
     if (o.holes.some((h) => Math.abs(h.x - x) < 14) || o.mountHoles.some((h) => Math.abs(h.x - x) < 10)) continue;
-    lighten.push(move(extrude(rect(14, o.H * 0.38, 3), 20), x, 0, -5));
+    const win = move(extrude(rect(14, o.H * 0.38, 3), 20), x, 0, -5);
+    lighten.push(keep ? inter(win, keep) : win);
   }
   return diff(body, ...o.holes.map((h) => move(holeZ(h.d + o.tol, 50), h.x, h.y, 0)), ...o.mountHoles.map((h) => move(screwClear(h.m, o.tol, 50), h.x, h.y, 0)), ...lighten);
 }

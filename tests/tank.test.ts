@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest';
+import { BOARDS, cloneSpec, getBattery, getMotor } from '../src/model/catalog';
+import { normalizeConfig, type Config } from '../src/model/config';
+import { presetConfig } from '../src/model/presets';
+import { describe as report, runChecks } from './helpers/checkRun';
+
+/** The user's small tank: N20 gearmotors, 11T sprocket, base 103, 1S battery, ESP32-C3 + TB6612. */
+function smallTank(motor = 'n20', extra: object = {}): Config {
+  const base = presetConfig('tank');
+  const boards = ['esp32-c3-supermini', 'tb6612'].map((id) => structuredClone(BOARDS.find((b) => b.id === id)!));
+  return normalizeConfig({
+    battery: { ...cloneSpec(getBattery('lipo-1s-600')!) },
+    boards,
+    body: { wheelbase: 103, track: 102, clearance: 12, length: 210, width: 96, lightening: 'slots' },
+    tracks: { width: 20, pitch: 12.5, sprocketTeeth: 11, roadWheels: 2, roadWheelD: 19, linkThickness: 3.5 },
+    motor: cloneSpec(getMotor(motor)!),
+    ...extra,
+  }, base);
+}
+
+const worldBox = (asm: Awaited<ReturnType<typeof runChecks>>, id: string) => {
+  const mesh = asm.meshes.get(id)!;
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (const inst of asm.asm.instances.filter((i) => i.part === id)) {
+    const m = inst.m;
+    const p = mesh.positions;
+    for (let i = 0; i < p.length; i += 3) {
+      const v = [0, 1, 2].map((r) => m[r] * p[i] + m[4 + r] * p[i + 1] + m[8 + r] * p[i + 2] + m[12 + r]);
+      for (let k = 0; k < 3; k++) {
+        lo[k] = Math.min(lo[k], v[k]);
+        hi[k] = Math.max(hi[k], v[k]);
+      }
+    }
+  }
+  return { lo, hi };
+};
+
+describe('tank adapts to its motor', () => {
+  for (const [label, cfg] of [
+    ['small N20 tank (user link)', smallTank()],
+    ['small TT tank (track 110: room for both shaft tails)', smallTank('tt', { body: { wheelbase: 103, track: 110, clearance: 12, length: 210, width: 96 } })],
+    ['preset', presetConfig('tank')],
+    ['preset with N20', normalizeConfig({ motor: cloneSpec(getMotor('n20')!) }, presetConfig('tank'))],
+    ['130 gear stage, wide hull', normalizeConfig({ motor: cloneSpec(getMotor('130')!), body: { width: 120, track: 160 } }, presetConfig('tank'))],
+  ] as const) {
+    it(`${label}: zero clashes, no errors`, async () => {
+      const r = await runChecks(cfg);
+      const notes = report(r.asm, r.res);
+      expect(r.res.clashes, notes).toEqual([]);
+      expect([...r.asm.warnings, ...r.res.warnings].filter((w) => w.level === 'error'), notes).toEqual([]);
+    }, 60000);
+  }
+
+  it('N20 turns the sprocket straight off its shaft: no gears, a hub boss through the side plate', async () => {
+    const r = await runChecks(smallTank());
+    expect(r.asm.parts.some((p) => /^(pinion|spur)-/.test(p.id))).toBe(false);
+    expect(r.asm.parts.some((p) => /^sprocket-b\d+$/.test(p.id))).toBe(true);
+  }, 60000);
+
+  it('side plates stay inside the track loop: nothing below the lower run or ahead of the idler', async () => {
+    const cfg = smallTank();
+    const r = await runChecks(cfg);
+    const sp = worldBox(r, 'side-plate');
+    const links = worldBox(r, 'track-link');
+    expect(sp.lo[2]).toBeGreaterThan(cfg.tracks.linkThickness);
+    expect(sp.lo[0]).toBeGreaterThan(links.lo[0] + cfg.tracks.linkThickness);
+    expect(sp.hi[0]).toBeLessThan(links.hi[0] - cfg.tracks.linkThickness);
+  }, 60000);
+
+  it('TT tails meeting in a narrow hull are explained', async () => {
+    const r = await runChecks(smallTank('tt'));
+    const w = r.res.warnings.find((x) => x.key === 'clash:motor|motor');
+    expect(w?.msg, report(r.asm, r.res)).toMatch(/хвостовики валов/);
+    expect(w?.paths).toContain('body.width');
+  }, 60000);
+
+  it('a deck too long for the free span is an error with fix paths, not a clash', async () => {
+    const big = smallTank('tt', { body: { wheelbase: 103, track: 110, clearance: 12, length: 210, width: 96 } });
+    big.boards = ['esp32-devkit', 'l298n'].map((id) => structuredClone(BOARDS.find((b) => b.id === id)!));
+    const r = await runChecks(big);
+    expect(r.res.clashes, report(r.asm, r.res)).toEqual([]);
+    const w = r.asm.warnings.find((x) => /Площадка электроники/.test(x.msg));
+    expect(w?.level).toBe('error');
+    expect(w?.paths).toContain('body.wheelbase');
+  }, 60000);
+
+  it('electronics pack against the free front end', async () => {
+    const r = await runChecks(smallTank());
+    const hull = worldBox(r, 'hull-plate');
+    const deck = worldBox(r, 'electronics-deck');
+    const batt = worldBox(r, 'battery-holder');
+    const front = Math.max(deck.hi[0], batt.hi[0]);
+    expect(hull.hi[0] - front).toBeLessThan(8);
+  }, 60000);
+});

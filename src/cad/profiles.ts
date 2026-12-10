@@ -151,6 +151,32 @@ export function flattedCircle(d: number, acrossFlats: number, both = true, segs 
   return poly(ensureCCW(dedupe(pts)));
 }
 
+/** Convex hull (counter-clockwise, no collinear points) of a point set: Andrew's monotone chain. */
+export function convexHull(pts: readonly V2[]): V2[] {
+  const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
+  const cross = (o: V2, a: V2, b: V2) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower: V2[] = [];
+  for (const q of p) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], q) <= 1e-9) lower.pop();
+    lower.push(q);
+  }
+  const upper: V2[] = [];
+  for (let i = p.length - 1; i >= 0; i--) {
+    const q = p[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], q) <= 1e-9) upper.pop();
+    upper.push(q);
+  }
+  return [...lower.slice(0, -1), ...upper.slice(0, -1)];
+}
+
+/** Convex outline around circles (and extra points): the 2D hull, `segs` points per circle. */
+export function circleHull(circles: readonly { x: number; y: number; r: number }[], extra: readonly V2[] = [], segs = 40): V2[] {
+  const pts: V2[] = [...extra];
+  for (const c of circles) for (let i = 0; i < segs; i++) pts.push([c.x + c.r * Math.cos((TAU * i) / segs), c.y + c.r * Math.sin((TAU * i) / segs)]);
+  return convexHull(pts);
+}
+
 /** Smooth closed outline through a list of points (Catmull-Rom), sampled. */
 export function smoothClosed(pts: readonly V2[], samplesPerSeg = 6): V2[] {
   const out: V2[] = [];
