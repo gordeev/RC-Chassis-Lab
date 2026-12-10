@@ -54,6 +54,12 @@ export interface Config {
     motorsPerSide: 1 | 2;
     /** motor mount wall (face plate) thickness, mm; 0 = automatic (from the bearing it carries) */
     mountWall: number;
+    /** bought spur gears: their tooth face width, mm; 0 = automatic (module * 7) */
+    gearWidth: number;
+    /** bought bevel pair: its own module; 0 = the spur `module` */
+    bevelModule: number;
+    /** bought bevel pair: tooth face width, mm; 0 = automatic (bevel module * 6) */
+    bevelFace: number;
   };
 
   steering: {
@@ -171,6 +177,12 @@ function axleDiameter(v: unknown): number {
   return Math.round(clamp(v, 1.5, 8) * 10) / 10;
 }
 
+/** A typed gear size: anything that is not a positive number is 0 = automatic, else it is snapped to `step` inside its range. */
+function typedSize(v: unknown, lo: number, hi: number, step: number): number {
+  if (typeof v !== 'number' || !(v > 0)) return 0;
+  return Math.round(Math.round(clamp(v, lo, hi) / step) * step * 100) / 100;
+}
+
 /** Fallback hand-typed hub bearing size (an MR105-sized bore). */
 export const DEFAULT_BEARING_CUSTOM: CustomBearingSize = { d: 5, D: 10, B: 4 };
 
@@ -224,6 +236,10 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   d.ring = Math.round(clamp(d.ring, 15, 60));
   d.ringPinion = Math.round(clamp(d.ringPinion, 6, 20));
   d.mountWall = typeof d.mountWall === 'number' && d.mountWall > 0 ? Math.round(clamp(d.mountWall, 1.6, 8) * 10) / 10 : 0;
+  // bought gear sizes are typed on the real parts; 0 keeps the automatic ones (see gearSizes)
+  d.gearWidth = typedSize(d.gearWidth, 2, 20, 0.5);
+  d.bevelModule = typedSize(d.bevelModule, 0.3, 3, 0.05);
+  d.bevelFace = typedSize(d.bevelFace, 2, 20, 0.5);
   // axle diameters are typed (steel rod or a 1.7 / 2 mm bicycle spoke): a tenth is the resolution,
   // junk is the 4 mm default; bearings, collars and stop rings follow the value
   const typedAxleD = isObj(raw) && isObj(raw.drive) ? raw.drive.axleD : undefined;
@@ -282,4 +298,15 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   // boards carry no ranges to clamp; only the deck rotation flag is sanitized
   c.boards = Array.isArray(c.boards) ? c.boards.map(boardRot) : [];
   return c;
+}
+
+/** Gear sizes in use: typed ones for bought gears, else the automatic ones. */
+export function gearSizes(c: Config): { spurW: number; bevelM: number; bevelFace: number } {
+  const d = c.drive;
+  const bevelM = d.bevelModule > 0 ? d.bevelModule : d.module;
+  return {
+    spurW: d.gearWidth > 0 ? d.gearWidth : Math.max(5, d.module * 7),
+    bevelM,
+    bevelFace: d.bevelFace > 0 ? d.bevelFace : Math.max(4, bevelM * 6),
+  };
 }

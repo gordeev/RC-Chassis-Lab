@@ -1,5 +1,5 @@
 import { bearingForShaft } from './catalog/hardware';
-import type { Config } from './config';
+import { gearSizes, type Config } from './config';
 
 /**
  * Allowed range of the parameters whose sensible range depends on other
@@ -115,7 +115,7 @@ export function paramLimits(c: Config): Record<string, Limit> {
 
     // 7. The axle ring gear must not drag on the ground.
     if (shaftAxle) {
-      const ringR = (c.drive.module * (c.drive.ring + 2)) / 2;
+      const ringR = (gearSizes(c).bevelM * (c.drive.ring + 2)) / 2;
       setMin('wheels.d', 2 * (ringR + 10), 'Коронная шестерня моста цепляет землю');
       // 8. The centre transmission sits on the tray between the bottom rail flanges
       //    (inner gap = width - 17); its case is as wide as the spur + 6.

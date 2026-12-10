@@ -8,7 +8,7 @@ import { box, cyl, cylY, diff, move, rotate, mirror, union } from '../cad/csg';
 import { gearCenterDistance, gearOuterR } from '../cad/profiles';
 import { Tf } from '../cad/transform';
 import { bearingForShaft, bearingLabel, screwSpec } from '../model/catalog/hardware';
-import type { Config } from '../model/config';
+import { gearSizes, type Config } from '../model/config';
 import { Ctx } from './ctx';
 import type { Assembly, Finish, PartDef } from './types';
 import { bumper, chassisPlate, crossMember, frameRail, type Keepout, type MountHole } from '../parts/chassis';
@@ -207,6 +207,9 @@ function addAxleRod(ctx: Ctx, idSuffix: string, x: number, z: number, len: numbe
   return ctx.place(id, tf);
 }
 
+/** Gear tooth width for a BOM line: the typed/auto size, without float noise. */
+const widthText = (w: number): string => `${Math.round(w * 10) / 10} мм`;
+
 function motorSpecLine(c: Config): string {
   const m = c.motor;
   const extra = m.kv ? `${m.kv} kv` : m.rpm ? `${m.rpm} об/мин` : '';
@@ -293,7 +296,7 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
   ctx.place(mo, motorTf, [0, -o.side * 1.4, 0.6]);
   ctx.screw(m.screw, 6, m.holeSpacing > 0 ? 2 : 0);
   // gears: pinion on the motor shaft, spur on the axle, both just outboard of the face plate
-  const gw = Math.max(5, d.module * 7);
+  const gw = gearSizes(c).spurW;
   const gy = o.yFace + o.side * 1.2;
   const pin = spurGear({ m: d.module, z: d.pinion, width: gw, bore: m.shaftD + tol * 0.5, hubLen: 4, hubD: Math.max(m.shaftD + 6, 8), dFlat: false });
   const spur = spurGear({ m: d.module, z: d.spur, width: gw, bore: d.axleD + tol, hubLen: 6, setScrew: true, lighten: true });
@@ -307,8 +310,8 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
   } else {
     ctx.place(buyPart(ctx, `pinion-${d.pinion}`, `Шестерня ${d.pinion}T`, 'drive', pin, 'brass'), gearTf(mx, mz), [0, o.side * 2.4, 0]);
     ctx.place(buyPart(ctx, `spur-${d.spur}`, `Шестерня ${d.spur}T`, 'drive', spur, 'dark'), gearTf(o.ax, o.az), [0, o.side * 2.4, 0]);
-    ctx.buy('drivetrain', 'Шестерня (пиньон)', `m${d.module} ${d.pinion}T, вал ${m.shaftD}`, 1);
-    ctx.buy('drivetrain', 'Шестерня ведомая', `m${d.module} ${d.spur}T, вал ${d.axleD}`, 1);
+    ctx.buy('drivetrain', 'Шестерня (пиньон)', `m${d.module} ${d.pinion}T, вал ${m.shaftD}, ширина ${widthText(gw)}`, 1);
+    ctx.buy('drivetrain', 'Шестерня ведомая', `m${d.module} ${d.spur}T, вал ${d.axleD}, ширина ${widthText(gw)}`, 1);
   }
   const ro = gearOuterR(d.module, d.spur);
   // the spur may dip through the plate: cut a slot there
@@ -441,7 +444,7 @@ function buildBuggy(ctx: Ctx): void {
 
   // ---- rear drive: motor + spur stage in the middle of the axle (gears inboard),
   // bearing blocks near both wheels
-  const gwDrive = Math.max(5, c.drive.module * 7);
+  const gwDrive = gearSizes(c).spurW;
   const fwd = addSideDrive(ctx, s, { ax: rearX, az: R, baseZ: zTop, side: 1, yFace: -1.2 - gwDrive / 2, tag: '', forward: 1 });
   const bb = bearingBlock(b, { h: R - zTop, tol, screw: c.print.screw });
   const bbId = printPart(ctx, 'bearing-block', 'Опора подшипника', 'drive', bb.node, { note: 'Печать на боку (профилем на стол): нагрузка от оси вдоль слоёв, без поддержек' });
@@ -664,7 +667,8 @@ function buildSolidAxle(ctx: Ctx): void {
   const ht = c.body.track / 2;
   const d = c.drive;
   const b = bearingForShaft(d.axleD);
-  const ringR = gearOuterR(d.module, d.ring);
+  const { bevelM, bevelFace } = gearSizes(c);
+  const ringR = gearOuterR(bevelM, d.ring);
   const wi = ht - g.w / 2;
   const t = c.body.thickness;
   const railT = 3;
@@ -683,7 +687,7 @@ function buildSolidAxle(ctx: Ctx): void {
   const kpIn = journal ? Math.max(7, journal.len - g.hubInnerZ + 2.5) : 7;
   // ... and the housing end clears the inner yoke's hub
   const kingOff = Math.max(9, knuckleRadius(d.axleD, jointR) + 1.5, journal ? ujK.off / 2 + ujK.e + ujK.hubL + 0.6 : 0);
-  const pinSpec = { m: d.module, ring: d.ring, z: d.ringPinion, face: Math.max(4, d.module * 6), hubLen: 6, bore: d.axleD + tol };
+  const pinSpec = { m: bevelM, ring: d.ring, z: d.ringPinion, face: bevelFace, hubLen: 6, bore: d.axleD + tol };
   const geoms = {
     front: axleHousingGeom(d.axleD, b, ringR, wi - kpIn - kingOff, -1, pinSpec),
     rear: axleHousingGeom(d.axleD, b, ringR, wi - 3, 1, pinSpec),
@@ -769,8 +773,8 @@ function buildSolidAxle(ctx: Ctx): void {
     ctx.buy('hardware', 'Подшипник', bearingLabel(b), steer ? 3 : 5, undefined, `${label.toLowerCase()}`);
     // ring + pinion inside
     if (driven) {
-      const ring = bevelGear({ m: d.module, z: d.ring, face: Math.max(4, d.module * 6), bore: d.axleD + tol, coneTop: 0.82, hubLen: 4 });
-      const pin = bevelGear({ m: d.module, z: d.ringPinion, face: pinSpec.face, bore: pinSpec.bore, coneTop: 0.7, hubLen: pinSpec.hubLen });
+      const ring = bevelGear({ m: bevelM, z: d.ring, face: bevelFace, bore: d.axleD + tol, coneTop: 0.82, hubLen: 4 });
+      const pin = bevelGear({ m: bevelM, z: d.ringPinion, face: pinSpec.face, bore: pinSpec.bore, coneTop: 0.7, hubLen: pinSpec.hubLen });
       const rid = c.make.gears === 'print'
         ? printPart(ctx, `ring-${d.ring}`, `Коронная ${d.ring}T`, 'drive', ring, { finish: 'dark', note: '100 % заполнение, нейлон/PETG' })
         : buyPart(ctx, `ring-${d.ring}`, `Коронная ${d.ring}T`, 'drive', ring, 'brass');
@@ -779,8 +783,8 @@ function buildSolidAxle(ctx: Ctx): void {
         : buyPart(ctx, `bevel-pinion-${d.ringPinion}`, `Ведущая ${d.ringPinion}T`, 'drive', pin, 'brass');
       ctx.allow(rid, pid);
       ctx.place(rid, T().rot(90, 0, 0).move(ax, -geo.pinionDir * 2, R), [0, 0, 1.2]);
-      ctx.place(pid, T().rot(0, -90 * geo.pinionDir, 0).move(ax + geo.pinionDir * pinionAt(d.module, d.ring), 0, R), [geo.pinionDir, 0, 1.2]);
-      if (c.make.gears === 'buy') ctx.buy('drivetrain', 'Пара коническая', `m${d.module} ${d.ring}/${d.ringPinion}`, 1);
+      ctx.place(pid, T().rot(0, -90 * geo.pinionDir, 0).move(ax + geo.pinionDir * pinionAt(bevelM, d.ring), 0, R), [geo.pinionDir, 0, 1.2]);
+      if (c.make.gears === 'buy') ctx.buy('drivetrain', 'Пара коническая', `m${bevelM} ${d.ring}/${d.ringPinion}`, 1);
       if (d.axle === 'diff') {
         ctx.buy('drivetrain', 'Дифференциал (сателлиты+полуосевые)', `под ось Ø${d.axleD}`, 1, undefined, 'или печать — см. README');
       }
@@ -890,7 +894,7 @@ function buildSolidAxle(ctx: Ctx): void {
   // ---- center transmission + driveshafts
   const C = gearCenterDistance(d.module, d.pinion, d.spur);
   const spurR = gearOuterR(d.module, d.spur);
-  const gw = Math.max(5, d.module * 7);
+  const gw = gearSizes(c).spurW;
   const baseDrop = b.D / 2 + 4;
   const trans = transmissionCase({ cd: C, spurR, gearW: gw, bearing: b, motorFace: { d: c.motor.d, bossD: c.motor.bossD, holeSpacing: c.motor.holeSpacing, holeSpacing2: c.motor.holeSpacing2, screw: c.motor.screw }, tol, screw: c.print.screw, baseDrop });
   const transX = d.layout === 'awd' ? Math.min(15, wb * 0.08) : -wb * 0.05;
@@ -915,7 +919,7 @@ function buildSolidAxle(ctx: Ctx): void {
   ctx.allow(pinId, spurId);
   ctx.place(pinId, T().rot(0, 90, 0).move(gx, 0, outZ + C), [0, 0, 2]);
   ctx.place(spurId, T().rot(0, 90, 0).move(gx, 0, outZ), [0, 0, 2]);
-  if (!gearRole) ctx.buy('drivetrain', 'Шестерни редуктора', `m${d.module} ${d.pinion}/${d.spur}`, 1);
+  if (!gearRole) ctx.buy('drivetrain', 'Шестерни редуктора', `m${d.module} ${d.pinion}/${d.spur}, ширина ${widthText(gw)}`, 1);
   addAxleRod(ctx, 'trans', transX, outZ, trans.len + 24, d.axleD, 0, 'x');
   const trayCuts: S3[] = [];
   // a spur bigger than the case floor hangs through the tray into a guard
