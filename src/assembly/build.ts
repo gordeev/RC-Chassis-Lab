@@ -11,7 +11,7 @@ import { bearingForShaft, bearingLabel, screwSpec } from '../model/catalog/hardw
 import { gearSizes, trackOf, type Config } from '../model/config';
 import { Ctx } from './ctx';
 import type { Assembly, Finish, PartDef } from './types';
-import { bumper, chassisPlate, crossMember, frameRail, type Keepout, type MountHole } from '../parts/chassis';
+import { bumper, chassisPlate, crossMember, frameRail, type BumperLugs, type Keepout, type MountHole } from '../parts/chassis';
 import { KEY, buttSplit, cutPlan, dovetailSpan, dovetailSplit, maxPieceLen, railSplice, spliceScrews } from '../parts/split';
 import {
   batteryHolder, batteryMock, boardMock, collarMock, collarSize, deckPost, electronicsDeck, hornMock, motorMock, motorMount, motorOutput, packBoards, packLayout, servoMock, servoBridge, servoMount, servoShelf,
@@ -633,26 +633,35 @@ function buildBuggy(ctx: Ctx): void {
 
 /**
  * Front and rear bumpers. With `under` the tabs bolt to the underside of a
- * plate whose bottom is at zBase (holes go into `s`); otherwise the bumper hangs at zBase.
+ * plate whose bottom is at zBase (holes go into `s`). With `lugs` (ladder frame)
+ * two upright lugs slide into the rail channel ends and bolt through the webs;
+ * the bumper base is at zBase and its back edge at xf / xr.
  */
-function addBumpers(ctx: Ctx, xf: number, xr: number, zBase: number, W: number, under: boolean, s?: Surface): void {
+function addBumpers(ctx: Ctx, xf: number, xr: number, zBase: number, W: number, under: boolean, s?: Surface, lugs?: BumperLugs): void {
   const c = ctx.cfg;
   const bw = Math.min(W * 0.9, 140);
   const depth = 18;
   const tabSpan = Math.min(bw * 0.5, W - 20);
-  const node = bumper({ W: bw, depth, h: 10, tabSpan, m: c.print.screw, tol: c.print.tol });
-  const id = printPart(ctx, 'bumper', 'Бампер', 'chassis', node, { finish: 'accent', note: 'PETG/TPU' });
+  const node = bumper({ W: bw, depth, h: 10, tabSpan, m: c.print.screw, tol: c.print.tol, ...(lugs ? { lugs } : {}) });
+  const id = printPart(ctx, 'bumper', 'Бампер', 'chassis', node, { finish: 'accent', note: lugs ? 'PETG/TPU; ушами в концы лонжеронов, винты снаружи через стенку' : 'PETG/TPU' });
   const z = under ? zBase - 3 : zBase;
-  ctx.place(id, T().move(xf + 6, 0, z), [1, 0, 0]);
-  ctx.place(id, T().rot(0, 0, 180).move(xr - 6, 0, z), [-1, 0, 0]);
+  const off = lugs ? 0 : 6;
+  ctx.place(id, T().move(xf + off, 0, z), [1, 0, 0]);
+  ctx.place(id, T().rot(0, 0, 180).move(xr - off, 0, z), [-1, 0, 0]);
   if (under && s) {
     for (const sy of [-1, 1]) {
       s.holes.push({ x: xf + 6 - depth + 1, y: (sy * tabSpan) / 2, m: c.print.screw });
       s.holes.push({ x: xr - 6 + depth - 1, y: (sy * tabSpan) / 2, m: c.print.screw });
     }
   }
-  ctx.screw(c.print.screw, c.body.thickness + 6, 4);
-  ctx.nut(c.print.screw, 4);
+  if (lugs) {
+    const n = 2 * 2 * lugs.holesX.length;
+    ctx.screw(c.print.screw, Math.ceil(3 + lugs.t + 2.4 + 1), n, 'бамперы к лонжеронам');
+    ctx.nut(c.print.screw, n);
+  } else {
+    ctx.screw(c.print.screw, c.body.thickness + 6, 4);
+    ctx.nut(c.print.screw, 4);
+  }
 }
 
 /**
@@ -1084,6 +1093,19 @@ function buildSolidAxle(ctx: Ctx): void {
     return sx * (out - 7 > wb / 2 + geo.rp + 4 ? out : wb / 2 - geo.rp - 4 - 7);
   });
   for (const cx of xmXs) railHoles.push({ x: cx, z: railT + 0.2 + xmH * 0.6, m: c.print.screw });
+  // bumpers: upright lugs slide into the channel ends (between the end cross member and the rail end)
+  // and bolt through the webs; above the nuts of flange bolts near the end
+  let lugs: BumperLugs | undefined;
+  let lugZ0 = 0;
+  if (c.body.bumpers) {
+    const t = Math.min(4, F - railT - 0.6);
+    const lugL = 17;
+    const nutsBelow = flangeHoles.some((h) => Math.abs(h.x) > L / 2 - lugL - 5);
+    lugZ0 = railT + Math.max(0.3, Math.min(nutsBelow ? 4.5 : 0.3, railH - 2 * railT - 0.3 - 7));
+    const h = railH - railT - 0.3 - lugZ0;
+    lugs = { y: railY - railT / 2 - 0.2 - t / 2, t, h, x0: -lugL - 1, holesX: [-lugL + 3, -6], holeZ: h / 2 };
+    for (const hx of lugs.holesX) for (const sx of [-1, 1]) railHoles.push({ x: sx * (L / 2 + 1 + hx), z: lugZ0 + h / 2, m: c.print.screw });
+  }
   // a rail longer than the bed: butt joints, each with a splice plate bolted to the outside of the web
   // (screws from inside the channel, nuts in the plate), away from every hole and cross member
   const splice = railSplice({ w: railH - 0.6, thick: 4.5, m: c.print.screw, tol });
@@ -1120,7 +1142,7 @@ function buildSolidAxle(ctx: Ctx): void {
   for (const cx of xmXs) ctx.place(xmId, T().move(cx, 0, frameBottom + railT + 0.2), [0, 0, 0.4]);
   ctx.screw(c.print.screw, 10, 4 + railHoles.length);
   ctx.nut(c.print.screw, 4 + railHoles.length);
-  if (c.body.bumpers) addBumpers(ctx, L / 2, -L / 2, frameBottom + railH * 0.3, W + 20, false);
+  if (lugs) addBumpers(ctx, L / 2 + 1, -L / 2 - 1, frameBottom + lugZ0, W + 20, false, undefined, lugs);
   ctx.dim('Колёсная база', [-wb / 2, ht + g.w / 2 + 8, 0.5], [wb / 2, ht + g.w / 2 + 8, 0.5]);
   ctx.dim('Клиренс под мостом', [wb / 2 + geoms.front.rp + 6, 0, 0], [wb / 2 + geoms.front.rp + 6, 0, R - geoms.front.rp]);
   ctx.dim('Клиренс рамы', [0, -W / 2 - 6, 0], [0, -W / 2 - 6, clearEff]);

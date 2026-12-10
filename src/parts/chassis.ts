@@ -110,21 +110,49 @@ export function crossMember(o: { span: number; w: number; h: number; t: number; 
   return diff(union(bar, flange(1), flange(-1), ...(o.extra ?? [])), ...holes, ...(o.extraCuts ?? []));
 }
 
-/** Bumper: curved bar with two mounting tabs. Along Y, base z=0. */
-export function bumper(o: { W: number; depth: number; h: number; tabSpan: number; m: number; tol: number }): S3 {
+/** Upright lugs of a ladder-frame bumper: they slide into the rail channels and bolt through the webs. */
+export interface BumperLugs {
+  /** lug centre |y| */
+  y: number;
+  /** thickness (Y) and height (Z) */
+  t: number;
+  h: number;
+  /** inner end of the lugs (x < 0, behind the bar) */
+  x0: number;
+  /** bolt holes along Y: x positions and height */
+  holesX: number[];
+  holeZ: number;
+}
+
+/**
+ * Bumper: curved bar along Y, base z=0, its back edge at x ≥ 0 (0 at the ends). Mounted by two flat
+ * tabs that bolt under a plate (vertical holes), or by two upright lugs that slide into the frame
+ * rail channels and bolt through the webs (holes along Y).
+ */
+export function bumper(o: { W: number; depth: number; h: number; tabSpan: number; m: number; tol: number; lugs?: BumperLugs }): S3 {
+  const back = (y: number) => o.depth * (1 - Math.pow((2 * y) / o.W, 2)) * 0.5;
   const pts: [number, number][] = [];
   const n = 12;
   for (let i = 0; i <= n; i++) {
     const y = -o.W / 2 + (o.W * i) / n;
-    const x = o.depth * (1 - Math.pow((2 * y) / o.W, 2)) * 0.5;
-    pts.push([x + 6, y]);
+    pts.push([back(y) + 6, y]);
   }
   for (let i = n; i >= 0; i--) {
     const y = -o.W / 2 + (o.W * i) / n;
-    const x = o.depth * (1 - Math.pow((2 * y) / o.W, 2)) * 0.5;
-    pts.push([x, y]);
+    pts.push([back(y), y]);
   }
   const bar = extrude(poly(pts), o.h);
+  if (o.lugs) {
+    const g = o.lugs;
+    const lugs: S3[] = [];
+    const cuts: S3[] = [];
+    for (const s of [-1, 1]) {
+      const x1 = back(g.y) + 4; // runs into the bar
+      lugs.push(move(box(x1 - g.x0, g.t, g.h, 'y'), g.x0, s * g.y, 0));
+      for (const hx of g.holesX) cuts.push(move(rotate(screwClear(o.m, o.tol, 2 * g.t + 4), 90, 0, 0), hx, s * g.y, g.holeZ));
+    }
+    return diff(union(bar, ...lugs), ...cuts);
+  }
   const tabs = [-1, 1].map((s) => move(box(o.depth + 10, 12, 3, 'y'), -o.depth - 4, (s * o.tabSpan) / 2, 0));
   return diff(union(bar, ...tabs), ...[-1, 1].map((s) => move(screwClear(o.m, o.tol), -o.depth + 1, (s * o.tabSpan) / 2, 0)));
 }
