@@ -11,6 +11,7 @@ const RULES: [RegExp, string[]][] = [
   [/^axle-(front|rear)-(top|bottom)$/, ['drive', 'body.track', 'body.trackRear', 'wheels.w', 'wheels.hub', 'suspension.kind', 'steering.maxAngle']],
   [/^(c-hub-plate|knuckle|stub-axle|front-beam)/, ['steering', 'body.track', 'wheels.d', 'wheels.w', 'wheels.hub', 'drive.axleD']],
   [/^(axle-|axle$)/, ['drive.axleD', 'body.track', 'body.trackRear', 'wheels.w', 'wheels.hub', 'make.axles']],
+  [/^(susp-link|link-hanger)/, ['suspension', 'body.clearance', 'body.wheelbase', 'body.width', 'make.links']],
   [/^(tie-rod|link)/, ['steering', 'servo', 'body.track', 'make.links']],
   [/^(servo|horn-ext)/, ['steering', 'servo']],
   [/^(motor|tt-cradle|bearing-block)/, ['motor', 'drive.mountWall', 'drive.motorsPerSide', 'drive.axleD', 'drive.module', 'drive.pinion', 'drive.spur', 'drive.gearWidth', 'body.clearance']],

@@ -192,7 +192,7 @@ function boreTipped(r: number, len: number, axis: 'y' | 'x' = 'y'): S3 {
   return axis === 'y' ? rotate(union(c, tips), 90, 0, 0) : rotate(union(c, rotate(tips, 0, 0, 90)), 0, 90, 0);
 }
 
-export function axleHousing(g: AxleHousingGeom, o: { axleD: number; bearing: BearingSpec; tol: number; steer: boolean; kingpinOff: number; mounts: S3[]; gap?: number }): S3 {
+export function axleHousing(g: AxleHousingGeom, o: { axleD: number; bearing: BearingSpec; tol: number; steer: boolean; kingpinOff: number; mounts: S3[]; mountCuts?: S3[]; gap?: number }): S3 {
   const { rt, rp, half } = g;
   const tube = cylY(rt, 2 * half, { center: true });
   // squashed along X, but never tighter than the ring gear plus a wall
@@ -201,7 +201,7 @@ export function axleHousing(g: AxleHousingGeom, o: { axleD: number; bearing: Bea
   const pr = Math.max(rt * 0.9, g.pin.r + 3);
   const pinionHousing = rotate(cyl(pr, g.pinionLen, { r2: Math.max(rt * 0.75, o.bearing.D / 2 + 2) }), 0, 90 * g.pinionDir, 0);
   const ends: S3[] = [];
-  const cuts: S3[] = [];
+  const cuts: S3[] = [...(o.mountCuts ?? [])];
   for (const s of [-1, 1]) {
     if (o.steer) {
       // pad on the front of the tube end (the C's upright): the C-hub plates screw onto its top and bottom
@@ -303,10 +303,13 @@ export function transmissionCase(o: { cd: number; spurR: number; gearW: number; 
  * Vehicle frame: top face (against the tray underside) at z=0. Printed rim
  * down (`node` is already flipped): the floor bridges the cavity.
  */
+/** Half length (X) of the gear guard's screw flange under the tray, for a transmission case `len` long. */
+export const sumpHalfLen = (len: number): number => len / 2 + 11;
+
 export function transmissionSump(o: { len: number; inner: number; w: number; depth: number; screw: number; tol: number }): { node: S3; toVehicle: Tf } {
   const H = o.depth + 2;
   const cup = move(box(o.inner + 6, o.w, H, 'xy'), 0, 0, -H);
-  const flange = move(box(o.len + 22, o.w, 3, 'xy'), 0, 0, -3);
+  const flange = move(box(2 * sumpHalfLen(o.len), o.w, 3, 'xy'), 0, 0, -3);
   const node = diff(
     union(cup, flange),
     move(box(o.inner, o.w - 5, o.depth + 1, 'xy'), 0, 0, -o.depth),

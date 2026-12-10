@@ -58,6 +58,26 @@ export function springHanger(o: { drop: number; w: number; m: number; tol: numbe
 }
 
 /**
+ * Frame hanger for a pair of suspension links (upper and lower) in one vertical
+ * plane. Vehicle orientation: plate top at z=0 against the underside of the
+ * frame tray, the link plane at y=0, one ear in XZ on the -y side with tapped
+ * pin holes along Y at z = -drops[i]; two screws up through the plate at
+ * (±boltDX, 0). Print it plate down (rotate 180° about X): the ear rises as a wall.
+ */
+export function linkHanger(o: { drops: number[]; linkT: number; earT: number; boltDX: number; m: number; tol: number }): S3 {
+  const y1 = -(o.linkT / 2 + 0.3);
+  const y0 = y1 - o.earT;
+  const low = Math.max(...o.drops);
+  const plate = move(box(2 * o.boltDX + 8, 4 - y0, 3, 'x'), 0, y0, -3);
+  const ear = union(move(box(14, o.earT, low, 'x'), 0, y0, -low), ...o.drops.map((d) => move(cylY(5.5, o.earT), 0, y0, -d)));
+  return diff(
+    union(plate, ear),
+    ...o.drops.map((d) => move(cylY(1.25, 40, { center: true }), 0, 0, -d)),
+    ...[-o.boltDX, o.boltDX].map((x) => move(screwClear(o.m, o.tol, 20), x, 0, 0)),
+  );
+}
+
+/**
  * Flat bracket bolted to the outer face of a frame rail web: plate in XZ,
  * y ∈ [0, t], from z = bottom to top, a tapped pin hole along Y at pinZ (shock
  * eye) and two screws to the web at (±boltDX, boltZ). Prints lying flat:

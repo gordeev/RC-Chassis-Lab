@@ -38,27 +38,39 @@ export function maxPieceLen(w: number, bedX: number, bedY: number, margin = 4): 
  */
 export function cutPlan(L: number, maxLen: number, avoid: [number, number][]): number[] {
   if (maxLen <= 0 || L <= maxLen) return [];
-  const n = Math.ceil(L / maxLen);
-  const cuts: number[] = [];
-  let prev = -L / 2;
   const clear = (x: number) => avoid.every(([a, b]) => x < a || x > b);
-  for (let k = 1; k < n; k++) {
-    const ideal = -L / 2 + (L * k) / n;
-    // this piece must fit, and so must the rest after it
-    const lo = Math.max(prev + 1, L / 2 - (n - k) * maxLen);
-    const hi = prev + maxLen;
-    let best = Math.min(hi, Math.max(lo, ideal));
-    for (let d = 0; ideal + d <= hi || ideal - d >= lo; d += 0.5) {
-      const hit = [ideal + d, ideal - d].find((x) => x >= lo && x <= hi && clear(x));
-      if (hit !== undefined) {
-        best = hit;
-        break;
+  const plan = (n: number): { cuts: number[]; ok: boolean } => {
+    const cuts: number[] = [];
+    let prev = -L / 2;
+    let ok = true;
+    for (let k = 1; k < n; k++) {
+      const ideal = -L / 2 + (L * k) / n;
+      // this piece must fit, and so must the rest after it
+      const lo = Math.max(prev + 1, L / 2 - (n - k) * maxLen);
+      const hi = prev + maxLen;
+      let best = Math.min(hi, Math.max(lo, ideal));
+      let found = false;
+      for (let d = 0; ideal + d <= hi || ideal - d >= lo; d += 0.5) {
+        const hit = [ideal + d, ideal - d].find((x) => x >= lo && x <= hi && clear(x));
+        if (hit !== undefined) {
+          best = hit;
+          found = true;
+          break;
+        }
       }
+      ok &&= found;
+      cuts.push(best);
+      prev = best;
     }
-    cuts.push(best);
-    prev = best;
+    return { cuts, ok };
+  };
+  // fewest pieces whose every cut is clear; one more piece when the cut windows are all blocked
+  const n0 = Math.ceil(L / maxLen);
+  for (let n = n0; n <= n0 + 2; n++) {
+    const p = plan(n);
+    if (p.ok) return p.cuts;
   }
-  return cuts;
+  return plan(n0).cuts;
 }
 
 function keys(x0: number, w: number, z0: number, h: number, grow: number): S3 {
