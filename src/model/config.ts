@@ -1,4 +1,4 @@
-import { bearing } from './catalog/hardware';
+import { bearing, bearingBore } from './catalog/hardware';
 import type { BatterySpec, BoardSpec, CustomBearingSize, MotorSpec, ServoSpec, SpringSpec } from './catalog/types';
 
 /**
@@ -48,7 +48,7 @@ export interface Config {
     /** bevel stage in shaft-driven axles: ring and pinion teeth */
     ring: number;
     ringPinion: number;
-    /** axle / stub shaft diameter: 3, 4, 5 or 6 */
+    /** axle / stub shaft diameter, mm: steel rod or a bicycle spoke (1.5 … 8, step 0.1) */
     axleD: number;
     /** dual layout: motors per side (2 = one per wheel) */
     motorsPerSide: 1 | 2;
@@ -163,6 +163,12 @@ export function mergeDeep<T>(base: T, patch: unknown): T {
 
 const clamp = (v: number, lo: number, hi: number) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo);
 
+/** Typed axle diameter: rounded to a tenth and clamped to 1.5 … 8 mm; anything that is not a number is the 4 mm default. */
+function axleDiameter(v: unknown): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return 4;
+  return Math.round(clamp(v, 1.5, 8) * 10) / 10;
+}
+
 /** Fallback hand-typed hub bearing size (an MR105-sized bore). */
 export const DEFAULT_BEARING_CUSTOM: CustomBearingSize = { d: 5, D: 10, B: 4 };
 
@@ -206,7 +212,10 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   d.spur = Math.round(clamp(d.spur, 15, 120));
   d.ring = Math.round(clamp(d.ring, 15, 60));
   d.ringPinion = Math.round(clamp(d.ringPinion, 6, 20));
-  d.axleD = [3, 4, 5, 6].includes(d.axleD) ? d.axleD : 4;
+  // axle diameters are typed (steel rod or a 1.7 / 2 mm bicycle spoke): a tenth is the resolution,
+  // junk is the 4 mm default; bearings, collars and stop rings follow the value
+  const typedAxleD = isObj(raw) && isObj(raw.drive) ? raw.drive.axleD : undefined;
+  d.axleD = axleDiameter(typedAxleD === undefined ? d.axleD : typedAxleD);
 
   const s = c.suspension;
   s.travel = clamp(s.travel, 0, 80);
@@ -223,8 +232,8 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   t.linkThickness = clamp(t.linkThickness, 2, 8);
   t.pinD = clamp(t.pinD, 1, 4);
 
-  // a hand-picked hub bearing must exist and fit the axle, else it is automatic; 'custom' is a typed size
-  if (w.bearing !== 'custom' && (typeof w.bearing !== 'string' || bearing(w.bearing)?.d !== d.axleD)) w.bearing = '';
+  // a hand-picked hub bearing must exist and fit the bore the axle runs in, else it is automatic; 'custom' is a typed size
+  if (w.bearing !== 'custom' && (typeof w.bearing !== 'string' || bearing(w.bearing)?.d !== bearingBore(d.axleD))) w.bearing = '';
 
   c.steering.maxAngle = clamp(c.steering.maxAngle, 10, 45);
   if (c.steering.servoMount !== 'plate') c.steering.servoMount = 'bridge';

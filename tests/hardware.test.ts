@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BEARINGS, SCREWS, bearing, bearingForShaft, bearingLabel, screwSpec } from '../src/model/catalog/hardware';
+import { BEARINGS, SCREWS, bearing, bearingBore, bearingForShaft, bearingLabel, screwSpec, wheelBearingFor } from '../src/model/catalog/hardware';
 
 describe('metric screws', () => {
   it('lists m1.6..m4 in order', () => {
@@ -31,6 +31,7 @@ describe('metric screws', () => {
 describe('ball bearings', () => {
   it('lists the catalogue in order', () => {
     expect(BEARINGS.map((b) => b.id)).toEqual([
+      '681', '681X', '691X', 'MR52', '692', 'MR62', 'MR63',
       '683', '693', '623', 'MR74', 'MR84', 'MR104', '624', 'MR85', 'MR105', '685', '625', 'MR106', '686', '626',
     ]);
   });
@@ -46,7 +47,7 @@ describe('ball bearings', () => {
 
   it('finds a bearing by id', () => {
     expect(bearing('MR105')).toEqual({ id: 'MR105', d: 5, D: 10, B: 4 });
-    expect(bearing('693')).toBe(BEARINGS[1]);
+    expect(bearing('693')).toBe(BEARINGS[8]);
     expect(bearing('MR1234')).toBeUndefined();
   });
 
@@ -62,6 +63,36 @@ describe('ball bearings', () => {
     expect(bearingForShaft(5.5).id).toBe('MR106');
     expect(bearingForShaft(20).id).toBe('626');
     for (let d = 1; d <= 6; d += 0.5) expect(bearingForShaft(d).d).toBeGreaterThanOrEqual(d);
+  });
+
+  it('solves small axles: a bicycle spoke runs in the next catalogue bore', () => {
+    expect(bearingForShaft(1.5).id).toBe('681X');
+    expect(bearingForShaft(1.7).d).toBe(2);
+    expect(bearingForShaft(1.7).id).toBe('MR52');
+    expect(bearingForShaft(2).id).toBe('MR52');
+    expect(bearingForShaft(2.5).id).toBe('MR63');
+    // standard shafts keep their first choice
+    expect(bearingForShaft(3).id).toBe('693');
+    expect(bearingForShaft(5).id).toBe('MR105');
+  });
+
+  it('reports the bore an axle runs in', () => {
+    expect(bearingBore(1.5)).toBe(1.5);
+    expect(bearingBore(1.7)).toBe(2);
+    expect(bearingBore(2)).toBe(2);
+    expect(bearingBore(4)).toBe(4);
+    expect(bearingBore(5)).toBe(5);
+    // beyond the catalogue the largest bore is the best there is
+    expect(bearingBore(8)).toBe(6);
+    for (const d of [1.5, 1.7, 2, 2.5, 3, 4, 5, 6]) expect(bearingBore(d)).toBeGreaterThanOrEqual(d - 0.3);
+  });
+
+  it('accepts a hub bearing of the bore, not of the axle', () => {
+    expect(wheelBearingFor('692', 1.7).id).toBe('692');
+    expect(wheelBearingFor('MR52', 1.7).id).toBe('MR52');
+    // a bore that does not match the axle's bore falls back to the automatic choice
+    expect(wheelBearingFor('693', 1.7).id).toBe('MR52');
+    expect(wheelBearingFor('692', 5).id).toBe('MR105');
   });
 
   it('labels bearings with bore x outer x width', () => {

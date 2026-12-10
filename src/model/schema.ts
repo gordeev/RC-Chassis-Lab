@@ -4,7 +4,7 @@
  * touches the DOM.
  */
 import { BATTERIES, BOARDS, MOTORS, SERVOS, SPRINGS } from './catalog';
-import { BEARINGS, bearingForShaft, bearingLabel, wheelBearingFor } from './catalog/hardware';
+import { BEARINGS, bearingBore, bearingForShaft, bearingLabel, wheelBearingFor } from './catalog/hardware';
 import type { Config } from './config';
 
 type Show = (c: Config) => boolean;
@@ -35,6 +35,9 @@ const solidAxle: Show = (c) => c.type === 'truck' || c.type === 'crawler';
 const servoSteer: Show = (c) => c.steering.kind === 'servo';
 const MAKE: Opt[] = [{ value: 'print', label: 'Печать' }, { value: 'buy', label: 'Покупка' }];
 
+/** Bores the hub-bearing selectors are grouped by, ascending (1 … 6). */
+const BORES = [...new Set(BEARINGS.map((b) => b.d))].sort((a, b) => a - b);
+
 export const SECTIONS: Section[] = [
   {
     id: 'dims',
@@ -63,8 +66,8 @@ export const SECTIONS: Section[] = [
       { kind: 'segmented', path: 'wheels.tread', label: 'Протектор', options: [{ value: 'knobby', label: 'Шипы' }, { value: 'crawler', label: 'Краулер' }, { value: 'chevron', label: 'Ёлка' }, { value: 'slick', label: 'Слик' }] },
       { kind: 'number', path: 'wheels.rimRatio', label: 'Диск / шина', min: 0.4, max: 0.9, step: 0.01, hint: 'Отношение диаметра диска к диаметру шины' },
       { kind: 'segmented', path: 'wheels.hub', label: 'Ступица', options: [{ value: 'hex12', label: 'Шестигр. 12' }, { value: 'hex7', label: 'Шестигр. 7' }, { value: 'bearing', label: 'Подшипники' }] },
-      // one selector per axle diameter: the options (and the auto choice) depend on it
-      ...([3, 4, 5, 6] as const).map((D) => ({
+      // one selector per bearing bore in the catalogue: the options (and the auto choice) depend on it
+      ...BORES.map((D) => ({
         kind: 'select' as const,
         path: 'wheels.bearing',
         label: 'Подшипник ступицы',
@@ -73,7 +76,7 @@ export const SECTIONS: Section[] = [
           ...BEARINGS.filter((b) => b.d === D).map((b) => ({ value: b.id, label: bearingLabel(b) })),
           { value: 'custom', label: 'Свой размер…' },
         ],
-        show: (c: Config) => c.type !== 'tank' && c.wheels.hub === 'bearing' && c.drive.axleD === D,
+        show: (c: Config) => c.type !== 'tank' && c.wheels.hub === 'bearing' && bearingBore(c.drive.axleD) === D,
       })),
       // the typed size behind the "Свой размер…" option
       ...([
@@ -131,7 +134,7 @@ export const SECTIONS: Section[] = [
       { kind: 'number', path: 'drive.spur', label: 'Ведомая', unit: 'зуб', min: 15, max: 120, step: 1, show: (c) => c.motor.kind !== 'tt' },
       { kind: 'number', path: 'drive.ring', label: 'Коронная', unit: 'зуб', min: 15, max: 60, step: 1, show: solidAxle },
       { kind: 'number', path: 'drive.ringPinion', label: 'Ведущая моста', unit: 'зуб', min: 6, max: 20, step: 1, show: solidAxle },
-      { kind: 'select', path: 'drive.axleD', label: 'Диаметр осей', options: [3, 4, 5, 6].map((d) => ({ value: d, label: `${d} мм` })) },
+      { kind: 'number', path: 'drive.axleD', label: 'Диаметр осей', unit: 'мм', min: 1.5, max: 8, step: 0.1, hint: 'Стальной пруток или спица; подшипники и стопорные кольца подбираются под него' },
     ],
   },
   {

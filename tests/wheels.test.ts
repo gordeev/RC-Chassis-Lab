@@ -3,7 +3,7 @@ import { buildAssembly } from '../src/assembly/build';
 import type { Assembly } from '../src/assembly/types';
 import { hashNode } from '../src/cad/csg';
 import { ManifoldEvaluator, loadManifold } from '../src/cad/evalManifold';
-import { BEARINGS, bearing, bearingForShaft, bearingLabel, wheelBearingFor } from '../src/model/catalog/hardware';
+import { BEARINGS, bearing, bearingBore, bearingForShaft, bearingLabel, wheelBearingFor } from '../src/model/catalog/hardware';
 import type { Config } from '../src/model/config';
 import { normalizeConfig } from '../src/model/config';
 import { presetConfig } from '../src/model/presets';
@@ -122,6 +122,50 @@ describe('wheels.bearing normalisation', () => {
   });
 });
 
+describe('any axle diameter', () => {
+  const axleOf = (axleD: unknown): number => normalizeConfig({ drive: { axleD } }, presetConfig('buggy')).drive.axleD;
+
+  it('takes a typed axle diameter and rounds it to a tenth', () => {
+    expect(axleOf(1.73)).toBe(1.7);
+    expect(axleOf(2)).toBe(2);
+    expect(axleOf(0.5)).toBe(1.5);
+    expect(axleOf(12)).toBe(8);
+    expect(axleOf(NaN)).toBe(4);
+    expect(axleOf('x')).toBe(4);
+    // an axle the patch does not mention stays as it is (the buggy preset ships 5)
+    expect(axleOf(undefined)).toBe(5);
+    // junk already inside the config (an old hand-edited file) is repaired too
+    const broken = presetConfig('buggy');
+    broken.drive.axleD = 'x' as unknown as number;
+    expect(normalizeConfig({}, broken).drive.axleD).toBe(4);
+  });
+
+  it('keeps a hub bearing whose bore is the bore the axle runs in', () => {
+    const spoke = { drive: { axleD: 1.7 }, wheels: { hub: 'bearing' as const } };
+    expect(wheelBearing(normalizeConfig(spoke, presetConfig('buggy'))).id).toBe('MR52');
+    expect(normalizeConfig({ ...spoke, wheels: { ...spoke.wheels, bearing: '692' } }, presetConfig('buggy')).wheels.bearing).toBe('692');
+    // 3 mm bores need a thicker axle, 'custom' is a typed size and always stays
+    expect(normalizeConfig({ ...spoke, wheels: { ...spoke.wheels, bearing: '693' } }, presetConfig('buggy')).wheels.bearing).toBe('');
+    expect(normalizeConfig({ ...spoke, wheels: { ...spoke.wheels, bearing: 'custom' } }, presetConfig('buggy')).wheels.bearing).toBe('custom');
+  });
+
+  it('sizes the shaft collar for a spoke axle', () => {
+    expect(collarSize(1.7)).toEqual({ od: 5, w: 4, screwM: 2 });
+    expect(collarSize(2)).toEqual({ od: 6, w: 4, screwM: 2 });
+    expect(collarSize(2.5)).toEqual({ od: 7, w: 4, screwM: 2 });
+    expect(collarSize(7)).toEqual({ od: 16, w: 6, screwM: 3 });
+  });
+
+  it('builds a buggy on 1.7 mm spokes with 2 mm hub bearings', () => {
+    const c = wheelCfg({ hub: 'bearing', axleD: 1.7 });
+    const asm = buildAssembly(c);
+    expect(asm.warnings.filter((w) => w.level === 'error')).toEqual([]);
+    expect(bomQty(asm, 'Подшипник', bearingLabel(bearing('MR52')!))).toBe(10);
+    expect(bomQty(asm, 'Стопорное кольцо с винтом', 'Ø1.7, наружн. Ø5×4')).toBe(4);
+    expect(asm.instances.filter((i) => i.part === 'collar-1.7')).toHaveLength(4);
+  });
+});
+
 describe('wheel retention', () => {
   it('every wheel is clamped on the axle with a shaft collar, not a nut', () => {
     const cfg = presetConfig('buggy');
@@ -142,7 +186,7 @@ describe('wheel retention', () => {
 
   it('collar is a ring with a through bore and a radial set-screw hole', async () => {
     const ev = new ManifoldEvaluator(await loadManifold());
-    for (const d of [3, 4, 5, 6, 8]) {
+    for (const d of [1.7, 2, 3, 4, 5, 6, 8]) {
       const { od, w, screwM } = collarSize(d);
       const mesh = ev.toMesh(collarMock(d));
       const disc = Math.PI * (od / 2) ** 2 * w;
@@ -197,21 +241,45 @@ describe('wheels.bearing schema', () => {
   const isBearingSelect = (f: Field): f is Extract<Field, { kind: 'select' }> => 'path' in f && f.path === 'wheels.bearing' && f.kind === 'select';
   const selects = section.fields.filter(isBearingSelect);
 
-  it('has one selector per axle diameter with the catalogue options', () => {
-    expect(selects).toHaveLength(4);
-    for (const d of [3, 4, 5, 6]) {
-      const f = selects.find((x) => x.show?.(wheelCfg({ hub: 'bearing', axleD: d })))!;
-      expect(f, `axleD ${d}`).toBeDefined();
+  // an axle whose bearing bore is `bore` (the 1 mm bore would need an axle thinner than the 1.5 clamp)
+  const axleOnBore = (bore: number): number | undefined => {
+    for (let d = 1.5; d <= 8; d = Math.round((d + 0.1) * 10) / 10) if (bearingBore(d) === bore) return d;
+    return undefined;
+  };
+
+  it('has one selector per catalogue bore with the catalogue options', () => {
+    const bores = [...new Set(BEARINGS.map((b) => b.d))].sort((a, b) => a - b);
+    expect(bores).toEqual([1, 1.5, 2, 3, 4, 5, 6]);
+    expect(selects).toHaveLength(bores.length);
+    for (const bore of bores) {
+      const f = selects[bores.indexOf(bore)];
       expect(f.label).toBe('Подшипник ступицы');
-      expect(f.options.map((o) => o.value)).toEqual(['', ...BEARINGS.filter((b) => b.d === d).map((b) => b.id), 'custom']);
-      expect(f.options[0].label).toBe(`Авто (${bearingLabel(bearingForShaft(d))})`);
-      // hidden for other axles, for hex hubs and for tanks
-      expect(f.show?.(wheelCfg({ hub: 'bearing', axleD: d === 3 ? 4 : 3 }))).toBe(false);
-      expect(f.show?.(wheelCfg({ axleD: d }))).toBe(false);
-      const tank = normalizeConfig({ drive: { axleD: d } }, presetConfig('tank'));
+      expect(f.options.map((o) => o.value), `bore ${bore}`).toEqual(['', ...BEARINGS.filter((b) => b.d === bore).map((b) => b.id), 'custom']);
+      expect(f.options.map((o) => o.label), `bore ${bore}`).toEqual([
+        `Авто (${bearingLabel(bearingForShaft(bore))})`,
+        ...BEARINGS.filter((b) => b.d === bore).map((b) => bearingLabel(b)),
+        'Свой размер…',
+      ]);
+
+      const axle = axleOnBore(bore);
+      if (axle === undefined) {
+        // no axle the config allows (1.5 … 8) runs in this bore, so it never shows
+        for (let a = 1.5; a <= 8.1; a = Math.round((a + 0.5) * 10) / 10) expect(f.show!(wheelCfg({ hub: 'bearing', axleD: a })), `bore ${bore}`).toBe(false);
+        continue;
+      }
+      // the shown selector is the one whose bore the axle runs in
+      expect(bearingBore(axle), `bore ${bore}`).toBe(bore);
+      expect(selects.filter((x) => x.show?.(wheelCfg({ hub: 'bearing', axleD: axle }))), `bore ${bore}`).toEqual([f]);
+      // hidden for a hex hub and for tanks
+      expect(f.show?.(wheelCfg({ axleD: axle }))).toBe(false);
+      const tank = normalizeConfig({ drive: { axleD: axle } }, presetConfig('tank'));
       tank.wheels.hub = 'bearing';
       expect(f.show?.(tank)).toBe(false);
     }
+    // a 1.7 mm bicycle spoke axle shows the 2 mm bore selector, not the 1.5 one
+    const spoke = selects.find((x) => x.show?.(wheelCfg({ hub: 'bearing', axleD: 1.7 })))!;
+    expect(spoke.options.map((o) => o.value)).toEqual(['', 'MR52', '692', 'MR62', 'custom']);
+    expect(wheelBearingFor('', 1.7).id).toBe('MR52');
   });
 
   it('info line states the size of the bearing in the hub', () => {

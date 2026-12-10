@@ -391,7 +391,10 @@ export function collarSize(d: number): { od: number; w: number; screwM: number }
     5: { od: 10, w: 6, screwM: 3 },
     6: { od: 12, w: 6, screwM: 3 },
   };
-  return stock[d] ?? { od: 2 * d + 2, w: 6, screwM: 3 };
+  // any other shaft (a 1.7 / 2 mm spoke, a 7 mm rod): a proportional ring
+  const cs = stock[d];
+  if (cs) return cs;
+  return d < 3 ? { od: Math.max(5, Math.round(2 * d + 2)), w: 4, screwM: 2 } : { od: Math.round(2 * d + 2), w: 6, screwM: 3 };
 }
 
 /**

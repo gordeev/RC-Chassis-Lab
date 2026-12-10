@@ -18,8 +18,15 @@ export const SCREWS: ScrewSpec[] = [
   { m: 4, clearance: 4.5, tap: 3.5, headD: 7.0, headH: 4.0, nutAF: 7.0, nutH: 3.2, insertD: 5.6, insertL: 6 },
 ];
 
-/** Grouped by bore (3, 4, 5, 6), light series first within a bore. */
+/** Grouped by bore (1 … 6), light series first within a bore. Bores 1…2 take bicycle spokes as axles. */
 export const BEARINGS: BearingSpec[] = [
+  { id: '681', d: 1, D: 3, B: 1 },
+  { id: '681X', d: 1.5, D: 4, B: 2 },
+  { id: '691X', d: 1.5, D: 5, B: 2.6 },
+  { id: 'MR52', d: 2, D: 5, B: 2.5 },
+  { id: '692', d: 2, D: 6, B: 3 },
+  { id: 'MR62', d: 2, D: 6, B: 2.5 },
+  { id: 'MR63', d: 3, D: 6, B: 2.5 },
   { id: '683', d: 3, D: 7, B: 3 },
   { id: '693', d: 3, D: 8, B: 4 },
   { id: '623', d: 3, D: 10, B: 4 },
@@ -37,7 +44,7 @@ export const BEARINGS: BearingSpec[] = [
 ];
 
 /** First choice per axle/shaft diameter (matches `Config.drive.axleD`). */
-const SHAFT_DEFAULTS: Record<number, string> = { 3: '693', 4: 'MR104', 5: 'MR105', 6: '686' };
+const SHAFT_DEFAULTS: Record<number, string> = { 1.5: '681X', 2: 'MR52', 3: '693', 4: 'MR104', 5: 'MR105', 6: '686' };
 
 /** Guard against float noise in requested diameters coming from UI arithmetic. */
 const EPS = 1e-9;
@@ -72,14 +79,22 @@ export function bearingForShaft(d: number): BearingSpec {
 }
 
 /**
- * Wheel-hub bearing: the user's catalogue choice `id` when it fits an axle of
- * `axleD`, else the automatic choice for that shaft. `id` "" is "Авто",
- * `id` "custom" is the hand-typed size `custom` (id "custom", its own d/D/B).
+ * Bore the axle of diameter `axleD` runs in: a spoke axle (1.7 mm) sits in the
+ * 2 mm bore `bearingForShaft` picks for it, so bore-based rules use this, not `axleD`.
+ */
+export function bearingBore(axleD: number): number {
+  return bearingForShaft(axleD).d;
+}
+
+/**
+ * Wheel-hub bearing: the user's catalogue choice `id` when its bore is the bore
+ * an axle of `axleD` runs in, else the automatic choice for that shaft.
+ * `id` "" is "Авто", `id` "custom" is the hand-typed size `custom` (id "custom", its own d/D/B).
  */
 export function wheelBearingFor(id: string, axleD: number, custom?: CustomBearingSize): BearingSpec {
   if (id === 'custom' && custom) return { id: 'custom', d: custom.d, D: custom.D, B: custom.B };
   const b = id === '' ? undefined : BEARINGS_BY_ID.get(id);
-  if (b && Math.abs(b.d - axleD) < EPS) return b;
+  if (b && Math.abs(b.d - bearingBore(axleD)) < EPS) return b;
   return bearingForShaft(axleD);
 }
 
