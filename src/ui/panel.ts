@@ -58,6 +58,42 @@ export class ParamPanel {
     }
   }
 
+  /** Rows of a config path (one path may have several rows, e.g. per-bore selects); only visible ones. */
+  private rowsOf(path: string): HTMLElement[] {
+    return this.bound.filter((b) => 'path' in b.field && b.field.path === path && !b.row.hidden).map((b) => b.row);
+  }
+
+  /** Human label of a config path, for links in the checks list. */
+  labelOf(path: string): string | undefined {
+    const b = this.bound.find((x) => 'path' in x.field && x.field.path === path && 'label' in x.field);
+    if (!b || !('label' in b.field)) return undefined;
+    const sec = this.sections.find((s) => s.el.contains(b.row))?.s.title;
+    return sec && sec !== b.field.label ? `${sec}: ${b.field.label}` : b.field.label;
+  }
+
+  /** Mark the rows the current problems point at (error / warn / info), and their sections. */
+  flag(levels: Map<string, 'error' | 'warn' | 'info'>) {
+    for (const b of this.bound) {
+      const lv = 'path' in b.field ? levels.get(b.field.path) : undefined;
+      b.row.classList.toggle('row-flag-error', lv === 'error');
+      b.row.classList.toggle('row-flag-warn', lv === 'warn' || lv === 'info');
+    }
+    for (const { el } of this.sections) el.classList.toggle('sec-flag', !!el.querySelector('.row-flag-error'));
+  }
+
+  /** Open the section with this path, scroll its row into view and flash it. */
+  focus(path: string): boolean {
+    const row = this.rowsOf(path)[0];
+    if (!row) return false;
+    for (let el: HTMLElement | null = row; el; el = el.parentElement) if (el instanceof HTMLDetailsElement) el.open = true;
+    row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    row.classList.remove('row-flash');
+    void row.offsetWidth;
+    row.classList.add('row-flash');
+    row.querySelector<HTMLElement>('input, button, select')?.focus({ preventScroll: true });
+    return true;
+  }
+
   private field(f: Field, compact = false): HTMLElement {
     switch (f.kind) {
       case 'number': return this.num(f, compact);

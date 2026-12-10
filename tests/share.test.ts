@@ -31,6 +31,7 @@ function makeBaseConfig(): Config {
       ringPinion: 12,
       axleD: 4,
       motorsPerSide: 1,
+      mountWall: 0,
     },
     steering: { kind: 'servo', maxAngle: 35, ackermann: true, servoMount: 'bridge' },
     suspension: {

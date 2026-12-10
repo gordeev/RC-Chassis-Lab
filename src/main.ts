@@ -142,6 +142,8 @@ const panel = new ParamPanel(params, {
 });
 const sidePanels = new SidePanels(side, {
   select: (id) => select(id),
+  focusParam: (path) => panel.focus(path),
+  paramLabel: (path) => panel.labelOf(path),
   hover: (id) => viewer.setHover(id),
   stl: (id) => exportFile('stl', id),
   csv: () => exportFile('csv'),
@@ -176,6 +178,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
       viewer.setAssembly(m.parts, m.meshes, m.asm.instances, m.asm.dims);
       viewer.markClashesStale();
       sidePanels.render(last, cfg);
+      flagParams();
       statsStrip(stats, last, cfg);
       if (selected && !m.parts.some((p) => p.id === selected)) select(null);
       else refreshCard();
@@ -194,6 +197,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
       last.checks = checks;
       viewer.setClashes(checks.clashes);
       sidePanels.render(last, cfg);
+      flagParams();
       statsStrip(stats, last, cfg);
       const errs = checks.warnings.filter((w) => w.level === 'error').length;
       if (errs) status.textContent = `${last.parts.length} деталей · проблем: ${errs}`;
@@ -301,6 +305,19 @@ function resetScene() {
   restore(presetConfig(cfg.type, { print: cfg.print }));
   viewer.requestFit();
   select(null);
+}
+
+/** Mark the settings rows that the current problems name. */
+function flagParams() {
+  const levels = new Map<string, 'error' | 'warn' | 'info'>();
+  const rank = { error: 2, warn: 1, info: 0 } as const;
+  for (const w of [...(last?.warnings ?? []), ...(last?.checks?.warnings ?? [])]) {
+    for (const p of w.paths ?? []) {
+      const cur = levels.get(p);
+      if (cur === undefined || rank[w.level] > rank[cur]) levels.set(p, w.level);
+    }
+  }
+  panel.flag(levels);
 }
 
 function pushUndo(c: Config) {

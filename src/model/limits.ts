@@ -66,6 +66,12 @@ export function paramLimits(c: Config): Record<string, Limit> {
     setMax('body.width', c.body.track - c.wheels.w - 6, `Шире пространства между колёсами (колея ${mm(c.body.track)}, шина ${mm(c.wheels.w)})`);
     const whyTrack = `Шасси ${mm(c.body.width)} мм не помещается между колёсами`;
     setMin('body.track', trackPlain, whyTrack);
+    // a coaxial gearmotor (N20) on a skid plate: its shaft must reach into the wheel hub
+    if (c.type === 'skid' && c.motor.kind === 'n20' && c.motor.gearbox) {
+      const wall = c.drive.mountWall > 0 ? c.drive.mountWall : 3;
+      setMax('body.track', c.body.width + 2 * (2 - wall + c.motor.shaftLen) + c.wheels.w, `Вал ${c.motor.name} (${mm(c.motor.shaftLen)} мм) не достанет до колеса при шасси ${mm(c.body.width)} мм`);
+      setMin('body.width', c.body.track - c.wheels.w - 2 * (2 - wall + c.motor.shaftLen), `Вал ${c.motor.name} не достанет до колеса при колее ${mm(c.body.track)} мм`);
+    }
     // the same rule seen from the tyre: it grows inward from the track line
     setMax('wheels.w', c.body.track - c.body.width - 6, `Шина шире места между шасси ${mm(c.body.width)} мм и колеёй ${mm(c.body.track)} мм — расширьте колею или сузьте шасси`);
 
@@ -89,6 +95,22 @@ export function paramLimits(c: Config): Record<string, Limit> {
       const gap = Math.max(14, 2 * kingR + 4);
       const maxClear = Math.floor(Math.min(R - t - b.D / 2 - 5, R - gap / 2 - 4 - t - 2));
       setMax('body.clearance', maxClear, `Колёса Ø${mm(c.wheels.d)}: ось должна быть выше плиты`);
+    }
+
+    // 6b. Skid plate: the drive units (and the idler axle blocks) stand on the plate under the axle line.
+    if (c.type === 'skid') {
+      const t = c.body.thickness;
+      const m = c.motor;
+      const unit = m.kind === 'tt' && m.gearbox ? m.gearbox.w / 2 + 1 : m.kind === 'n20' && m.gearbox ? m.d / 2 + 2 : bearingForShaft(c.drive.axleD).D / 2 + 5;
+      const idler = c.drive.motorsPerSide === 1 ? c.drive.axleD / 2 + 6 : 0;
+      setMax('body.clearance', Math.floor(R - t - Math.max(unit, idler)), `Колёса Ø${mm(c.wheels.d)}: моторы и оси стоят на плите под осью колёс`);
+      // side gear drives: the spur hangs at the axle height
+      if (!m.gearbox && c.drive.module > 0) {
+        const g = Math.max(5, c.body.clearance * 0.5);
+        const whyGear = `Ведомая шестерня опустится ниже ${mm(g)} мм над землёй`;
+        setMax('drive.spur', Math.floor((2 * (R - g)) / c.drive.module - 2), whyGear);
+        if (c.drive.spur + 2 > 0) setMax('drive.module', floorModule((2 * (R - g)) / (c.drive.spur + 2)), whyGear);
+      }
     }
 
     // 7. The axle ring gear must not drag on the ground.

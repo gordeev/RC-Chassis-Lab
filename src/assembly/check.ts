@@ -184,7 +184,7 @@ export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: n
     const worst = Math.min(steer.left, steer.right);
     if (worst < wanted - 0.5) {
       const parts = [steer.left < wanted ? `влево ${steer.left}° — упирается в «${steer.blockLeft}»` : null, steer.right < wanted ? `вправо ${steer.right}° — упирается в «${steer.blockRight}»` : null].filter(Boolean).join('; ');
-      warnings.push({ level: worst < wanted * 0.6 ? 'error' : 'warn', msg: `Колёса поворачиваются меньше заданных ${wanted}°: ${parts}` });
+      warnings.push({ level: worst < wanted * 0.6 ? 'error' : 'warn', msg: `Колёса поворачиваются меньше заданных ${wanted}°: ${parts}`, paths: ['steering.maxAngle', 'body.track', 'wheels.w'] });
     } else passed.push(`Колёса поворачиваются на ±${wanted}° без касаний`);
   }
 
@@ -205,8 +205,9 @@ export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: n
   if (ground) {
     const g = ground as { z: number; part: string };
     const z = Math.round(g.z * 10) / 10;
-    if (z < 0.5) warnings.push({ level: 'error', msg: `«${names.get(g.part)}» опускается до земли (${z} мм) — машина ляжет на него` });
-    else if (z < Math.min(opts.clearance * 0.6, opts.clearance - 6)) warnings.push({ level: 'warn', msg: `Реальный клиренс ${z} мм вместо ${opts.clearance}: ниже всех «${names.get(g.part)}» — будет цеплять пузом` });
+    const paths = groundFix(g.part);
+    if (z < 0.5) warnings.push({ level: 'error', msg: `«${names.get(g.part)}» опускается до земли (${z} мм) — машина ляжет на него`, paths });
+    else if (z < Math.min(opts.clearance * 0.6, opts.clearance - 6)) warnings.push({ level: 'warn', msg: `Реальный клиренс ${z} мм вместо ${opts.clearance}: ниже всех «${names.get(g.part)}» — будет цеплять пузом`, paths });
     else passed.push(`Реальный клиренс ${z} мм (ниже всех — «${names.get(g.part)}»)`);
   }
   return { clashes, steer, ground, warnings, passed };
@@ -214,4 +215,12 @@ export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: n
 
 function fmtVol(v: number): string {
   return v >= 1000 ? `${(v / 1000).toFixed(1)} см³` : `${Math.round(v)} мм³`;
+}
+
+/** Settings that lift the lowest part off the ground, by part id. */
+function groundFix(part: string): string[] {
+  if (/^(spur|pinion)-/.test(part)) return ['drive.spur', 'drive.pinion', 'drive.module', 'wheels.d'];
+  if (/^(axle-housing|diff|ring)/.test(part)) return ['drive.ring', 'wheels.d'];
+  if (part.startsWith('bumper')) return ['body.bumpers', 'body.clearance'];
+  return ['body.clearance', 'wheels.d'];
 }

@@ -58,7 +58,7 @@ export function wheelGeom(c: Config): WheelGeom {
  * up from them; the bead lips are 45° bevels. `dBore` makes a solid hub bored
  * for a gearmotor D-shaft from the inner side (no hex, no collar seat).
  */
-export function rim(c: Config, o: { dBore?: { d: number; flat: number } } = {}): S3 {
+export function rim(c: Config, o: { dBore?: ShaftBore } = {}): S3 {
   const g = wheelGeom(c);
   const tol = c.print.tol;
   const shell = 1.8;
@@ -112,7 +112,7 @@ export function rim(c: Config, o: { dBore?: { d: number; flat: number } } = {}):
   // hub interface
   const hubCuts: S3[] = [];
   if (o.dBore) {
-    hubCuts.push(move(extrude(poly(dShape(o.dBore.d + tol, o.dBore.flat + tol)), g.w + 2), 0, 0, -1));
+    hubCuts.push(move(extrude(poly(dShape(o.dBore.d + tol, o.dBore.flat + tol, o.dBore.single)), g.w + 2), 0, 0, -1));
     // head of the screw into the shaft end, sunk into the show face
     hubCuts.push(move(cyl(2.4, 10), 0, 0, g.w - 2));
   } else if (c.wheels.hub === 'hex12' || c.wheels.hub === 'hex7') {
@@ -157,14 +157,23 @@ export function beadlockRing(c: Config): { node: S3; bolts: number } {
   return { node: diff(cyl(ro, 2.2), cyl(ri, 10, { center: true }), ...holes), bolts: nb };
 }
 
-/** Gearmotor shaft outline: round `d` with two flats `flat` apart (TT / N20 style), for bores. */
-export function dShape(d: number, flat: number): [number, number][] {
+/** Gearmotor shaft section for bores and keys. */
+export interface ShaftBore {
+  d: number;
+  /** across the flats (double-D, TT) or from the flat to the far side (single D, N20) */
+  flat: number;
+  single?: boolean;
+}
+
+/** Gearmotor shaft outline: round `d` with two flats `flat` apart (TT), or one flat `flat` from the far side (N20 D-shaft). */
+export function dShape(d: number, flat: number, single = false): [number, number][] {
   const r = d / 2;
-  const f = flat / 2;
+  const hi = single ? flat - r : flat / 2;
+  const lo = single ? -r : -flat / 2;
   const pts: [number, number][] = [];
   for (let i = 0; i < 40; i++) {
     const a = (2 * Math.PI * i) / 40;
-    pts.push([Math.max(-f, Math.min(f, r * Math.cos(a))), r * Math.sin(a)]);
+    pts.push([Math.max(lo, Math.min(hi, r * Math.cos(a))), r * Math.sin(a)]);
   }
   return pts;
 }

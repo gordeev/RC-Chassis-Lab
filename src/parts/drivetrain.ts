@@ -56,10 +56,14 @@ export function bevelGear(o: { m: number; z: number; face: number; bore: number;
  * maps it to the block frame (base on z=0, shaft along Y at height h, seat on
  * the +Y face); `holes` are the base screw positions in that frame.
  */
-export function bearingBlock(b: BearingSpec, o: { h: number; tol: number; screw: number; span?: number }): { node: S3; toBlock: Tf; holes: [number, number][]; t: number } {
+/**
+ * Pillow block printed on its side. With `clamp` it holds a dead axle of
+ * diameter `clamp` instead of a bearing: a snug bore and an M3 set screw from the top.
+ */
+export function bearingBlock(b: BearingSpec, o: { h: number; tol: number; screw: number; span?: number; clamp?: number }): { node: S3; toBlock: Tf; holes: [number, number][]; t: number } {
   const sc = screwSpec(o.screw);
-  const t = Math.max(b.B + 3, sc.headD + 3);
-  const ro = b.D / 2 + 3;
+  const t = o.clamp ? Math.max(8, sc.headD + 3) : Math.max(b.B + 3, sc.headD + 3);
+  const ro = o.clamp ? o.clamp / 2 + 5 : b.D / 2 + 3;
   const span = o.span ?? Math.max(ro * 2 + sc.headD + 4, 24);
   const baseT = 4;
   const g = Math.min(6, Math.max(2, o.h - ro - baseT)); // gusset size
@@ -70,10 +74,12 @@ export function bearingBlock(b: BearingSpec, o: { h: number; tol: number; screw:
   ]);
   const body = union(extrude(profile, t), move(cyl(ro, t), 0, o.h, 0));
   const holes: [number, number][] = [[-span / 2, 0], [span / 2, 0]];
+  const seat = o.clamp
+    ? [move(holeZ(o.clamp + o.tol * 0.5, 200), 0, o.h, 0), move(cylY(screwSpec(3).tap / 2, ro + 1), 0, o.h, t / 2)]
+    : [move(cyl((b.D + o.tol) / 2, b.B + 0.3), 0, o.h, -0.01), move(holeZ(b.D - 2.5, 200), 0, o.h, 0)];
   const node = diff(
     body,
-    move(cyl((b.D + o.tol) / 2, b.B + 0.3), 0, o.h, -0.01),
-    move(holeZ(b.D - 2.5, 200), 0, o.h, 0),
+    ...seat,
     ...holes.map(([x]) => move(cylY((sc.clearance + o.tol) / 2, 40, { center: true }), x, 0, t / 2)),
   );
   return { node, toBlock: Tf.of().rot(90, 0, 0).move(0, t / 2, 0), holes, t };

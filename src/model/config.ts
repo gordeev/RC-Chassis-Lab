@@ -52,6 +52,8 @@ export interface Config {
     axleD: number;
     /** dual layout: motors per side (2 = one per wheel) */
     motorsPerSide: 1 | 2;
+    /** motor mount wall (face plate) thickness, mm; 0 = automatic (from the bearing it carries) */
+    mountWall: number;
   };
 
   steering: {
@@ -212,6 +214,7 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   d.spur = Math.round(clamp(d.spur, 15, 120));
   d.ring = Math.round(clamp(d.ring, 15, 60));
   d.ringPinion = Math.round(clamp(d.ringPinion, 6, 20));
+  d.mountWall = typeof d.mountWall === 'number' && d.mountWall > 0 ? Math.round(clamp(d.mountWall, 1.6, 8) * 10) / 10 : 0;
   // axle diameters are typed (steel rod or a 1.7 / 2 mm bicycle spoke): a tenth is the resolution,
   // junk is the 4 mm default; bearings, collars and stop rings follow the value
   const typedAxleD = isObj(raw) && isObj(raw.drive) ? raw.drive.axleD : undefined;

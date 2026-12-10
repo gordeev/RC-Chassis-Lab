@@ -99,12 +99,23 @@ describe('paramLimits', () => {
   });
 
   it('skid keeps plain wheel/body rules but no steering or spur rules', () => {
-    const l = paramLimits(presetConfig('skid'));
+    const c = presetConfig('skid');
+    const l = paramLimits(c);
     expect(l['body.track'].min).toBe(104 + 28 + 6);
     expect(l['body.track'].whyMin).not.toContain('поворот');
     expect(l['drive.spur']).toBeUndefined();
-    expect(l['body.clearance']).toBeUndefined();
+    // the TT units stand on the plate under the axle: clearance has a ceiling the preset respects
+    expect(l['body.clearance'].max).toBeGreaterThanOrEqual(c.body.clearance);
     expect(l['wheels.d'].max).toBe(150 - 12);
+  });
+
+  it('skid with N20 caps the track so the shaft reaches the hub, and gear drives cap the spur', () => {
+    const c = presetConfig('skid');
+    c.motor = { ...c.motor, kind: 'n20', d: 12, len: 15, shaftLen: 10, gearbox: { len: 9, w: 12, h: 10, outX: 0, ratio: 100 } };
+    expect(paramLimits(c)['body.track'].max).toBe(104 + 2 * (2 - 3 + 10) + 28);
+    const g = presetConfig('skid');
+    g.motor = { ...g.motor, kind: 'can', gearbox: undefined };
+    expect(paramLimits(g)['drive.spur'].max).toBeGreaterThan(10);
   });
 });
 

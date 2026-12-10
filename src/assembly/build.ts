@@ -19,7 +19,8 @@ import { axleHousing, axleHousingGeom, bearingBlock, bevelGear, driveshaft, join
 import { alignX, alignZ, frontBeam, hornExtension, knuckle, knuckleRadius, knuckleStubStart, link, rodEndMock } from '../parts/steering';
 import { leafSpring, printedShockBody, railBracket, shockMock, springHanger } from '../parts/suspension';
 import { beltPath, roadWheel, sidePlate, sprocket, sprocketPitchR, trackLink, type Circle2 } from '../parts/tracks';
-import { beadlockRing, collarSeatDepth, hexHub, hubNeed, rim, rimPrint, tire, wheelBearing, wheelGeom } from '../parts/wheels';
+import { holeZ } from '../parts/common';
+import { beadlockRing, collarSeatDepth, hexHub, hubNeed, rim, rimPrint, tire, wheelBearing, wheelGeom, type ShaftBore } from '../parts/wheels';
 
 type V3 = [number, number, number];
 const T = () => Tf.of();
@@ -45,18 +46,23 @@ function wheelTf(x: number, side: 1 | -1, halfTrack: number, w: number, R: numbe
   return side > 0 ? T().rot(-90, 0, 0).move(x, halfTrack - w / 2, R) : T().rot(90, 0, 0).move(x, -(halfTrack - w / 2), R);
 }
 
-/** Wheel set (rim + tyre + hub + shaft collar) at x on both sides; `driven` adds nothing here, axles are separate. */
-function addWheels(ctx: Ctx, xs: number[], opts: { dBore?: { d: number; flat: number } } = {}): void {
-  const c = ctx.cfg;
+/**
+ * Wheel set (rim + tyre + hub + shaft collar) at x on both sides; axles are separate.
+ * `dBore`: gearmotor shaft straight into a solid hub. `free`: idler wheels spinning on
+ * their own bearings on a dead axle, whatever hub the driven wheels use.
+ */
+function addWheels(ctx: Ctx, xs: number[], opts: { dBore?: ShaftBore; free?: boolean } = {}): void {
+  const c: Config = opts.free ? { ...ctx.cfg, wheels: { ...ctx.cfg.wheels, hub: 'bearing' } } : ctx.cfg;
   const g = wheelGeom(c);
-  // gearmotor shafts go straight into a solid hub; otherwise hex / bearing hub
+  const freeRim = opts.free && ctx.cfg.wheels.hub !== 'bearing';
   const rp = rimPrint(rim(c, { dBore: opts.dBore }), c);
-  const rimId = printPart(ctx, 'rim', 'Диск колеса', 'wheels', rp.node, { finish: 'accent', note: 'Печать лицевой стороной на стол: спицы на столе, ступица и обод растут вверх; 3–4 периметра' });
+  const rimId = printPart(ctx, freeRim ? 'rim-free' : opts.dBore ? 'rim-d' : 'rim', freeRim ? 'Диск свободного колеса (на подшипниках)' : 'Диск колеса', 'wheels', rp.node, { finish: 'accent', note: 'Печать лицевой стороной на стол: спицы на столе, ступица и обод растут вверх; 3–4 периметра' });
   const tyre = tire(c);
   const tyreId = c.make.tires === 'print'
     ? printPart(ctx, 'tyre', 'Шина (TPU)', 'wheels', tyre, { finish: 'tpu', material: 'TPU', note: 'TPU 95A, лёжа на внутренней стороне; поддержки не нужны (все выступы под 45°). 2 периметра, gyroid 15–20 %' })
     : buyPart(ctx, 'tyre', 'Шина', 'wheels', tyre, 'rubber', `Ø${c.wheels.d}×${c.wheels.w} мм`);
   if (c.make.tires === 'buy') ctx.buy('drivetrain', 'Шины', `Ø${c.wheels.d}×${c.wheels.w} мм, посадка Ø${Math.round(2 * g.Rr)} мм`, xs.length * 2);
+  if (opts.dBore) ctx.allow(rimId, 'motor'); // the shaft sits in the D bore
   const hexed = !opts.dBore && (c.wheels.hub === 'hex12' || c.wheels.hub === 'hex7');
   const hub = hexed ? printPart(ctx, 'hex-hub', `Хаб-шестигранник ${c.wheels.hub === 'hex12' ? 12 : 7} мм`, 'wheels', hexHub(c), { finish: 'accent', note: 'Штифт Ø1.8 через ось' }) : null;
   if (!opts.dBore && hubNeed(c) > g.Rr - 4 + 0.01) ctx.warn('error', `Ступица (${c.wheels.hub === 'bearing' ? 'подшипник ' + bearingLabel(wheelBearing(c)) : 'шестигранник'}) не помещается в диск Ø${Math.round(2 * g.Rr)} — увеличьте колесо или долю диска`, 'wheels.rimRatio');
@@ -116,9 +122,19 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
   const ly = across ? holderL : holderW;
   const sideBySide = lx + deckL + 8 <= span;
   const bx = sideBySide ? x0 + lx / 2 : (x0 + x1) / 2;
-  if (ly > maxW) ctx.warn('error', `Аккумулятор (${Math.round(ly)} мм) шире посадочного места (${Math.round(maxW)} мм) — увеличьте ширину шасси или выберите другой формат`);
-  // x0/x1 already keep a few mm from the neighbours: allow that much overhang (real overlaps show as clashes)
-  if (lx > span + 8) ctx.warn('error', `Аккумулятор (${Math.round(Math.min(holderL, holderW))}×${Math.round(Math.max(holderL, holderW))} мм) не помещается между узлами (${Math.round(span)} мм свободно) — увеличьте длину/базу или возьмите меньше`);
+  const batteryPaths = ['battery', b.kind === 'cyl' ? 'battery.series' : 'battery.l'];
+  // ly / lx: x0/x1 already keep a few mm from the neighbours, allow that much overhang
+  const noRoom = ly > maxW + 0.5
+    ? `Аккумулятор (${Math.round(ly)} мм) шире посадочного места (${Math.round(maxW)} мм) — расширьте шасси или возьмите другой аккумулятор`
+    : lx > span + 8
+      ? `Аккумулятор (${Math.round(Math.min(holderL, holderW))}×${Math.round(Math.max(holderL, holderW))} мм) не помещается между узлами (${Math.round(span)} мм свободно) — увеличьте базу/длину или возьмите другой аккумулятор`
+      : null;
+  if (noRoom) {
+    // one error that names the settings, instead of a holder and a deck pushed into the neighbours
+    ctx.warn('error', noRoom, ...(ly > maxW + 0.5 ? ['body.width', 'body.track'] : ['body.wheelbase', 'body.length']), ...batteryPaths);
+    ctx.buy('electronics', 'Аккумулятор', b.name, 1);
+    return;
+  }
   const hid = printPart(ctx, 'battery-holder', b.kind === 'flat' ? 'Ложемент аккумулятора' : `Держатель ${b.series * b.parallel}× ${b.name}`, 'mounts', bh.node, { note: 'Крепление стяжкой-липучкой через прорези' });
   const turn = across ? 90 : 0;
   ctx.place(hid, T().rot(0, 0, turn).move(bx, 0, z), [0, 0, 1]);
@@ -138,7 +154,11 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
   let dl = deck.l;
   let dw = deck.w;
   if (!sideBySide) {
-    if (span >= lx + 20 || maxW < ly + 20) dl = Math.max(dl, lx + 12);
+    // straddle the holder along whichever side adds less deck: depends on the battery and boards only,
+    // so the deck does not jump when the wheelbase changes
+    const growL = (Math.max(dl, lx + 12) - dl) * dw;
+    const growW = (Math.max(dw, ly + 12) - dw) * dl;
+    if (maxW < ly + 20 || growL <= growW) dl = Math.max(dl, lx + 12);
     else dw = Math.max(dw, ly + 12);
   }
   const pL = Math.max(dl + 8, 40);
@@ -248,7 +268,8 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
   const dxm = Math.sqrt(Math.max(0, C * C - dz * dz));
   const mx = o.ax + o.forward * dxm;
   const mz = o.az + dz;
-  const wall = Math.max(4, b.B + 1.5);
+  // the face plate carries the axle bearing: never thinner than the bearing plus a lip
+  const wall = d.mountWall > 0 ? Math.max(d.mountWall, b.B + 0.8) : Math.max(4, b.B + 1.5);
   const axisZ = mz - o.baseZ;
   // local mount frame: motor axis +Y (face at y=0, gears at y>wall), motor at local x=0
   // local x points to vehicle -forward*side... we pick rotation so local +Y -> vehicle side*Y (outboard)
@@ -313,6 +334,37 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
  * really is (any orientation), seats it in a pocket and bolts to the surface at zTop.
  * Returns the x-range taken by gearbox + can.
  */
+/**
+ * Gearmotor with a coaxial output (N20) driving its wheel directly: the motor
+ * lies in a mount under the wheel axis and its D-shaft goes into the wheel hub.
+ * `yFace`: outer face of the mount plate. Returns the footprint.
+ */
+function addCoaxDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: number; side: 1 | -1; yFace: number }): { x0: number; x1: number; yNear: number } {
+  const c = ctx.cfg;
+  const m = c.motor;
+  const wall = c.drive.mountWall > 0 ? c.drive.mountWall : 3;
+  const mm = motorMount(m, { axisZ: o.az - o.baseZ, tol: c.print.tol, wall, screw: c.print.screw });
+  const placeMount = T().rot(0, 0, o.side > 0 ? 0 : 180).move(o.ax, o.yFace - o.side * wall, o.baseZ);
+  const mid = printPart(ctx, 'motor-mount', `Моторама ${m.name}`, 'mounts', mm.node, { note: 'Печать плитой вниз. Мотор — двумя винтами через стенку, вал проходит прямо в ступицу колеса' });
+  ctx.place(mid, mm.toMount.then(placeMount), [0, 0, 0.8]);
+  for (const [hx, hy] of mm.baseHoles) {
+    const p = placeMount.point([hx, hy, 0]);
+    s.holes.push({ x: p[0], y: p[1], m: c.print.screw });
+  }
+  ctx.screw(c.print.screw, c.body.thickness + 3 + 4, mm.baseHoles.length);
+  const out = motorOutput(m);
+  const motorTf = (o.side > 0 ? T().rot(-90, 0, 0) : T().rot(90, 0, 0)).move(o.ax, o.yFace - o.side * wall - o.side * (out.p[2] - m.bossH), o.az);
+  const mo = buyPart(ctx, 'motor', m.name, 'drive', motorMock(m), 'motor', motorSpecLine(c));
+  ctx.place(mo, motorTf, [0, -o.side * 1.4, 0.6]);
+  ctx.allow(mid, mo); // the shaft passes the plate, the gearbox sits in its pocket
+  if (m.holeSpacing > 0) ctx.screw(m.screw, Math.ceil(wall + 2), 2, 'мотор к мотораме');
+  ctx.buy('electronics', 'Мотор', motorSpecLine(c), 1);
+  const back = wall + m.len + (m.gearbox?.len ?? 0) + 4;
+  const depth = Math.min(m.len * 0.75, 40);
+  const half = Math.max(m.d + 16, 30) / 2;
+  return { x0: o.ax - half - 2, x1: o.ax + half + 2, yNear: Math.abs(o.yFace) - Math.max(back, wall + depth + 8) - 1 };
+}
+
 function addTTCradle(ctx: Ctx, s: Surface, mtf: Tf, zTop: number): { x0: number; x1: number } {
   const c = ctx.cfg;
   const m = c.motor;
@@ -1154,36 +1206,45 @@ function buildSkid(ctx: Ctx): void {
   const ht = c.body.track / 2;
   const t = c.body.thickness;
   const W = c.body.width;
-  const wi = ht - g.w / 2;
+  const L = c.body.length;
+  const wi = ht - g.w / 2; // wheel inner face
   const s: Surface = { holes: [], keepouts: [], extraCuts: [] };
   const m = c.motor;
   const tt = m.kind === 'tt' && m.gearbox;
-  let clear = c.body.clearance;
-  const xs = [wb / 2, -wb / 2];
+  // N20-style gearmotors drive the wheel straight off their shaft, no gear stage
+  const coax = m.kind === 'n20' && !!m.gearbox;
   const per = c.drive.motorsPerSide;
-  if (tt) {
-    const gb = m.gearbox!;
-    const maxClear = R - gb.w / 2 - 1 - t;
+  const ad = c.drive.axleD;
+  // with one motor per side the front wheels idle on one common dead axle
+  const freeX = per === 1 ? wb / 2 : null;
+  const xs = [wb / 2, -wb / 2];
+  let clear = c.body.clearance;
+  const limits: [number, string][] = [];
+  if (tt) limits.push([R - m.gearbox!.w / 2 - 1 - t, 'мотор-редуктор TT стоит на плите соосно колесу']);
+  else if (coax) limits.push([R - m.d / 2 - 2 - t, `мотор ${m.name} лежит в мотораме соосно колесу`]);
+  else limits.push([R - t - bearingForShaft(ad).D / 2 - 5, 'оси должны быть выше плиты']);
+  if (freeX !== null) limits.push([R - t - ad / 2 - 6, 'опоры общей оси передних колёс стоят на плите']);
+  for (const [maxClear, why] of limits) {
     if (clear > maxClear) {
-      ctx.warn('info', `Клиренс уменьшен до ${Math.floor(maxClear)} мм: мотор-редуктор TT стоит на плите соосно колесу`);
-      clear = Math.max(3, Math.floor(maxClear));
-    }
-  } else {
-    const b = bearingForShaft(c.drive.axleD);
-    const maxClear = R - t - b.D / 2 - 5;
-    if (clear > maxClear) {
-      ctx.warn('info', `Клиренс уменьшен до ${Math.floor(maxClear)} мм: оси должны быть выше плиты`);
+      ctx.warn('info', `Клиренс уменьшен до ${Math.floor(maxClear)} мм: ${why}`, 'body.clearance', 'wheels.d');
       clear = Math.max(3, Math.floor(maxClear));
     }
   }
   const zTop = clear + t;
-  let zone0 = -wb / 2 + 25;
+  let zone0 = -wb / 2 + 25; // free x range between the drive units (full plate width)
   let zone1 = wb / 2 - 25;
-  let innerY = Infinity; // free half-width between side-mounted gear motors
+  let innerY = W / 2 - 4; // free half-width between the side units (whole plate length)
+  // coaxial gearmotors: the mount sits at the plate edge (may overhang it a little), the shaft must reach the hub
+  const coaxWall = c.drive.mountWall > 0 ? c.drive.mountWall : 3;
+  const coaxFace = Math.min(wi - 1, W / 2 + 6);
+  if (coax && coaxFace - coaxWall + m.shaftLen - 4 < wi) {
+    ctx.warn('error', `Вал ${m.name} (${m.shaftLen} мм) не достаёт до колеса: колея ${c.body.track} мм велика для шасси шириной ${W} мм — сузьте колею или расширьте шасси`, 'body.track', 'body.width');
+  }
   for (const x of xs) {
     const driven = per === 2 || x < 0;
     for (const sy of [-1, 1] as const) {
-      if (driven && tt) {
+      if (!driven) continue;
+      if (tt) {
         const gb = m.gearbox!;
         const out = motorOutput(m);
         // motor along X pointing inward (toward the vehicle centre), output shaft along ±Y into the wheel
@@ -1199,47 +1260,63 @@ function buildSkid(ctx: Ctx): void {
         const span = addTTCradle(ctx, s, mtf, zTop);
         if (x > 0) zone1 = Math.min(zone1, span.x0 - 4);
         else zone0 = Math.max(zone0, span.x1 + 4);
-      } else if (driven) {
-        const z = addSideDrive(ctx, s, { ax: x, az: R, baseZ: zTop, side: sy, yFace: sy * Math.min(W / 2 - 2, wi - 10), tag: `${x > 0 ? 'П' : 'З'}${sy > 0 ? 'Л' : 'П'}`, forward: x > 0 ? -1 : 1 });
+      } else if (coax) {
+        const z = addCoaxDrive(ctx, s, { ax: x, az: R, baseZ: zTop, side: sy, yFace: sy * coaxFace });
+        innerY = Math.min(innerY, z.yNear);
         if (x > 0) zone1 = Math.min(zone1, z.x0); else zone0 = Math.max(zone0, z.x1);
-        addAxleRod(ctx, `stub-${x > 0 ? 'f' : 'r'}${sy > 0 ? 'l' : 'r'}`, x, R, ht - W / 2 + g.w, c.drive.axleD, sy * (W / 2 + (ht - W / 2 + g.w) / 2 - 8));
       } else {
-        // free front wheel on a bearing block stub
-        const b = bearingForShaft(c.drive.axleD);
-        const bb = bearingBlock(b, { h: R - zTop, tol, screw: c.print.screw });
-        const id = printPart(ctx, 'bearing-block', 'Опора подшипника', 'drive', bb.node, { note: 'Печать на боку (профилем на стол): нагрузка от оси вдоль слоёв, без поддержек' });
-        const by = sy * (W / 2 - bb.t / 2 - 2);
-        ctx.place(id, bb.toBlock.then(T().rot(0, 0, sy > 0 ? 0 : 180).move(x, by, zTop)), [0, 0, 0.5]);
-        for (const [hx, hy] of bb.holes) s.holes.push({ x: x + hx, y: by + hy, m: c.print.screw });
-        ctx.buy('hardware', 'Подшипник', bearingLabel(b), 1);
-        addAxleRod(ctx, `stub-f${sy > 0 ? 'l' : 'r'}`, x, R, ht - W / 2 + g.w + 6, c.drive.axleD, sy * (W / 2 + (ht - W / 2 + g.w) / 2 - 6));
+        const z = addSideDrive(ctx, s, { ax: x, az: R, baseZ: zTop, side: sy, yFace: sy * Math.min(W / 2 - 2, wi - 10), tag: `${x > 0 ? 'П' : 'З'}${sy > 0 ? 'Л' : 'П'}`, forward: x > 0 ? -1 : 1 });
+        innerY = Math.min(innerY, sy > 0 ? z.yMin : -z.yMax);
+        if (x > 0) zone1 = Math.min(zone1, z.x0); else zone0 = Math.max(zone0, z.x1);
+        addAxleRod(ctx, `stub-${x > 0 ? 'f' : 'r'}${sy > 0 ? 'l' : 'r'}`, x, R, ht - W / 2 + g.w, ad, sy * (W / 2 + (ht - W / 2 + g.w) / 2 - 8));
       }
     }
   }
-  const nMotors = (per === 2 ? 4 : 2);
+  const nMotors = per === 2 ? 4 : 2;
   if (tt) ctx.buy('electronics', 'Мотор', motorSpecLine(c), nMotors);
-  addWheels(ctx, xs, tt ? { dBore: { d: m.shaftD, flat: 3.7 } } : {});
-  addMixingDriver(ctx, nMotors, nMotors > 2 ? 'Моторы одного борта параллельно' : 'Повороты разностью скоростей бортов');
-  let px0 = zone0 + 4;
-  let px1 = zone1 - 4;
-  let pW = W - 8;
-  if (tt && Number.isFinite(innerY)) {
-    // gear motors sit along the sides: the centre strip runs the whole plate
-    const pl = packLayout(c.battery);
-    if (pl.w + 2 * tol + 4.8 <= 2 * innerY && px1 - px0 < pl.l + 12) {
-      px0 = -c.body.length / 2 + 24;
-      px1 = c.body.length / 2 - 24;
-      pW = 2 * innerY;
+  const dBore: ShaftBore | undefined = tt ? { d: m.shaftD, flat: 3.7 } : coax ? { d: m.shaftD, flat: m.shaftD - 0.5, single: true } : undefined;
+  if (freeX !== null) {
+    // idler wheels: one steel axle across the chassis, clamped in two blocks; the wheels spin on their own bearings
+    const blk = bearingBlock({ id: 'clamp', d: ad, D: ad + 4, B: 4 }, { h: R - zTop, tol, screw: c.print.screw, clamp: ad });
+    const bid = printPart(ctx, 'axle-clamp', 'Опора общей оси', 'drive', blk.node, { note: 'Печать на боку; ось зажимается установочным винтом M3' });
+    const by = W / 2 - blk.t / 2 - 2;
+    const cs = collarSize(ad);
+    // spacer from the block to the wheel's inner bearing, so the wheel cannot slide inward
+    const spL = wi + g.hubInnerZ - (by + blk.t / 2) - 0.3;
+    const spOd = Math.min(ad + 3, wheelBearing({ ...c, wheels: { ...c.wheels, hub: 'bearing' } }).D - 1.5);
+    const spId = spL > 1 ? printPart(ctx, `axle-spacer-${Math.round(spL)}`, `Втулка-проставка ${Math.round(spL)} мм`, 'drive', diff(cyl(spOd / 2, spL), holeZ(ad + tol, 200)), { note: 'Печать стоя' }) : null;
+    for (const sy of [-1, 1] as const) {
+      ctx.place(bid, blk.toBlock.then(T().rot(0, 0, sy > 0 ? 0 : 180).move(freeX, sy * by, zTop)), [0, 0, 0.5]);
+      for (const [hx, hy] of blk.holes) s.holes.push({ x: freeX + hx, y: sy * by + hy, m: c.print.screw });
+      if (spId) ctx.place(spId, (sy > 0 ? T().rot(-90, 0, 0) : T().rot(90, 0, 0)).move(freeX, sy * (by + blk.t / 2 + 0.15), R), [0, sy * 1.2, 0]);
     }
+    ctx.buy('hardware', 'Установочный винт (без головки)', 'M3×4', 2, undefined, 'фиксирует общую ось');
+    addAxleRod(ctx, 'front', freeX, R, 2 * (ht + g.w / 2 + cs.w + 3), ad);
+    innerY = Math.min(innerY, by - blk.t / 2 - 2);
+    addWheels(ctx, [-wb / 2], { dBore });
+    addWheels(ctx, [freeX], { free: true });
+  } else {
+    addWheels(ctx, xs, { dBore });
   }
-  addPayload(ctx, s, px0, px1, zTop, pW);
-  if (c.body.bumpers) addBumpers(ctx, c.body.length / 2, -c.body.length / 2, clear, W, true, s);
-  const plate = diff(chassisPlate({ L: c.body.length, W, t, r: 8, pattern: c.body.lightening, holes: s.holes, keepouts: s.keepouts, tol }), ...s.extraCuts.map((cut) => move(cut, 0, 0, -clear)));
+  addMixingDriver(ctx, nMotors, nMotors > 2 ? 'Моторы одного борта параллельно' : 'Повороты разностью скоростей бортов');
+  // payload: the strip between the side units along the whole plate if the battery fits there,
+  // else the full-width bay between the front and rear units
+  const pl = packLayout(c.battery);
+  const holderW = pl.w + 2 * tol + 4.8;
+  const holderL = pl.l + 2 * tol + 4.8;
+  const stripX0 = -L / 2 + 24;
+  const stripX1 = freeX !== null ? freeX - ad / 2 - 8 : L / 2 - 24;
+  const stripW = 2 * innerY - 2;
+  const stripFits = Math.min(holderW, holderL) <= stripW && (holderW <= stripW ? holderL : holderW) <= stripX1 - stripX0;
+  if (stripFits) addPayload(ctx, s, stripX0, stripX1, zTop, stripW);
+  else addPayload(ctx, s, zone0 + 4, zone1 - 4, zTop, W - 8);
+  if (c.body.bumpers) addBumpers(ctx, L / 2, -L / 2, clear, W, true, s);
+  const plate = diff(chassisPlate({ L, W, t, r: 8, pattern: c.body.lightening, holes: s.holes, keepouts: s.keepouts, tol }), ...s.extraCuts.map((cut) => move(cut, 0, 0, -clear)));
   const pid = printPart(ctx, 'chassis-plate', 'Плита шасси', 'chassis', plate);
   ctx.place(pid, T().move(0, 0, clear), [0, 0, -0.6]);
   ctx.dim('Колёсная база', [-wb / 2, ht + g.w / 2 + 8, 0.5], [wb / 2, ht + g.w / 2 + 8, 0.5]);
   ctx.dim('Клиренс', [0, -W / 2 - 4, 0], [0, -W / 2 - 4, clear]);
-  ctx.stats.gearRatio = tt ? m.gearbox!.ratio : c.drive.spur / c.drive.pinion;
+  ctx.stats.gearRatio = tt || coax ? m.gearbox!.ratio : c.drive.spur / c.drive.pinion;
 }
 
 // ------------------------------------------------------------------ entry

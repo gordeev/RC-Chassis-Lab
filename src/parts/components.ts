@@ -70,8 +70,8 @@ export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: 
   const r = m.d / 2;
   const depth = Math.min(m.len * 0.75, 40);
   const baseL = Math.max(m.d + 16, 30);
-  const baseT = 3;
-  const plateH = o.axisZ + r + 4;
+  const baseT = Math.min(3, Math.max(2, w * 0.75));
+  const plateH = o.axisZ + r + Math.min(4, w + 1);
   // face plate spans the motor and (if any) the axle bearing, not symmetric about the motor
   const bx0 = o.bearingAt ? o.bearingAt[0] - (o.bearingD ?? 10) / 2 - 5 : 0;
   const bx1 = o.bearingAt ? o.bearingAt[0] + (o.bearingD ?? 10) / 2 + 5 : 0;
@@ -87,7 +87,7 @@ export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: 
   const cuts: S3[] = [];
   const axisHole = (d: number) => move(cylY(d / 2, 40, { center: true }), 0, 0, o.axisZ);
   cuts.push(axisHole(m.bossD + 2 * o.tol + 0.6));
-  if (m.kind === 'tt') cuts.push(axisHole(m.shaftD + 2));
+  if (m.kind === 'tt' || m.kind === 'n20') cuts.push(axisHole(m.shaftD + 1 + o.tol));
   const ring = (sp: number, rotDeg: number) => {
     if (sp <= 0) return;
     for (const s of [-1, 1]) {
@@ -105,15 +105,20 @@ export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: 
   // cradle behind the face (motor body is on -Y side): saddle shaped by the can (with flats)
   const cradleH = o.axisZ;
   const cradle = move(box(m.d + 2 * w, depth, cradleH, 'x'), 0, -depth, 0);
-  const canCut = move(rotate(extrude(flattedCircle(m.d + 2 * o.tol, (m.flat || m.d) + 2 * o.tol, true), depth + 2), 90, 0, 0), 0, 1, o.axisZ);
-  const canCutTop = move(box(m.d + 2 * o.tol, depth + 2, 100, 'x'), 0, -depth - 1, o.axisZ);
+  // the can runs past the cradle over the base flange: cut the whole length
+  const canCut = move(rotate(extrude(flattedCircle(m.d + 2 * o.tol, (m.flat || m.d) + 2 * o.tol, true), depth + 10), 90, 0, 0), 0, 1, o.axisZ);
+  const canCutTop = move(box(m.d + 2 * o.tol, depth + 10, 100, 'x'), 0, -depth - 9, o.axisZ);
+  // a gearmotor's gearbox is a block, not a round can: its corners need room too
+  const gbCut = m.kind === 'n20' && m.gearbox
+    ? [move(box((m.flat || m.d) + 2 * o.tol, m.gearbox.len + 1, m.d + 2 * o.tol, 'x'), 0, -m.gearbox.len - 0.5, o.axisZ - m.d / 2 - o.tol)]
+    : [];
   const base = move(box(plateL, depth + w + 8, baseT, 'x'), pcx, -depth - 8, 0);
   const holes: [number, number][] = [
     [px0 + 5, -depth - 4],
     [px1 - 5, -depth - 4],
   ];
   let node = union(face, cradle, base);
-  node = diff(node, canCut, canCutTop, ...cuts, ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)), move(zipTieSlots(m.d + 2 * w + 3), 0, -depth / 2, 0));
+  node = diff(node, canCut, canCutTop, ...gbCut, ...cuts, ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)), move(zipTieSlots(m.d + 2 * w + 3), 0, -depth / 2, 0));
   // printed face plate down: motor and axle loads stay in the plane of the layers,
   // cradle and base rise from the plate without supports
   return { node: move(rotate(node, -90, 0, 0), 0, 0, w), toMount: Tf.of().move(0, 0, -w).rot(90, 0, 0), baseHoles: holes };

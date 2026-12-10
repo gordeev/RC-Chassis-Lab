@@ -45,6 +45,9 @@ const size = (p: PartMeta) => p.max.map((v, i) => Math.round(v - p.min[i])).join
 
 export interface SideHandlers {
   select(id: string | null): void;
+  /** jump to a parameter row in the settings panel */
+  focusParam(path: string): void;
+  paramLabel(path: string): string | undefined;
   hover(id: string | null): void;
   stl(id: string): void;
   csv(): void;
@@ -162,7 +165,12 @@ export class SidePanels {
     const list = all.sort((a, b) => order[a.level] - order[b.level]);
     const clashOf = new Map((v.checks?.clashes ?? []).map((c) => [c.a, c]));
     const items = list.map((w) => {
-      const li = h('li', { class: `check check-${w.level}` }, svgEl(icon(w.level === 'error' ? 'error' : w.level === 'warn' ? 'warn' : 'info')), h('span', {}, w.msg));
+      // the settings that fix it, as links to their rows
+      const fixes = (w.paths ?? []).map((p) => [p, this.hd.paramLabel(p)] as const).filter((x): x is readonly [string, string] => !!x[1]);
+      const fixRow = fixes.length
+        ? h('span', { class: 'check-fix' }, 'Исправить: ', ...fixes.map(([p, label]) => h('button', { type: 'button', class: 'fix-link', onclick: (e: Event) => { e.stopPropagation(); this.hd.focusParam(p); } }, label)))
+        : null;
+      const li = h('li', { class: `check check-${w.level}` }, svgEl(icon(w.level === 'error' ? 'error' : w.level === 'warn' ? 'warn' : 'info')), h('span', { class: 'check-body' }, h('span', {}, w.msg), fixRow));
       // a clash line selects one of the two parts
       const m = /^«(.+?)» пересекается с «(.+?)»/.exec(w.msg);
       const part = m ? v.parts.find((p) => p.name === m[1]) : undefined;
