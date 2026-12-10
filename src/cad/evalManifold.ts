@@ -101,14 +101,17 @@ export class ManifoldEvaluator {
     const { Manifold } = this.wasm;
     switch (s.t) {
       case 'empty':
-        return this.keep(new Manifold(new this.wasm.Mesh({ numProp: 3, vertProperties: new Float32Array(), triVerts: new Uint32Array() })));
+        return this.keep(Manifold.union([]));
       case 'box':
+        if (!(s.s[0] > 0 && s.s[1] > 0 && s.s[2] > 0)) return this.s3({ t: 'empty' });
         return this.keep(Manifold.cube([s.s[0], s.s[1], s.s[2]], false));
       case 'cyl': {
         const rMax = Math.max(s.r, s.r2 ?? s.r);
+        if (!(s.h > 0 && rMax > 0 && s.r >= 0 && (s.r2 ?? s.r) >= 0)) return this.s3({ t: 'empty' });
         return this.keep(Manifold.cylinder(s.h, s.r, s.r2 ?? s.r, segmentsFor(rMax, this.q, s.seg), false));
       }
       case 'sphere':
+        if (!(s.r > 0)) return this.s3({ t: 'empty' });
         return this.keep(Manifold.sphere(s.r, segmentsFor(s.r, this.q, s.seg)));
       case 'ext': {
         const cs = this.cs(s.s);

@@ -1,0 +1,90 @@
+/** Suspension: leaf springs + hangers, coil-over shocks, shock towers. */
+import type { S3, V2 } from '../cad/csg';
+import { box, cyl, cylY, diff, extrude, move, poly, rect, union } from '../cad/csg';
+import { ensureCCW } from '../cad/profiles';
+import type { SpringSpec } from '../model/catalog/types';
+import { holeZ, screwClear } from './common';
+
+/**
+ * Leaf spring pack. Print orientation: arch profile in the XY plane (x along
+ * the spring, y = height), extruded by the leaf width along Z. Centre of the
+ * bottom leaf's underside at (0, 0); ends (eye centres) at (±L/2, arch + eyeR).
+ */
+export function leafSpring(o: { L: number; arch: number; leaves: number; t: number; w: number; eyeHole: number }): { node: S3; eyeY: number } {
+  const eyeR = o.eyeHole / 2 + 1.6;
+  const n = 28;
+  const R = (Math.pow(o.L / 2, 2) + Math.pow(o.arch, 2)) / (2 * Math.max(o.arch, 0.5));
+  // arc y(x) for the main leaf underside: circle centre (0, R)
+  const yAt = (x: number) => R - Math.sqrt(Math.max(0, R * R - x * x));
+  const leafs: S3[] = [];
+  const stack = o.leaves;
+  for (let k = 0; k < stack; k++) {
+    const half = (o.L / 2) * (1 - (k / stack) * 0.72);
+    const pts: V2[] = [];
+    for (let i = 0; i <= n; i++) {
+      const x = -half + (2 * half * i) / n;
+      pts.push([x, yAt(x) - k * o.t]);
+    }
+    for (let i = n; i >= 0; i--) {
+      const x = -half + (2 * half * i) / n;
+      pts.push([x, yAt(x) - k * o.t + o.t * (k === 0 ? 1 : 1.02)]);
+    }
+    leafs.push(extrude(poly(ensureCCW(pts)), o.w));
+  }
+  const ey = yAt(o.L / 2) + eyeR;
+  const eyes = [-1, 1].map((s) => move(cyl(eyeR, o.w), (s * o.L) / 2, ey, 0));
+  const clamp = move(box(Math.min(16, o.L * 0.15), stack * o.t + 2, o.w, 'x'), 0, -stack * o.t + o.t - 1, 0);
+  const node = diff(union(...leafs, ...eyes, clamp), ...[-1, 1].map((s) => move(holeZ(o.eyeHole, 100), (s * o.L) / 2, ey, 0)), holeZ(3.4, 100));
+  // lift so that the lowest point is at y = 0 in print (positive y up)
+  return { node: move(node, 0, stack * o.t, 0), eyeY: ey + stack * o.t };
+}
+
+/** Spring hanger bracket bolted to a frame rail web; eye pin at height `drop` below the bolt line. Vehicle orientation: plate in XZ, base against y=0. */
+export function springHanger(o: { drop: number; w: number; m: number; tol: number }): S3 {
+  const plate = move(box(16, 3, o.drop + 12, 'x'), 0, 0, -o.drop - 6);
+  const lugs = [0, o.w + 3.4].map((y) => move(union(box(12, 3, 10, 'x'), cylY(6, 3)), 0, y + 3, -o.drop));
+  return diff(
+    union(plate, move(box(12, o.w + 9.4, 4, 'x'), 0, 0, -o.drop + 4), ...lugs.map((l, i) => move(l, 0, i === 0 ? -3 : 0, 0))),
+    move(cylY(1.7 + o.tol / 2, 100, { center: true }), 0, 0, -o.drop),
+    move(cylY((3.4 + o.tol) / 2, 20, { center: true }), 0, 0, 0),
+  );
+}
+
+/** Coil-over shock mock-up along Z, bottom eye at z=0, top eye at z=len. */
+export function shockMock(len: number, s: SpringSpec, bodyD: number): S3 {
+  const eye = (z: number) => move(union(cylY(3, 4, { center: true }), cyl(2.2, 4, { center: true })), 0, 0, z);
+  const bodyLen = len * 0.52;
+  const body = move(cyl(bodyD / 2, bodyLen), 0, 0, 3);
+  const rod = move(cyl(1.5, len - bodyLen - 3), 0, 0, 3 + bodyLen);
+  const capTop = move(cyl(s.od / 2 + 0.6, 2), 0, 0, len - 5);
+  const capBot = move(cyl(s.od / 2 + 0.6, 2), 0, 0, 5);
+  const coilLen = len - 12;
+  const turns = Math.max(3, Math.round(coilLen / (s.wireD * 3.2)));
+  const coil = move(
+    extrude(move2c(s.od / 2 - s.wireD / 2, s.wireD / 2), coilLen, { twist: 360 * turns, div: turns * 12 }),
+    0, 0, 7,
+  );
+  return union(eye(0), body, rod, capTop, capBot, coil, eye(len));
+}
+
+function move2c(r: number, wr: number) {
+  return { t: 'tr2' as const, v: [r, 0] as const, ch: { t: 'circle' as const, r: wr, seg: 8 } };
+}
+
+/** Printed shock body (spring seat + cylinder) for "print" shocks: axis Z, base z=0. */
+export function printedShockBody(len: number, s: SpringSpec): S3 {
+  const bodyD = Math.max(s.od - 2 * s.wireD - 1.2, 7);
+  return diff(union(cyl(bodyD / 2, len * 0.55), move(cyl(s.od / 2 + 0.8, 2), 0, 0, 3), cyl(3.5, 6)), move(cyl(1.7, len), 0, 0, 2), move(cylY(1.7, 20, { center: true }), 0, 0, 3));
+}
+
+/** Shock tower: upright plate with a top pin hole, base flange with screws. Base z=0, plate in XZ. */
+export function shockTower(o: { h: number; w: number; m: number; tol: number }): S3 {
+  const plate = move(extrude(rect(o.w, o.h + 6, 4), 4), 0, (o.h + 6) / 2 - 3, -2);
+  const upright = { t: 'rot' as const, a: [90, 0, 0] as const, ch: plate };
+  const base = move(box(o.w + 14, 14, 3, 'x'), 0, -7, 0);
+  return diff(
+    union(upright, base),
+    move(cylY(1.7 + o.tol / 2, 30, { center: true }), 0, 0, o.h),
+    ...[-1, 1].map((s) => move(screwClear(o.m, o.tol), (s * (o.w + 6)) / 2, -7, 0)),
+  );
+}

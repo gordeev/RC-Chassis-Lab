@@ -1,0 +1,322 @@
+/**
+ * Purchased components (mock-ups) and the printed mounts that hold them.
+ * Local frames:
+ *  - motor: axis +Z, rear of the can at z=0 (TT: output shaft along X)
+ *  - servo: body centred in XY, bottom at z=0, spline near the -X end, pointing +Z
+ *  - battery pack / board: centred in XY, bottom at z=0, long side along X
+ */
+import type { S3, V3 } from '../cad/csg';
+import { box, cyl, diff, extrude, inter, move, rect, rotate, union, cylX, cylY } from '../cad/csg';
+import { flattedCircle } from '../cad/profiles';
+import type { BatterySpec, BoardSpec, MotorSpec, ServoSpec } from '../model/catalog/types';
+import { screwSpec } from '../model/catalog/hardware';
+import { holeZ, screwClear, screwTap, slotZ, zipTieSlots } from './common';
+
+// ------------------------------------------------------------------ motor
+
+function canBody(d: number, flat: number, len: number): S3 {
+  const c = cyl(d / 2, len);
+  return flat > 0 && flat < d ? inter(c, box(flat, d + 2, len + 2, 'xy')) : c;
+}
+
+export function motorMock(m: MotorSpec): S3 {
+  const parts: S3[] = [];
+  if (m.kind === 'tt' && m.gearbox) {
+    const g = m.gearbox;
+    parts.push(canBody(m.d, m.flat, m.len));
+    parts.push(move(box(g.h, g.w, g.len, 'xy'), 0, 0, m.len));
+    const zo = m.len + g.len - g.outX;
+    const shaft = diff(cylX(m.shaftD / 2, g.w + 2 * m.shaftLen, { center: true }), box(100, 100, 100, true));
+    parts.push(move(union(cylX(m.shaftD / 2, g.h + 2 * m.shaftLen + 0.01, { center: true }), shaft), 0, 0, zo));
+    parts.push(move(cylX(3.2, g.h + 1, { center: true }), 0, 0, zo));
+    return union(...parts);
+  }
+  const body = canBody(m.d, m.flat, m.len);
+  // end bell ring and terminals give the can some read
+  const bell = diff(body, move(diff(cyl(m.d / 2 + 1, 0.8), cyl(m.d / 2 - 0.6, 0.8)), 0, 0, m.len * 0.22));
+  parts.push(bell);
+  parts.push(move(box(1.2, 3, 3.5, 'xy'), 0, m.d * 0.28, -3), move(box(1.2, 3, 3.5, 'xy'), 0, -m.d * 0.28, -3));
+  let z = m.len;
+  if (m.kind === 'n20' && m.gearbox) {
+    parts.push(move(box(m.flat || m.d, m.d, m.gearbox.len, 'xy'), 0, 0, z));
+    z += m.gearbox.len;
+  }
+  parts.push(move(cyl(m.bossD / 2, m.bossH), 0, 0, z));
+  z += m.bossH;
+  parts.push(move(cyl(m.shaftD / 2, m.shaftLen), 0, 0, z));
+  if (m.kind === 'brushless') {
+    for (let i = 1; i < 4; i++) parts.push(move(diff(cyl(m.d / 2 + 0.3, 1.2), cyl(m.d / 2 - 0.5, 1.2)), 0, 0, (m.len * i) / 4));
+  }
+  return union(...parts);
+}
+
+/** Output shaft point in motor-local coordinates. */
+export function motorOutput(m: MotorSpec): { p: V3; axis: 'z' | 'x'; tip: number } {
+  if (m.kind === 'tt' && m.gearbox) return { p: [0, 0, m.len + m.gearbox.len - m.gearbox.outX], axis: 'x', tip: m.gearbox.w / 2 + m.shaftLen };
+  const gb = m.kind === 'n20' && m.gearbox ? m.gearbox.len : 0;
+  return { p: [0, 0, m.len + gb + m.bossH], axis: 'z', tip: m.shaftLen };
+}
+
+/**
+ * Motor mount: vertical face plate (in XY plane of the motor face, i.e. the
+ * plate's normal is the motor axis) + flat-aware cradle + base flange.
+ * Print orientation: base on the bed. Local frame of the result: motor axis
+ * along +Y, motor face against the plate at y=0, motor axis height `axisZ`
+ * above the base bottom; base spans x ∈ [-baseL/2, baseL/2], y ∈ [-depth, wall].
+ */
+export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: number; screw: number; bearingD?: number; bearingB?: number; bearingAt?: [number, number] }): { node: S3; baseHoles: [number, number][] } {
+  const w = o.wall;
+  const r = m.d / 2;
+  const depth = Math.min(m.len * 0.75, 40);
+  const baseL = Math.max(m.d + 16, 30);
+  const baseT = 3;
+  const plateH = o.axisZ + r + 4;
+  const extraX = o.bearingAt ? Math.abs(o.bearingAt[0]) + (o.bearingD ?? 10) / 2 + 5 : 0;
+  const plateL = Math.max(baseL, extraX * 2);
+  const topZ = Math.max(plateH, o.bearingAt ? o.bearingAt[1] + (o.bearingD ?? 10) / 2 + 4 : 0);
+  // face plate in XZ (thickness along Y), from y=0 to y=w (gears are on the +Y side)
+  let face: S3 = move(extrude(rect(plateL, topZ, 4), w), 0, topZ / 2, 0);
+  face = rotate(face, 90, 0, 0); // extrusion axis Z -> -Y ; spans y ∈ [-w, 0]
+  face = move(face, 0, w, 0); // y ∈ [0, w]
+  const cuts: S3[] = [];
+  const axisHole = (d: number) => move(cylY(d / 2, 40, { center: true }), 0, 0, o.axisZ);
+  cuts.push(axisHole(m.bossD + 2 * o.tol + 0.6));
+  if (m.kind === 'tt') cuts.push(axisHole(m.shaftD + 2));
+  const ring = (sp: number, rotDeg: number) => {
+    if (sp <= 0) return;
+    for (const s of [-1, 1]) {
+      const a = (rotDeg * Math.PI) / 180;
+      cuts.push(move(cylY((screwSpec(m.screw).clearance + o.tol) / 2, 40, { center: true }), (s * sp * Math.cos(a)) / 2, 0, o.axisZ + (s * sp * Math.sin(a)) / 2));
+    }
+  };
+  ring(m.holeSpacing, 0);
+  ring(m.holeSpacing2, 90);
+  if (o.bearingAt && o.bearingD && o.bearingB) {
+    const [bx, bz] = o.bearingAt;
+    cuts.push(move(cylY((o.bearingD + o.tol) / 2, o.bearingB + 0.3), bx, w - o.bearingB - 0.29, bz));
+    cuts.push(move(cylY((o.bearingD - 2.5) / 2, 40, { center: true }), bx, 0, bz));
+  }
+  // cradle behind the face (motor body is on -Y side): saddle shaped by the can (with flats)
+  const cradleH = o.axisZ;
+  const cradle = move(box(m.d + 2 * w, depth, cradleH, 'x'), 0, -depth, 0);
+  const canCut = move(rotate(extrude(flattedCircle(m.d + 2 * o.tol, (m.flat || m.d) + 2 * o.tol, true), depth + 2), 90, 0, 0), 0, 1, o.axisZ);
+  const canCutTop = move(box(m.d + 2 * o.tol, depth + 2, 100, 'x'), 0, -depth - 1, o.axisZ);
+  const base = move(box(plateL, depth + w + 8, baseT, 'x'), 0, -depth - 8, 0);
+  const holes: [number, number][] = [
+    [-plateL / 2 + 5, -depth - 4],
+    [plateL / 2 - 5, -depth - 4],
+  ];
+  let node = union(face, cradle, base);
+  node = diff(node, canCut, canCutTop, ...cuts, ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)), move(zipTieSlots(m.d + 2 * w + 3), 0, -depth / 2, 0));
+  return { node, baseHoles: holes };
+}
+
+// ------------------------------------------------------------------ servo
+
+export function servoMock(s: ServoSpec): S3 {
+  const x0 = -s.bodyL / 2;
+  const body = move(box(s.bodyL, s.bodyW, s.bodyH, 'xy'), 0, 0, 0);
+  const ears = diff(
+    move(box(s.flangeL, s.bodyW, s.flangeT, 'xy'), 0, 0, s.flangeZ),
+    ...earHoles(s).map(([x, y]) => move(holeZ(s.holeD), x, y, 0)),
+  );
+  const dome = move(cyl(s.bodyW * 0.42, s.shaftTopZ - s.bodyH - 1.2), x0 + s.shaftX, 0, s.bodyH);
+  const spline = move(cyl(s.splineD / 2, 1.2), x0 + s.shaftX, 0, s.shaftTopZ - 1.2);
+  return union(body, ears, dome, spline);
+}
+
+export function earHoles(s: ServoSpec): [number, number][] {
+  const ys = s.holeSpacingW > 0 ? [-s.holeSpacingW / 2, s.holeSpacingW / 2] : [0];
+  const out: [number, number][] = [];
+  for (const x of [-s.holeSpacing / 2, s.holeSpacing / 2]) for (const y of ys) out.push([x, y]);
+  return out;
+}
+
+/** Spline position in servo-local coordinates. */
+export const servoSpline = (s: ServoSpec): V3 => [-s.bodyL / 2 + s.shaftX, 0, s.shaftTopZ];
+
+/** Single-arm horn, hub at origin, arm along +X, base at z=0. */
+export function hornMock(s: ServoSpec, armLen: number): S3 {
+  const t = 2;
+  const hub = cyl(s.splineD / 2 + 2.2, 4);
+  const arm = extrude({ t: 'poly', pts: [[0, -s.splineD / 2 - 1.5], [armLen, -1.8], [armLen + 1.8, 0], [armLen, 1.8], [0, s.splineD / 2 + 1.5]] }, t);
+  return diff(union(hub, move(arm, 0, 0, 2)), ...[armLen * 0.55, armLen * 0.78, armLen].map((x) => move(holeZ(1.4), x, 0, 0)));
+}
+
+/**
+ * Servo mount: two towers that carry the servo by its ears, on a base flange.
+ * Servo sits upright (spline up) between the towers; ears rest on the towers.
+ * Base bottom at z=0; servo body bottom at z = lift.
+ */
+export function servoMount(s: ServoSpec, o: { tol: number; screw: number; lift: number }): { node: S3; baseHoles: [number, number][] } {
+  const towerZ = o.lift + s.flangeZ;
+  const gap = s.bodyL + 2 * o.tol;
+  const towerL = (s.flangeL - gap) / 2 + 3;
+  const towerW = s.bodyW + 4;
+  const tower = (sign: number) => move(box(towerL, towerW, towerZ, 'y'), sign > 0 ? gap / 2 : -gap / 2 - towerL, 0, 0);
+  const baseL = s.flangeL + 16;
+  const base = box(baseL, towerW + 10, 3, 'xy');
+  const holes: [number, number][] = [[-baseL / 2 + 4.5, 0], [baseL / 2 - 4.5, 0]];
+  const cuts = [
+    ...earHoles(s).map(([x, y]) => move(screwTap(Math.min(s.holeD, 3) >= 2.4 ? 3 : 2, towerZ * 2), x, y, 0)),
+    ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)),
+  ];
+  return { node: diff(union(base, tower(1), tower(-1)), ...cuts), baseHoles: holes };
+}
+
+// ------------------------------------------------------------------ battery
+
+export interface PackLayout { cols: number; layers: number; l: number; w: number; h: number }
+
+export function packLayout(b: BatterySpec & { series: number; parallel: number }): PackLayout {
+  if (b.kind === 'flat') return { cols: 1, layers: 1, l: b.l ?? 70, w: b.w ?? 34, h: b.h ?? 15 };
+  const n = Math.max(1, b.series * b.parallel);
+  const cols = Math.min(n, 4);
+  const layers = Math.ceil(n / cols);
+  const d = b.d ?? 18.4;
+  return { cols, layers, l: (b.len ?? 65) + 2, w: cols * d, h: layers * d };
+}
+
+export function batteryMock(b: BatterySpec & { series: number; parallel: number }): S3 {
+  const p = packLayout(b);
+  if (b.kind === 'flat') {
+    const pack = extrude(rect(p.l, p.w, 2), p.h);
+    const label = move(box(p.l * 0.6, p.w + 0.4, p.h * 0.5, 'xy'), 0, 0, p.h * 0.25);
+    return union(pack, label);
+  }
+  const d = b.d ?? 18.4;
+  const cells: S3[] = [];
+  for (let k = 0; k < p.layers; k++)
+    for (let i = 0; i < p.cols; i++) {
+      const y = -p.w / 2 + d / 2 + i * d;
+      cells.push(move(cylX(d / 2 - 0.1, p.l - 2, { center: true }), 0, y, d / 2 + k * d));
+      cells.push(move(cylX(d * 0.18, p.l - 0.4, { center: true }), 0, y, d / 2 + k * d));
+    }
+  return union(...cells);
+}
+
+/** Battery tray/holder: cradles for cells or a walled tray for a flat pack, with strap slots. */
+export function batteryHolder(b: BatterySpec & { series: number; parallel: number }, o: { tol: number; screw: number }): { node: S3; baseHoles: [number, number][]; floor: number } {
+  const p = packLayout(b);
+  const t = 2.4;
+  const L = p.l + 2 * o.tol + 2 * t;
+  const W = p.w + 2 * o.tol + 2 * t;
+  const strapX = Math.min(p.l * 0.3, 25);
+  const holes: [number, number][] = [[-L / 2 + 6, 0], [L / 2 - 6, 0]];
+  if (b.kind === 'flat') {
+    const wallH = Math.min(p.h * 0.6, 12);
+    let node = diff(
+      extrude(rect(L, W, 3), t + wallH),
+      move(extrude(rect(p.l + 2 * o.tol, p.w + 2 * o.tol, 1.5), 50), 0, 0, t),
+      move(box(p.l * 0.55, W + 2, 50, 'xy'), 0, 0, t + 3),
+    );
+    node = diff(node, ...[-strapX, strapX].map((x) => move(box(3, W - 2 * t - 2, 20, true), x, 0, 0)), ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)));
+    return { node, baseHoles: holes, floor: t };
+  }
+  const d = (b.d ?? 18.4) + 2 * o.tol;
+  const cradleH = d * 0.55;
+  let node = extrude(rect(L, W, 2), t + cradleH);
+  const pockets: S3[] = [];
+  for (let i = 0; i < p.cols; i++) {
+    const y = -p.w / 2 + (b.d ?? 18.4) / 2 + i * (b.d ?? 18.4);
+    pockets.push(move(cylX(d / 2, p.l + 2 * o.tol, { center: true }), 0, y, t + d / 2));
+  }
+  // end walls hold the contacts
+  const ends = union(move(box(t, W, d * 0.9 + t, 'y'), -L / 2, 0, 0), move(box(t, W, d * 0.9 + t, 'y'), L / 2 - t, 0, 0));
+  node = union(node, ends);
+  node = diff(
+    node,
+    ...pockets,
+    move(box(p.l + 2 * o.tol, p.w + 2 * o.tol, 100, 'xy'), 0, 0, t + d / 2),
+    ...[-strapX, strapX].map((x) => move(box(3, W - 2 * t - 2, 20, true), x, 0, 0)),
+    // contact tab slots in the end walls
+    ...Array.from({ length: p.cols }, (_, i) => -p.w / 2 + (b.d ?? 18.4) / 2 + i * (b.d ?? 18.4)).flatMap((y) => [
+      move(box(1.2, 6, d, 'xy'), -L / 2 + t + 0.4, y, t),
+      move(box(1.2, 6, d, 'xy'), L / 2 - t - 0.4, y, t),
+    ]),
+    ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)),
+  );
+  return { node, baseHoles: holes, floor: t };
+}
+
+// ------------------------------------------------------------------ boards
+
+export function boardMock(b: BoardSpec): S3 {
+  const pcb = diff(box(b.l, b.w, 1.6, 'xy'), ...b.holes.map((h) => move(holeZ(b.holeD), h.x - b.l / 2, h.y - b.w / 2, 0)));
+  const compH = Math.max(0.5, b.h - 1.6);
+  const inset = b.holes.length ? Math.max(4, b.holeD + 2.5) : 1.5;
+  const comp = move(extrude(rect(Math.max(4, b.l - 2 * inset), Math.max(4, b.w - 2 * inset), 1), compH), 0, 0, 1.6);
+  return union(pcb, comp);
+}
+
+export interface DeckSlot { board: BoardSpec; x: number; y: number }
+
+/** Pack boards onto a deck: simple shelf packing along X in rows. */
+export function packBoards(boards: BoardSpec[], maxW: number, gap = 4): { slots: DeckSlot[]; l: number; w: number } {
+  const sorted = boards.map((b) => (b.w > b.l ? { ...b, l: b.w, w: b.l, holes: b.holes.map((h) => ({ x: h.y, y: h.x })) } : b)).sort((a, b) => b.w - a.w);
+  const rows: { items: BoardSpec[]; w: number; l: number }[] = [];
+  for (const b of sorted) {
+    const row = rows.find((r) => r.w + gap + b.w <= maxW && r.items.length < 3);
+    if (row && rows.length > 0) {
+      row.items.push(b);
+      row.w += gap + b.w;
+      row.l = Math.max(row.l, b.l);
+    } else rows.push({ items: [b], w: b.w, l: b.l });
+  }
+  // rows are laid out along X; items in a row along Y
+  const slots: DeckSlot[] = [];
+  const totalL = rows.reduce((s, r) => s + r.l, 0) + gap * Math.max(0, rows.length - 1);
+  let x = -totalL / 2;
+  let maxRowW = 0;
+  for (const r of rows) {
+    let y = -r.w / 2;
+    for (const b of r.items) {
+      slots.push({ board: b, x: x + r.l / 2, y: y + b.w / 2 });
+      y += b.w + gap;
+    }
+    maxRowW = Math.max(maxRowW, r.w);
+    x += r.l + gap;
+  }
+  return { slots, l: totalL, w: maxRowW };
+}
+
+/** Electronics deck: plate with standoffs (boards with holes) or low corner clips (no holes). */
+export function electronicsDeck(slots: DeckSlot[], o: { l: number; w: number; tol: number; screw: number; posts: [number, number][] }): S3 {
+  const t = 2.4;
+  const L = Math.max(o.l + 8, 40);
+  const W = Math.max(o.w + 8, 30);
+  const add: S3[] = [extrude(rect(L, W, 4), t)];
+  const cut: S3[] = [];
+  for (const s of slots) {
+    const b = s.board;
+    if (b.holes.length) {
+      for (const h of b.holes) {
+        const x = s.x - b.l / 2 + h.x;
+        const y = s.y - b.w / 2 + h.y;
+        add.push(move(cyl(b.holeD / 2 + 1.8, t + 4), x, y, 0));
+        cut.push(move(holeZ(Math.max(1.2, b.holeD - 0.6)), x, y, t));
+      }
+    } else {
+      // four L-shaped corner clips
+      const hw = b.l / 2 + o.tol;
+      const hh = b.w / 2 + o.tol;
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+        const cx = s.x + sx * hw;
+        const cy = s.y + sy * hh;
+        add.push(move(box(6, 1.6, t + 4, 'xy'), cx - sx * 2.2, cy + sy * 0.8, 0));
+        add.push(move(box(1.6, 6, t + 4, 'xy'), cx + sx * 0.8, cy - sy * 2.2, 0));
+      }
+      cut.push(move(zipTieSlots(b.w + 6), s.x, s.y, 0));
+    }
+    // cable pass-through
+    cut.push(move(slotZ(Math.min(b.l * 0.4, 16), 5), s.x, s.y, 0));
+  }
+  for (const [x, y] of o.posts) cut.push(move(screwClear(o.screw, o.tol), x, y, 0));
+  return diff(union(...add), ...cut);
+}
+
+/** Round spacer post between plate and deck, base at z=0, tapped both ends. */
+export function deckPost(h: number, screw: number): S3 {
+  return diff(cyl(screwSpec(screw).headD / 2 + 1, h), screwTap(screw, h * 3));
+}
+
