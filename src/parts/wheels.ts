@@ -3,7 +3,7 @@
  * Local frame: wheel axis = Z, inner face at z=0, outer (show) face at z=w.
  */
 import type { S3 } from '../cad/csg';
-import { box, cyl, diff, extrude, move, poly, revolve, rotate, union } from '../cad/csg';
+import { box, cyl, diff, extrude, inter, move, poly, revolve, rotate, union } from '../cad/csg';
 import { ensureCCW, polar as polarArr } from '../cad/profiles';
 import type { Config } from '../model/config';
 import { wheelBearingFor } from '../model/catalog/hardware';
@@ -184,12 +184,29 @@ export function dShape(d: number, flat: number, single = false): [number, number
  * has a flat bottom and a 45° lower shoulder, and every tread block grows out
  * of the carcass with a 45° underside and follows the shoulders.
  */
-export function tire(c: Config): S3 {
+/**
+ * Tyre carcass and tread depth: `surf(z)` is the carcass surface radius at
+ * height z (flat bottom, 45° lower shoulder, round upper shoulder); no tread
+ * stands more than `depth` above it, so nothing hangs off the shoulders.
+ */
+export function tireShape(c: Config): { depth: number; Rc: number; sh: number; surf: (z: number) => number } {
   const g = wheelGeom(c);
   const tread = c.wheels.tread;
   const depth = tread === 'slick' ? 0 : tread === 'crawler' ? Math.min(4, (g.R - g.Rr) * 0.3) : Math.min(2.5, (g.R - g.Rr) * 0.25);
   const Rc = g.R - depth; // carcass radius
   const sh = Math.max(0.5, Math.min((Rc - g.Rr) * 0.45, g.w * 0.25));
+  const surf = (z: number): number => {
+    if (z <= sh) return Rc - sh + Math.max(0, z);
+    if (z >= g.w - sh) return Rc - sh + Math.sqrt(Math.max(0, sh * sh - (Math.min(z, g.w) - (g.w - sh)) ** 2));
+    return Rc;
+  };
+  return { depth, Rc, sh, surf };
+}
+
+export function tire(c: Config): S3 {
+  const g = wheelGeom(c);
+  const tread = c.wheels.tread;
+  const { depth, Rc, sh, surf } = tireShape(c);
   // carcass profile (x = radius, y = z): flat bottom, 45° lower shoulder, round upper shoulder
   const prof = poly([
     [g.Rr, 0], [Rc - sh, 0], [Rc, sh], ...arc(Rc - sh, g.w - sh, sh, 0, 90), [g.Rr, g.w],
@@ -201,12 +218,6 @@ export function tire(c: Config): S3 {
     const groove = (z: number) => revolve(poly([[g.R + 1, z - 1.6], [g.R - 0.8, z - 0.2], [g.R - 0.8, z + 0.2], [g.R + 1, z + 1.6]]));
     return diff(carcass, ...[0.33, 0.66].map((f) => groove(g.w * f)));
   }
-  // carcass surface radius at height z
-  const surf = (z: number): number => {
-    if (z <= sh) return Rc - sh + Math.max(0, z);
-    if (z >= g.w - sh) return Rc - sh + Math.sqrt(Math.max(0, sh * sh - (z - (g.w - sh)) ** 2));
-    return Rc;
-  };
   // block from z0 to z1, `d` deep, `bw` wide (tangential), centred on +X; its
   // underside rises at 45° from the carcass, its roots sink 1 mm into it
   const block = (z0: number, z1: number, d: number, bw: number): S3 => {
@@ -242,7 +253,9 @@ export function tire(c: Config): S3 {
       blocks.push(rotate(block(zs, zs + g.w * 0.16, depth * 0.6, bw * 0.8), 0, 0, a));
     } else {
       // chevron: one V plate per pitch (constant tangential thickness, solid apex),
-      // standing radially on the carcass; the lower arm grows from the bed
+      // standing radially on the carcass; the lower arm grows from the bed.
+      // Its root reaches below the shoulders; the shell below trims it to `depth`
+      // above the carcass everywhere, so the arms follow the shoulders
       const bw = pitch * 0.32;
       const dz = g.w / 2;
       const dy = dz * Math.tan((24 * Math.PI) / 180);
@@ -250,11 +263,20 @@ export function tire(c: Config): S3 {
         [-dy - bw / 2, -0.2], [-bw / 2, dz], [-dy - bw / 2, g.w + 0.2], [-dy + bw / 2, g.w + 0.2], [bw / 2, dz], [-dy + bw / 2, -0.2],
       ];
       // (y, z) outline extruded radially: (u, v, w) -> (w, u, v)
-      const plate = move(rotate(extrude(poly(ensureCCW(v.map(([y, z]) => [y + dy / 2, z] as [number, number]))), depth + 1), 90, 0, 90), Rc - 1, 0, 0);
+      const root = Math.max(g.Rr + 1.5, Rc - sh - 1.5);
+      const plate = move(rotate(extrude(poly(ensureCCW(v.map(([y, z]) => [y + dy / 2, z] as [number, number]))), Rc + depth - root), 90, 0, 90), root, 0, 0);
       blocks.push(rotate(plate, 0, 0, a));
     }
   }
-  const body = union(carcass, ...blocks);
+  let tread3 = union(...blocks);
+  if (tread === 'chevron') {
+    // shell from 1.2 mm inside the carcass to `depth` above it
+    const n = Math.max(8, Math.ceil(g.w / 0.6));
+    const zs = Array.from({ length: n + 1 }, (_, i) => -0.3 + ((g.w + 0.6) * i) / n);
+    const shell = poly(ensureCCW([...zs.map((z) => [surf(z) + depth, z] as [number, number]), ...zs.reverse().map((z) => [Math.max(g.Rr + 1, surf(z) - 1.2), z] as [number, number])]));
+    tread3 = inter(tread3, revolve(shell));
+  }
+  const body = union(carcass, tread3);
   // keep the tread inside the tyre width
   return diff(body, move(box(500, 500, 50, 'xy'), 0, 0, g.w), move(box(500, 500, 50, 'xy'), 0, 0, -50));
 }

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { S3 } from '../src/cad/csg';
 import { ManifoldEvaluator, loadManifold } from '../src/cad/evalManifold';
 import { presetConfig } from '../src/model/presets';
-import { rim, rimPrint, tire } from '../src/parts/wheels';
+import { rim, rimPrint, tire, tireShape } from '../src/parts/wheels';
+import { diff, poly, revolve } from '../src/cad/csg';
 import { buildAssembly } from '../src/assembly/build';
 
 /** Area (mm²) of faces that overhang more than 45° and are not on the bed. */
@@ -36,6 +37,22 @@ describe('wheels print without supports', () => {
       c.wheels.d = d;
       c.wheels.w = w;
       expect(overhang(ev, tire(c)), `${tread} ${d}×${w}`).toBeLessThan(25);
+    }
+  });
+  it('tread never stands off the shoulders (no lug hangs past the carcass)', async () => {
+    const ev = new ManifoldEvaluator(await loadManifold());
+    for (const tread of ['knobby', 'crawler', 'chevron'] as const) for (const [d, w] of [[108, 30], [80, 34], [60, 20]]) {
+      const c = presetConfig('buggy');
+      c.wheels.tread = tread;
+      c.wheels.d = d;
+      c.wheels.w = w;
+      const { surf, depth } = tireShape(c);
+      const zs = Array.from({ length: 61 }, (_, i) => (w * i) / 60);
+      // everything within `depth` of the carcass surface, all the way round (+0.3: flat block faces, facets)
+      // (the round shoulder is steep at the edge: compare against the highest surface within ±0.6 mm in z)
+      const near = (z: number) => Math.max(surf(z), surf(Math.max(0, z - 0.6)), surf(Math.min(w, z + 0.6)));
+      const env = revolve(poly([[0, -1], ...zs.map((z) => [near(z) + depth + 0.3, z] as [number, number]), [near(w) + depth + 0.3, w + 1], [0, w + 1]]), 96);
+      expect(ev.toMesh(diff(tire(c), env)).volume, `${tread} ${d}×${w}`).toBeLessThan(1);
     }
   });
   it('rims (show face down)', async () => {
