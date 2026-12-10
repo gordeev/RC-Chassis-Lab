@@ -5,6 +5,8 @@
  */
 
 const RULES: [RegExp, string[]][] = [
+  // idler gear of the centre transmission and its shaft (before the axle rule: 'axle-trans-idler')
+  [/^(trans-idler|axle-trans-idler)/, ['drive.module', 'drive.pinion', 'drive.spur', 'drive.gearWidth', 'drive.layout', 'drive.axleD', 'motor', 'body.width', 'make.gears', 'make.driveshafts']],
   [/^tyre/, ['wheels.d', 'wheels.w', 'wheels.tread', 'wheels.rimRatio', 'make.tires']],
   [/^(rim|beadlock-ring|hex-hub)/, ['wheels', 'drive.axleD']],
   [/^collar/, ['drive.axleD', 'wheels.hub']],

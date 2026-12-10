@@ -16,7 +16,7 @@ import { KEY, buttSplit, cutPlan, dovetailSpan, dovetailSplit, maxPieceLen, rail
 import {
   batteryHolder, batteryMock, boardMock, collarMock, collarSize, deckPost, electronicsDeck, hornMock, motorMock, motorMount, motorOutput, packBoards, packLayout, servoMock, servoBridge, servoMount, servoShelf,
 } from '../parts/components';
-import { axleHousing, axleHousingGeom, bearingBlock, bevelGear, cHubGeom, cHubPlate, cHubPlatePlaces, driveshaft, jointMock, jointRadius, pinionAt, rodMock, splitHalves, spurGear, sumpHalfLen, transmissionCase, transmissionSump, ujBlock, ujHeadLen, ujMiddle, ujShaftYoke, uJoint } from '../parts/drivetrain';
+import { axleHousing, axleHousingGeom, bearingBlock, bevelGear, cHubGeom, cHubPlate, cHubPlatePlaces, driveshaft, jointMock, jointRadius, pinionAt, rodMock, splitHalves, spurGear, sumpHalfLen, transmissionCase, transmissionLayout, transmissionSump, ujBlock, ujHeadLen, ujMiddle, ujShaftYoke, uJoint } from '../parts/drivetrain';
 import { alignX, alignZ, frontBeam, hornExtension, knuckle, knuckleArm, knucklePrint, knuckleRadius, knuckleStubStart, link, rodEndMock } from '../parts/steering';
 import { leafSpring, linkHanger, printedShockBody, railBracket, shockMock, springHanger } from '../parts/suspension';
 import { beltPath, roadWheel, sidePlate, sprocket, sprocketPitchR, trackLink, type Circle2 } from '../parts/tracks';
@@ -785,14 +785,23 @@ function buildSolidAxle(ctx: Ctx): void {
   const axleXs = { front: wb / 2, rear: -wb / 2 };
 
   // center transmission (placed below, after the axles): its gear guard hangs under the tray
-  const C = gearCenterDistance(d.module, d.pinion, d.spur);
   const spurR = gearOuterR(d.module, d.spur);
   const gw = gearSizes(c).spurW;
   const baseDrop = b.D / 2 + 4;
-  const trans = transmissionCase({ cd: C, spurR, gearW: gw, bearing: b, motorFace: { d: c.motor.d, bossD: c.motor.bossD, holeSpacing: c.motor.holeSpacing, holeSpacing2: c.motor.holeSpacing2, screw: c.motor.screw }, tol, screw: c.print.screw, baseDrop });
+  const motorFace = { d: c.motor.d, bossD: c.motor.bossD, holeSpacing: c.motor.holeSpacing, holeSpacing2: c.motor.holeSpacing2, screw: c.motor.screw };
+  // 4×4: the motor hangs over the rear output shaft, its can must clear the driveshaft yoke there;
+  // when pinion + spur leave it lower, an idler between them lifts it (same ratio)
+  const yokeR = c.make.driveshafts === 'print' ? uJoint(d.axleD).hubR : Math.hypot(0.9 * Math.max(5, d.axleD + 1), 0.65 * Math.max(5, d.axleD + 1) + 1.1);
+  const needCd = frontDriven && rearDriven ? c.motor.d / 2 + yokeR + 1 : 0;
+  const pinHubD = Math.max(c.motor.shaftD + 6, 8);
+  const spurHubD = Math.max(d.axleD + tol + 6, (d.axleD + tol) * 2.2);
+  // the case stands on the tray between the bottom flanges of the rails
+  const lay = transmissionLayout({ m: d.module, pinion: d.pinion, spur: d.spur, minCd: needCd, motorFace, bearing: b, tol, maxW: c.body.width - 17, hubR: { pinion: pinHubD / 2, spur: spurHubD / 2 } });
+  const C = lay.cd;
+  const trans = transmissionCase({ cd: C, spurR, gearW: gw, bearing: b, motorFace, tol, screw: c.print.screw, baseDrop, w: lay.w, idler: lay.idler });
   const transX = d.layout === 'awd' ? Math.min(15, wb * 0.08) : -wb * 0.05;
   const sumpDepth = spurR + 1.5 - baseDrop - t;
-  const caseW = Math.max(spurR * 2 + 6, c.motor.d + 6, 26);
+  const caseW = trans.w;
 
   // ---- axles
   for (const which of ['front', 'rear'] as const) {
@@ -1019,26 +1028,38 @@ function buildSolidAxle(ctx: Ctx): void {
   ctx.place(mo, motorTf.then(flip), [motorFwd ? 1 : -1, 0, 0.6]);
   ctx.buy('electronics', 'Мотор', motorSpecLine(c), 1);
   ctx.screw(m.screw, 6, m.holeSpacing > 0 ? 2 : 0);
-  const pin = spurGear({ m: d.module, z: d.pinion, width: gw, bore: m.shaftD + tol * 0.5, hubLen: 4, hubD: Math.max(m.shaftD + 6, 8) });
-  const spur = spurGear({ m: d.module, z: d.spur, width: gw, bore: d.axleD + tol, hubLen: 5, setScrew: true, lighten: true });
-  const gx = transX - trans.len / 2 + Math.max(b.B + 2, 5) + 3;
+  const pin = spurGear({ m: d.module, z: d.pinion, width: gw, bore: m.shaftD + tol * 0.5, hubLen: 4, hubD: pinHubD });
+  const spur = spurGear({ m: d.module, z: d.spur, width: gw, bore: d.axleD + tol, hubLen: 5, hubD: spurHubD, setScrew: true, lighten: true });
+  const gx = transX - trans.len / 2 + trans.wall + 3;
   const gearRole = c.make.gears === 'print';
   const pinId = gearRole ? printPart(ctx, `pinion-${d.pinion}`, `Шестерня ${d.pinion}T m${d.module}`, 'drive', pin, { finish: 'dark' }) : buyPart(ctx, `pinion-${d.pinion}`, `Шестерня ${d.pinion}T`, 'drive', pin, 'brass');
   const spurId = gearRole ? printPart(ctx, `spur-${d.spur}`, `Шестерня ${d.spur}T m${d.module}`, 'drive', spur, { finish: 'dark' }) : buyPart(ctx, `spur-${d.spur}`, `Шестерня ${d.spur}T`, 'drive', spur, 'dark');
-  ctx.allow(pinId, spurId);
   ctx.place(pinId, T().rot(0, 90, 0).move(gx, 0, outZ + C).then(flip), [0, 0, 2]);
   ctx.place(spurId, T().rot(0, 90, 0).move(gx, 0, outZ).then(flip), [0, 0, 2]);
   if (!gearRole) ctx.buy('drivetrain', 'Шестерни редуктора', `m${d.module} ${d.pinion}/${d.spur}, ширина ${widthText(gw)}`, 1);
+  if (lay.idler) {
+    // idler between pinion and spur: pressed on its shaft, the shaft in a bearing in each wall
+    const ig = lay.idler;
+    const iy = motorFwd ? -ig.y : ig.y;
+    const idler = spurGear({ m: d.module, z: ig.teeth, width: gw, bore: ig.shaftD + tol * 0.5, hubLen: 4, hubD: ig.hubD });
+    const idlerId = gearRole
+      ? printPart(ctx, `trans-idler-${ig.teeth}`, `Шестерня промежуточная ${ig.teeth}T m${d.module}`, 'drive', idler, { finish: 'dark', note: `Напрессовать на вал Ø${ig.shaftD} (или на клей); ставится после мотора` })
+      : buyPart(ctx, `trans-idler-${ig.teeth}`, `Шестерня промежуточная ${ig.teeth}T`, 'drive', idler, 'dark');
+    ctx.allow(pinId, idlerId);
+    ctx.allow(idlerId, spurId);
+    ctx.place(idlerId, T().rot(0, 90, 0).move(gx, ig.y, outZ + ig.z).then(flip), [0, 0, 2]);
+    // flush with both walls, 0.5 mm inside the outer faces (the motor face lies on the rear one)
+    addAxleRod(ctx, 'trans-idler', transX, outZ + ig.z, trans.len - 1, ig.shaftD, iy, 'x');
+    ctx.buy('hardware', 'Подшипник', bearingLabel(ig.bearing), 2, undefined, 'промежуточная шестерня редуктора');
+    if (!gearRole) ctx.buy('drivetrain', 'Шестерня промежуточная', `m${d.module} ${ig.teeth}T, вал ${ig.shaftD}, ширина ${widthText(gw)}`, 1);
+    ctx.warn('info', `Промежуточная шестерня ${ig.teeth}T поднимает мотор над карданом: передаточное число то же, выходной вал вращается в обратную сторону`);
+  } else ctx.allow(pinId, spurId);
   // the output shaft sticks out 12 mm for a driveshaft yoke; flush with the wall on a side without one (motor side)
   const outF = frontDriven ? 12 : 0;
   const outR = rearDriven ? 12 : 0;
   addAxleRod(ctx, 'trans', transX + (outF - outR) / 2, outZ, trans.len + outF + outR, d.axleD, 0, 'x');
-  // 4×4: the motor hangs over the rear output, its can must clear the driveshaft yoke there
-  {
-    const yokeR = c.make.driveshafts === 'print' ? uJoint(d.axleD).hubR : Math.hypot(0.9 * Math.max(5, d.axleD + 1), 0.65 * Math.max(5, d.axleD + 1) + 1.1);
-    const need = m.d / 2 + yokeR + 1;
-    ctx.explain(['motor'], ['uj-', 'ds-', 'driveshaft', 'axle-trans'], `мотор висит над карданом — между осями мотора и вала ${C.toFixed(1)} мм, нужно не меньше ${need.toFixed(1)}: больше ведомая или модуль, либо мотор тоньше`, 'drive.spur', 'drive.module', 'drive.pinion', 'motor.d');
-  }
+  // 4×4: an idler keeps the motor over the driveshaft yoke; this explains the clash only when no idler fits the case
+  if (needCd > C) ctx.explain(['motor'], ['uj-', 'ds-', 'driveshaft', 'axle-trans'], `мотор висит над карданом — между осями мотора и вала ${C.toFixed(1)} мм, нужно не меньше ${needCd.toFixed(1)}, а промежуточная шестерня не помещается в редуктор: больше ведомая или модуль, шире рама, либо мотор тоньше`, 'drive.spur', 'drive.module', 'drive.pinion', 'body.width', 'motor.d');
   const trayCuts: S3[] = [];
   // a spur bigger than the case floor hangs through the tray into a guard
   if (sumpDepth > 0) {

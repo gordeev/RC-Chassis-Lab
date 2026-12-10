@@ -27,17 +27,39 @@ group('layout follows its dependencies', () => {
     });
   }
 
-  it('4×4 with small gears: the motor-over-driveshaft clash says why and what fixes it; the sliders show it', async () => {
-    const cfg = cfgOf('crawler', { drive: { spur: 48 } });
-    const { res } = await runChecks(cfg);
-    const w = res.warnings.find((x) => x.parts?.includes('motor'));
-    expect(w?.msg).toMatch(/мотор висит над карданом/);
-    expect(w?.paths).toContain('drive.spur');
-    expect(w?.key).toBe('clash:motor|uj-yoke');
-    const lim = paramLimits(cfg);
-    expect(lim['drive.spur'].min).toBeGreaterThan(48);
-    // the preset itself is inside the limits
-    expect(paramLimits(cfgOf('crawler'))['drive.spur'].min).toBeLessThanOrEqual(54);
+  // 4×4: the motor hangs over the rear output shaft; small gears used to put its can on the driveshaft
+  // yoke. An idler between pinion and spur lifts it, same ratio.
+  const idlerCases: [string, 'truck' | 'crawler', ConfigPatch][] = [
+    ['crawler, spur 48', 'crawler', { drive: { spur: 48 } }],
+    ['crawler, spur 48, bought gears and driveshafts', 'crawler', { drive: { spur: 48 }, make: { gears: 'buy', driveshafts: 'buy' } }],
+    ['truck 4×4, module 0.5', 'truck', { drive: { layout: 'awd', module: 0.5 } }],
+    ['truck 4×4, module 0.6', 'truck', { drive: { layout: 'awd', module: 0.6 } }],
+  ];
+  for (const [name, id, patch] of idlerCases) {
+    it(`${name}: an idler lifts the motor over the driveshaft, no clashes, same ratio, idler in the BOM`, async () => {
+      const cfg = cfgOf(id, patch);
+      const { asm, res } = await runChecks(cfg);
+      expect(res.clashes.length, describe(asm, res)).toBe(0);
+      const idler = asm.parts.find((p) => p.id.startsWith('trans-idler-'));
+      expect(idler, 'idler gear').toBeDefined();
+      expect(asm.parts.some((p) => p.id === 'axle-trans-idler')).toBe(true);
+      // motor axis clear of the output shaft by more than can radius + yoke
+      const z = (part: string) => asm.instances.find((i) => i.part === part)!.m[14];
+      expect(z('motor') - z('axle-trans')).toBeGreaterThan(cfg.motor.d / 2 + 6);
+      expect(asm.stats.gearRatio).toBeCloseTo((cfg.drive.spur / cfg.drive.pinion) * (cfg.drive.ring / cfg.drive.ringPinion), 6);
+      const bom = asm.bom.map((b) => `${b.name} ${b.spec} ${b.note ?? ''}`).join('\n');
+      expect(bom).toMatch(/Подшипник 693.*промежуточная шестерня/);
+      expect(bom).toMatch(/Пруток стальной.*Ø3×/);
+      if (cfg.make.gears === 'buy') expect(bom).toMatch(/Шестерня промежуточная m[\d.]+ \d+T, вал 3/);
+      // nothing left to bound the gears by the yoke
+      expect(paramLimits(cfg)['drive.spur']?.min).toBeUndefined();
+      expect(paramLimits(cfg)['motor.d']).toBeUndefined();
+    });
+  }
+
+  it('gears that already lift the motor clear keep the two-gear transmission', async () => {
+    const { asm } = await runChecks(cfgOf('crawler'));
+    expect(asm.parts.some((p) => /idler/.test(p.id))).toBe(false);
   });
 
   it('coil springs on a frame too wide for the steered axle: the shock/C-hub clash names the shortfall', async () => {
