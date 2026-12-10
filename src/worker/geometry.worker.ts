@@ -1,0 +1,136 @@
+/// <reference lib="webworker" />
+import wasmUrl from 'manifold-3d/manifold.wasm?url';
+import { buildAssembly } from '../assembly/build';
+import type { Assembly } from '../assembly/types';
+import { hashNode } from '../cad/csg';
+import { ManifoldEvaluator, QUALITY_EXPORT, QUALITY_PREVIEW, loadManifold, type MeshData } from '../cad/evalManifold';
+import { exportFile } from '../export/files';
+import type { Config } from '../model/config';
+import type { FromWorker, MeshPayload, PartMeta, ToWorker } from './protocol';
+
+const ctx = self as unknown as DedicatedWorkerGlobalScope;
+const post = (m: FromWorker, transfer: Transferable[] = []) => ctx.postMessage(m, transfer);
+
+const caches = { preview: new Map<string, MeshData>(), export: new Map<string, MeshData>() };
+const MAX_CACHE = 400;
+
+async function evaluator(kind: 'preview' | 'export') {
+  const w = await loadManifold(() => wasmUrl);
+  return new ManifoldEvaluator(w, kind === 'preview' ? QUALITY_PREVIEW : QUALITY_EXPORT);
+}
+
+function trim(cache: Map<string, MeshData>) {
+  while (cache.size > MAX_CACHE) {
+    const k = cache.keys().next().value as string;
+    cache.delete(k);
+  }
+}
+
+export async function evalAll(asm: Assembly, kind: 'preview' | 'export', onProgress?: (d: number, t: number) => void): Promise<Map<string, MeshData>> {
+  const ev = await evaluator(kind);
+  const cache = caches[kind];
+  const out = new Map<string, MeshData>();
+  let i = 0;
+  for (const p of asm.parts) {
+    const h = hashNode(p.node);
+    let m = cache.get(h);
+    if (!m) {
+      try {
+        m = ev.toMesh(p.node);
+      } catch (e) {
+        m = { positions: new Float32Array(), indices: new Uint32Array(), volume: 0, area: 0, min: [0, 0, 0], max: [0, 0, 0], tris: 0 };
+        asm.warnings.push({ level: 'error', msg: `Деталь «${p.name}» не построилась: ${(e as Error).message}` });
+      }
+      cache.set(h, m);
+    } else {
+      cache.delete(h);
+      cache.set(h, m);
+    }
+    out.set(p.id, m);
+    onProgress?.(++i, asm.parts.length);
+  }
+  trim(cache);
+  return out;
+}
+
+function fitsBed(m: MeshData, c: Config): boolean {
+  const sx = m.max[0] - m.min[0];
+  const sy = m.max[1] - m.min[1];
+  const sz = m.max[2] - m.min[2];
+  const { bedX, bedY, bedZ } = c.print;
+  const xy = (sx <= bedX && sy <= bedY) || (sx <= bedY && sy <= bedX) || Math.hypot(sx, sy) <= Math.min(bedX, bedY) * 1.35;
+  return xy && sz <= bedZ;
+}
+
+/** Overall size of the placed assembly from each instance's transformed mesh box. */
+function measure(asm: Assembly, meshes: Map<string, MeshData>): void {
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (const inst of asm.instances) {
+    const m = meshes.get(inst.part);
+    if (!m || !m.tris) continue;
+    const e = inst.m;
+    for (let k = 0; k < 8; k++) {
+      const x = k & 1 ? m.max[0] : m.min[0];
+      const y = k & 2 ? m.max[1] : m.min[1];
+      const z = k & 4 ? m.max[2] : m.min[2];
+      const p = [e[0] * x + e[4] * y + e[8] * z + e[12], e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14]];
+      for (let i = 0; i < 3; i++) {
+        lo[i] = Math.min(lo[i], p[i]);
+        hi[i] = Math.max(hi[i], p[i]);
+      }
+    }
+  }
+  if (Number.isFinite(lo[0])) asm.stats.overall = [Math.round(hi[0] - lo[0]), Math.round(hi[1] - lo[1]), Math.round(hi[2] - Math.max(0, lo[2]))];
+}
+
+let latestBuild = 0;
+
+async function handleBuild(seq: number, cfg: Config) {
+  latestBuild = seq;
+  const t0 = performance.now();
+  const asm = buildAssembly(cfg);
+  const meshes = await evalAll(asm, 'preview', (d, t) => {
+    if (d % 6 === 0) post({ type: 'progress', seq, done: d, total: t });
+  });
+  if (seq !== latestBuild) return; // superseded
+  measure(asm, meshes);
+  const parts: PartMeta[] = [];
+  const payload: MeshPayload[] = [];
+  const transfer: Transferable[] = [];
+  for (const p of asm.parts) {
+    const m = meshes.get(p.id)!;
+    const fits = p.role !== 'print' || fitsBed(m, cfg);
+    if (!fits) asm.warnings.push({ level: 'warn', msg: `«${p.name}» не помещается на стол ${cfg.print.bedX}×${cfg.print.bedY}×${cfg.print.bedZ} — разрежьте деталь в слайсере или уменьшите размер` });
+    const { node: _node, ...meta } = p;
+    void _node;
+    parts.push({ ...meta, volume: m.volume, min: m.min, max: m.max, tris: m.tris, fitsBed: fits });
+    const positions = m.positions.slice();
+    const indices = m.indices.slice();
+    payload.push({ id: p.id, positions, indices });
+    transfer.push(positions.buffer, indices.buffer);
+  }
+  const { parts: _p, ...rest } = asm;
+  void _p;
+  post({ type: 'result', seq, parts, meshes: payload, asm: rest, ms: Math.round(performance.now() - t0) }, transfer);
+}
+
+async function handleExport(seq: number, cfg: Config, what: ToWorker & { type: 'export' }) {
+  const asm = buildAssembly(cfg);
+  const meshes = what.what === 'freecad' || what.what === 'scad' || what.what === 'csv' ? new Map<string, MeshData>() : await evalAll(asm, 'export', (d, t) => post({ type: 'progress', seq, done: d, total: t }));
+  if (meshes.size) measure(asm, meshes);
+  const file = exportFile(what.what, cfg, asm, meshes, what.partId);
+  post({ type: 'file', seq, ...file }, [file.data.buffer]);
+}
+
+ctx.onmessage = async (e: MessageEvent<ToWorker>) => {
+  const msg = e.data;
+  try {
+    if (msg.type === 'build') await handleBuild(msg.seq, msg.cfg);
+    else if (msg.type === 'export') await handleExport(msg.seq, msg.cfg, msg);
+  } catch (err) {
+    post({ type: 'error', seq: msg.seq, message: (err as Error).message ?? String(err) });
+  }
+};
+
+loadManifold(() => wasmUrl).then(() => post({ type: 'ready' }));

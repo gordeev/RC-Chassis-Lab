@@ -1,0 +1,216 @@
+import type { Config } from '../model/config';
+import type { BoardSpec } from '../model/catalog/types';
+import { BOARD_CATALOG, SECTIONS, getPath, type Field, type Section } from '../model/schema';
+import { fmtNum, h, svgEl } from './dom';
+import { icon } from './icons';
+
+export interface PanelHandlers {
+  change(path: string, value: unknown, commit: boolean): void;
+  catalog(path: string, id: string): void;
+  boards(next: BoardSpec[]): void;
+}
+
+interface Bound {
+  field: Field;
+  row: HTMLElement;
+  sync(c: Config): void;
+}
+
+const OPEN_DEFAULT = new Set(['dims', 'wheels', 'tracks', 'drive']);
+
+export class ParamPanel {
+  private bound: Bound[] = [];
+  private sections: { s: Section; el: HTMLElement }[] = [];
+
+  constructor(private readonly host: HTMLElement, private readonly h0: PanelHandlers) {}
+
+  render(c: Config) {
+    this.host.replaceChildren();
+    this.bound = [];
+    this.sections = [];
+    for (const s of SECTIONS) {
+      const body = h('div', { class: 'sec-body' });
+      for (const f of s.fields) body.append(this.field(f));
+      if (s.advanced?.length) {
+        const adv = h('details', { class: 'adv' }, h('summary', {}, svgEl(icon('sliders')), 'Размеры вручную'));
+        const grid = h('div', { class: 'adv-grid' });
+        for (const f of s.advanced) grid.append(this.field(f, true));
+        adv.append(grid);
+        body.append(adv);
+      }
+      const el = h('details', { class: 'sec', 'data-sec': s.id, open: OPEN_DEFAULT.has(s.id) },
+        h('summary', {}, svgEl(icon(s.icon)), h('span', { class: 'sec-title' }, s.title), svgEl(icon('chevron'), 'ico chev')),
+        body);
+      this.sections.push({ s, el });
+      this.host.append(el);
+    }
+    this.sync(c);
+  }
+
+  sync(c: Config) {
+    for (const { s, el } of this.sections) el.hidden = s.show ? !s.show(c) : false;
+    for (const b of this.bound) {
+      const vis = 'show' in b.field && b.field.show ? b.field.show(c) : true;
+      b.row.hidden = !vis;
+      if (vis) b.sync(c);
+    }
+  }
+
+  private field(f: Field, compact = false): HTMLElement {
+    switch (f.kind) {
+      case 'number': return this.num(f, compact);
+      case 'select': return this.select(f);
+      case 'segmented': return this.segmented(f);
+      case 'toggle': return this.toggle(f);
+      case 'color': return this.color(f);
+      case 'catalog': return this.catalog(f);
+      case 'boards': return this.boards(f);
+      case 'info': {
+        const row = h('p', { class: 'info-line' });
+        this.bound.push({ field: f, row, sync: (c) => (row.textContent = f.text(c)) });
+        return row;
+      }
+    }
+  }
+
+  private num(f: Extract<Field, { kind: 'number' }>, compact: boolean): HTMLElement {
+    const id = `f-${f.path}`;
+    const input = h('input', { id, type: 'number', min: f.min, max: f.max, step: f.step, inputmode: 'decimal' });
+    const range = h('input', { type: 'range', min: f.min, max: f.max, step: f.step, 'aria-label': f.label });
+    const commit = (v: number, done: boolean) => {
+      if (!Number.isFinite(v)) return;
+      v = Math.min(f.max, Math.max(f.min, v));
+      this.h0.change(f.path, v, done);
+    };
+    range.addEventListener('input', () => {
+      input.value = fmtNum(+range.value, f.step);
+      setFill();
+      commit(+range.value, false);
+    });
+    range.addEventListener('change', () => commit(+range.value, true));
+    input.addEventListener('change', () => commit(+input.value, true));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+    });
+    const setFill = () => range.style.setProperty('--fill', `${((+range.value - f.min) / (f.max - f.min)) * 100}%`);
+    const row = h('div', { class: compact ? 'row row-compact' : 'row', title: f.hint ?? '' },
+      h('label', { for: id }, f.label, f.hint && !compact ? h('span', { class: 'hint', title: f.hint }, '?') : null),
+      h('div', { class: 'num' }, input, f.unit ? h('span', { class: 'unit' }, f.unit) : null),
+      compact ? null : range);
+    this.bound.push({
+      field: f,
+      row,
+      sync: (c) => {
+        const v = Number(getPath(c, f.path) ?? 0);
+        if (document.activeElement !== input) input.value = fmtNum(v, f.step);
+        if (document.activeElement !== range) range.value = String(v);
+        setFill();
+      },
+    });
+    return row;
+  }
+
+  private select(f: Extract<Field, { kind: 'select' }>): HTMLElement {
+    const sel = h('select', { id: `f-${f.path}` }, ...f.options.map((o) => h('option', { value: String(o.value) }, o.label)));
+    sel.addEventListener('change', () => {
+      const o = f.options.find((x) => String(x.value) === sel.value);
+      if (o) this.h0.change(f.path, o.value, true);
+    });
+    const row = h('div', { class: 'row row-inline' }, h('label', { for: `f-${f.path}` }, f.label), sel);
+    this.bound.push({ field: f, row, sync: (c) => (sel.value = String(getPath(c, f.path))) });
+    return row;
+  }
+
+  private segmented(f: Extract<Field, { kind: 'segmented' }>): HTMLElement {
+    const btns = f.options.map((o) => h('button', { type: 'button', class: 'seg-btn', 'data-v': String(o.value), onclick: () => this.h0.change(f.path, o.value, true) }, o.label));
+    const row = h('div', { class: 'row' }, h('label', {}, f.label, f.hint ? h('span', { class: 'hint', title: f.hint }, '?') : null), h('div', { class: 'seg', role: 'radiogroup' }, ...btns));
+    this.bound.push({
+      field: f,
+      row,
+      sync: (c) => {
+        const v = String(getPath(c, f.path));
+        for (const b of btns) {
+          const on = b.dataset.v === v;
+          b.classList.toggle('on', on);
+          b.setAttribute('aria-checked', String(on));
+        }
+      },
+    });
+    return row;
+  }
+
+  private toggle(f: Extract<Field, { kind: 'toggle' }>): HTMLElement {
+    const cb = h('input', { type: 'checkbox', id: `f-${f.path}`, role: 'switch' });
+    cb.addEventListener('change', () => this.h0.change(f.path, cb.checked, true));
+    const row = h('div', { class: 'row row-inline', title: f.hint ?? '' }, h('label', { for: `f-${f.path}` }, f.label), h('label', { class: 'switch' }, cb, h('span')));
+    this.bound.push({ field: f, row, sync: (c) => (cb.checked = Boolean(getPath(c, f.path))) });
+    return row;
+  }
+
+  private color(f: Extract<Field, { kind: 'color' }>): HTMLElement {
+    const inp = h('input', { type: 'color', id: `f-${f.path}` });
+    inp.addEventListener('input', () => this.h0.change(f.path, inp.value, false));
+    inp.addEventListener('change', () => this.h0.change(f.path, inp.value, true));
+    const row = h('div', { class: 'row row-inline' }, h('label', { for: `f-${f.path}` }, f.label), inp);
+    this.bound.push({ field: f, row, sync: (c) => (inp.value = String(getPath(c, f.path))) });
+    return row;
+  }
+
+  private catalog(f: Extract<Field, { kind: 'catalog' }>): HTMLElement {
+    const sel = h('select', { id: `f-${f.path}`, class: 'cat-select' });
+    const custom = h('option', { value: 'custom' }, 'Свои размеры');
+    sel.append(...f.items.map((i) => h('option', { value: i.id }, i.name)), custom);
+    sel.addEventListener('change', () => this.h0.catalog(f.path, sel.value));
+    const desc = h('div', { class: 'cat-desc' });
+    const row = h('div', { class: 'row cat' }, h('label', { for: `f-${f.path}` }, f.label), sel, desc);
+    this.bound.push({
+      field: f,
+      row,
+      sync: (c) => {
+        const id = String(getPath(c, `${f.path}.id`) ?? 'custom');
+        sel.value = f.items.some((i) => i.id === id) ? id : 'custom';
+        desc.textContent = f.describe(c);
+      },
+    });
+    return row;
+  }
+
+  private boards(f: Extract<Field, { kind: 'boards' }>): HTMLElement {
+    const list = h('div', { class: 'board-list' });
+    const add = h('select', { class: 'cat-select', 'aria-label': 'Добавить плату' }, h('option', { value: '' }, '+ Добавить плату…'), ...BOARD_CATALOG.map((b) => h('option', { value: b.id }, `${b.name}, ${b.l}×${b.w} мм`)), h('option', { value: 'custom' }, 'Своя плата (Д×Ш×В)…'));
+    let current: BoardSpec[] = [];
+    const customForm = h('div', { class: 'board-custom', hidden: true });
+    const L = h('input', { type: 'number', value: 50, min: 5, max: 200, step: 0.5, 'aria-label': 'Длина' });
+    const W = h('input', { type: 'number', value: 30, min: 5, max: 200, step: 0.5, 'aria-label': 'Ширина' });
+    const H = h('input', { type: 'number', value: 12, min: 1, max: 80, step: 0.5, 'aria-label': 'Высота' });
+    const ok = h('button', { type: 'button', class: 'btn btn-small' }, 'Добавить');
+    customForm.append(L, h('span', {}, '×'), W, h('span', {}, '×'), H, h('span', { class: 'unit' }, 'мм'), ok);
+    ok.addEventListener('click', () => {
+      const n = current.filter((b) => b.id.startsWith('custom')).length + 1;
+      this.h0.boards([...current, { id: `custom-${n}`, name: `Плата ${n}`, role: 'other', l: +L.value, w: +W.value, h: +H.value, holes: [], holeD: 0 }]);
+      customForm.hidden = true;
+    });
+    add.addEventListener('change', () => {
+      if (add.value === 'custom') customForm.hidden = false;
+      else if (add.value) {
+        const b = BOARD_CATALOG.find((x) => x.id === add.value);
+        if (b) this.h0.boards([...current, structuredClone(b)]);
+      }
+      add.value = '';
+    });
+    const row = h('div', { class: 'row' }, list, add, customForm);
+    this.bound.push({
+      field: f,
+      row,
+      sync: (c) => {
+        current = c.boards;
+        list.replaceChildren(
+          ...(c.boards.length ? c.boards.map((b, i) => h('div', { class: 'chip' },
+            h('span', { class: 'chip-name' }, b.name), h('span', { class: 'chip-dim' }, `${b.l}×${b.w}×${b.h}`),
+            h('button', { type: 'button', class: 'chip-x', 'aria-label': `Убрать ${b.name}`, onclick: () => this.h0.boards(c.boards.filter((_, k) => k !== i)) }, svgEl(icon('close'))))) : [h('p', { class: 'info-line' }, 'Плат нет — площадка не печатается')]),
+        );
+      },
+    });
+    return row;
+  }
+}

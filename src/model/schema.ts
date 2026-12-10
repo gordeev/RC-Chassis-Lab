@@ -158,7 +158,7 @@ export const SECTIONS: Section[] = [
     title: 'Аккумулятор',
     icon: 'battery',
     fields: [
-      { kind: 'catalog', path: 'battery', label: 'Тип', items: BATTERIES, describe: (c) => c.battery.kind === 'cyl' ? `Ячейки Ø${c.battery.d}×${c.battery.len} мм · ${c.battery.series}S${c.battery.parallel}P = ${(c.battery.series * c.battery.voltage).toFixed(1)} В` : `Плоский ${c.battery.l}×${c.battery.w}×${c.battery.h} мм · ${c.battery.voltage} В` },
+      { kind: 'catalog', path: 'battery', label: 'Тип', items: BATTERIES, describe: (c) => c.battery.kind === 'cyl' ? `Ячейки Ø${c.battery.d}×${c.battery.len} мм, сборка ${c.battery.series}S${c.battery.parallel}P = ${(c.battery.series * c.battery.voltage).toFixed(1)} В` : `Плоский ${c.battery.l}×${c.battery.w}×${c.battery.h} мм, ${c.battery.voltage} В` },
       { kind: 'number', path: 'battery.series', label: 'Последовательно (S)', min: 1, max: 6, step: 1, show: (c) => c.battery.kind === 'cyl' },
       { kind: 'number', path: 'battery.parallel', label: 'Параллельно (P)', min: 1, max: 4, step: 1, show: (c) => c.battery.kind === 'cyl' },
     ],

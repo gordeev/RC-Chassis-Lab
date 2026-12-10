@@ -1,1 +1,421 @@
-document.querySelector('#app')!.textContent = 'RC Chassis Lab';
+import './styles.css';
+import { cloneSpec, getBattery, getMotor, getServo, getSpring } from './model/catalog';
+import type { BoardSpec } from './model/catalog/types';
+import { normalizeConfig, type ChassisType, type Config } from './model/config';
+import { PRESETS, defaultConfig, presetConfig } from './model/presets';
+import { getPath, setPath } from './model/schema';
+import { decodeConfig, encodeConfig } from './model/share';
+import { download, h, svgEl, toast } from './ui/dom';
+import { CHASSIS_ART, icon } from './ui/icons';
+import { ParamPanel } from './ui/panel';
+import { SidePanels, partCard, statsStrip, type BuildView } from './ui/sidepanels';
+import { Viewer } from './viewer/viewer';
+import type { FromWorker, ToWorker } from './worker/protocol';
+
+const STORE_KEY = 'rc-chassis-lab:last';
+const SPEC_PATHS = ['suspension.spring', 'motor', 'servo', 'battery'];
+const NOT_SPEC = new Set(['battery.series', 'battery.parallel']);
+
+// ------------------------------------------------------------------ state
+
+function initialConfig(): Config {
+  const base = defaultConfig();
+  if (location.hash.startsWith('#c=')) {
+    const c = decodeConfig(location.hash, base);
+    if (c) return c;
+    toast('Ссылка повреждена — открыта конфигурация по умолчанию', 'warn');
+  }
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) return normalizeConfig(JSON.parse(raw), base);
+  } catch {
+    /* private mode or bad JSON: fall through */
+  }
+  return base;
+}
+
+let cfg = initialConfig();
+const undoStack: Config[] = [];
+const redoStack: Config[] = [];
+let dragging = false;
+let last: BuildView | null = null;
+let selected: string | null = null;
+
+// ------------------------------------------------------------------ DOM shell
+
+const app = document.getElementById('app')!;
+app.className = 'app';
+
+const typeBtns = new Map<ChassisType, HTMLButtonElement>();
+const types = h('nav', { class: 'types', 'aria-label': 'Тип шасси' },
+  ...PRESETS.map((p) => {
+    const b = h('button', { type: 'button', class: 'type', 'aria-pressed': 'false', title: p.subtitle, onclick: () => pickType(p.id) });
+    b.innerHTML = CHASSIS_ART[p.id] ?? '';
+    b.append(h('b', {}, p.title), h('small', {}, p.tags.slice(0, 2).join(', ')));
+    typeBtns.set(p.id, b);
+    return b;
+  }));
+
+const undoBtn = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Отменить', title: 'Отменить (⌘Z)', onclick: () => undo() }, svgEl(icon('undo')));
+const redoBtn = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Повторить', title: 'Повторить (⇧⌘Z)', onclick: () => redo() }, svgEl(icon('redo')));
+const fileInput = h('input', { type: 'file', accept: '.json,application/json', hidden: true });
+fileInput.addEventListener('change', () => openConfigFile());
+
+const menu = h('div', { class: 'menu', role: 'menu', hidden: true });
+const menuItem = (ic: string, title: string, sub: string, run: () => void) =>
+  h('button', { type: 'button', role: 'menuitem', onclick: () => { closeMenu(); run(); } }, svgEl(icon(ic)), h('span', {}, title), h('small', {}, sub));
+menu.append(
+  menuItem('box', 'Архив для печати', 'STL всех деталей, 3MF, спецификация, макросы', () => exportFile('zip')),
+  menuItem('layers', '3MF со всеми деталями', 'Открыть в слайсере, копии уже расставлены', () => exportFile('3mf')),
+  menuItem('download', 'Макрос FreeCAD', 'Твердотельные детали и сборка для доработки', () => exportFile('freecad')),
+  menuItem('download', 'Файл OpenSCAD', 'Та же геометрия в виде CSG-кода', () => exportFile('scad')),
+  h('hr'),
+  menuItem('save', 'Сохранить конфигурацию', 'JSON со всеми параметрами', () => saveConfig()),
+  menuItem('open', 'Открыть конфигурацию…', 'Загрузить сохранённый JSON', () => fileInput.click()),
+  menuItem('camera', 'Снимок экрана', 'PNG текущего вида', () => download(`${fileStem()}.png`, dataUrlBytes(viewer.screenshot()), 'image/png')),
+);
+const menuBtn = h('button', { type: 'button', class: 'btn', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => (menu.hidden ? openMenu() : closeMenu()) }, svgEl(icon('download')), 'Скачать');
+
+const top = h('header', { class: 'top' },
+  h('div', { class: 'brand' }, h('b', {}, 'RC Chassis Lab'), h('span', {}, 'Шасси под 3D-печать')),
+  types,
+  h('div', { class: 'actions' }, undoBtn, redoBtn,
+    h('button', { type: 'button', class: 'btn-ghost', onclick: () => share() }, svgEl(icon('share')), h('span', { class: 'lbl' }, 'Поделиться')),
+    h('div', { class: 'menu-wrap' }, menuBtn, menu), fileInput));
+
+const params = h('aside', { class: 'params', 'aria-label': 'Параметры' });
+const stage = h('main', { class: 'stage' });
+const side = h('aside', { class: 'side', 'aria-label': 'Детали и спецификация' });
+app.append(top, params, stage, side);
+
+// viewport overlays
+const busy = h('div', { class: 'busy', 'aria-hidden': 'true' });
+const status = h('div', { class: 'status', role: 'status', 'aria-live': 'polite' });
+const stats = h('div', { class: 'stats' });
+const card = h('div', { class: 'card', hidden: true });
+const empty = h('div', { class: 'empty-stage' }, 'Загрузка геометрического ядра…');
+const pressed = (b: HTMLButtonElement, on: boolean) => b.setAttribute('aria-pressed', String(on));
+const viewBtn = (k: 'iso' | 'front' | 'side' | 'top', label: string) => h('button', { type: 'button', onclick: () => viewer.view(k) }, label);
+const xrayBtn = h('button', { type: 'button', 'aria-pressed': 'false', title: 'Рентген: полупрозрачный пластик', 'aria-label': 'Рентген' }, svgEl(icon('xray')), h('span', { class: 'lbl' }, 'Рентген'));
+const printedBtn = h('button', { type: 'button', 'aria-pressed': 'false', title: 'Только печать: скрыть покупные узлы', 'aria-label': 'Только печать' }, svgEl(icon('printer')), h('span', { class: 'lbl' }, 'Только печать'));
+const dimsBtn = h('button', { type: 'button', 'aria-pressed': 'true', title: 'Размерные линии', 'aria-label': 'Размеры' }, svgEl(icon('dims')), h('span', { class: 'lbl' }, 'Размеры'));
+const explode = h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: 0, 'aria-label': 'Разнести детали' });
+const tools = h('div', { class: 'tools' },
+  h('div', { class: 'toolgroup', role: 'group', 'aria-label': 'Вид' },
+    viewBtn('iso', 'Изометрия'), viewBtn('front', 'Спереди'), viewBtn('side', 'Сбоку'), viewBtn('top', 'Сверху'),
+    h('span', { class: 'sep' }),
+    h('button', { type: 'button', title: 'Вписать в экран', 'aria-label': 'Вписать в экран', onclick: () => viewer.fit() }, svgEl(icon('fit')))),
+  h('div', { class: 'toolgroup', role: 'group', 'aria-label': 'Отображение' },
+    h('label', { class: 'explode', title: 'Разнести детали' }, svgEl(icon('explode')), h('span', { class: 'lbl' }, 'Разнести'), explode),
+    h('span', { class: 'sep' }), xrayBtn, printedBtn, dimsBtn));
+stage.append(busy, tools, stats, card, status, empty);
+
+const viewer = new Viewer(stage);
+viewer.setColors(cfg.print.color, cfg.print.accent);
+explode.addEventListener('input', () => {
+  viewer.setOptions({ explode: +explode.value });
+  explode.style.setProperty('--fill', `${+explode.value * 100}%`);
+});
+explode.style.setProperty('--fill', '0%');
+xrayBtn.addEventListener('click', () => {
+  const on = xrayBtn.getAttribute('aria-pressed') !== 'true';
+  pressed(xrayBtn, on);
+  viewer.setOptions({ xray: on });
+});
+printedBtn.addEventListener('click', () => {
+  const on = printedBtn.getAttribute('aria-pressed') !== 'true';
+  pressed(printedBtn, on);
+  viewer.setOptions({ showBought: !on });
+});
+dimsBtn.addEventListener('click', () => {
+  const on = dimsBtn.getAttribute('aria-pressed') !== 'true';
+  pressed(dimsBtn, on);
+  viewer.setOptions({ dims: on });
+});
+
+const panel = new ParamPanel(params, {
+  change: (path, value, commit) => change(path, value, commit),
+  catalog: (path, id) => pickCatalog(path, id),
+  boards: (next: BoardSpec[]) => apply(normalizeConfig({ ...cfg, boards: next }, cfg), true),
+});
+const sidePanels = new SidePanels(side, {
+  select: (id) => select(id),
+  hover: (id) => viewer.setHover(id),
+  stl: (id) => exportFile('stl', id),
+  csv: () => exportFile('csv'),
+});
+viewer.onPick = (id) => select(id, false);
+viewer.onHover = (id) => sidePanels.hoverRow(id);
+
+// ------------------------------------------------------------------ worker
+
+const worker = new Worker(new URL('./worker/geometry.worker.ts', import.meta.url), { type: 'module' });
+let seq = 0;
+let inFlight = 0;
+let pending = false;
+const exports = new Map<number, string>();
+
+worker.onmessage = (e: MessageEvent<FromWorker>) => {
+  const m = e.data;
+  switch (m.type) {
+    case 'ready':
+      break;
+    case 'progress':
+      status.textContent = exports.has(m.seq) ? `Экспорт: ${m.done} из ${m.total} деталей` : `Деталей построено: ${m.done} из ${m.total}`;
+      break;
+    case 'result': {
+      if (m.seq !== inFlight) break;
+      inFlight = 0;
+      empty.hidden = true;
+      const counts = new Map<string, number>();
+      for (const i of m.asm.instances) counts.set(i.part, (counts.get(i.part) ?? 0) + 1);
+      last = { parts: m.parts, counts, bom: m.asm.bom, warnings: m.asm.warnings, stats: m.asm.stats };
+      viewer.setAssembly(m.parts, m.meshes, m.asm.instances, m.asm.dims);
+      sidePanels.render(last, cfg);
+      statsStrip(stats, last, cfg);
+      if (selected && !m.parts.some((p) => p.id === selected)) select(null);
+      else refreshCard();
+      status.textContent = `${m.parts.length} деталей, ${m.ms} мс`;
+      if (pending) {
+        pending = false;
+        build();
+      } else busy.classList.remove('on');
+      break;
+    }
+    case 'file':
+      exports.delete(m.seq);
+      download(m.name, m.data, m.mime);
+      toast(`Скачано: ${m.name}`);
+      if (!inFlight) busy.classList.remove('on');
+      break;
+    case 'error':
+      if (exports.delete(m.seq)) toast(`Экспорт не удался: ${m.message}`, 'error');
+      else {
+        inFlight = 0;
+        toast(`Сборка не построилась: ${m.message}`, 'error');
+      }
+      busy.classList.remove('on');
+      break;
+  }
+};
+worker.onerror = (e) => toast(`Геометрическое ядро остановилось: ${e.message}`, 'error');
+
+function build() {
+  if (inFlight) {
+    pending = true;
+    return;
+  }
+  inFlight = ++seq;
+  busy.classList.add('on');
+  worker.postMessage({ type: 'build', seq: inFlight, cfg } satisfies ToWorker);
+}
+
+function exportFile(what: 'zip' | 'stl' | '3mf' | 'freecad' | 'scad' | 'csv', partId?: string) {
+  const s = ++seq;
+  exports.set(s, what);
+  busy.classList.add('on');
+  status.textContent = 'Готовлю файл…';
+  worker.postMessage({ type: 'export', seq: s, cfg, what, partId } satisfies ToWorker);
+}
+
+// ------------------------------------------------------------------ config changes
+
+function apply(next: Config, commit: boolean) {
+  if (commit && !dragging) pushUndo(cfg);
+  if (!commit && !dragging) {
+    pushUndo(cfg);
+    dragging = true;
+  }
+  if (commit) dragging = false;
+  cfg = next;
+  viewer.setColors(cfg.print.color, cfg.print.accent);
+  panel.sync(cfg);
+  syncTop();
+  build();
+  if (commit) persist();
+}
+
+function change(path: string, value: unknown, commit: boolean) {
+  let next = setPath(cfg, path, value);
+  const spec = SPEC_PATHS.find((p) => path.startsWith(p + '.'));
+  if (spec && !NOT_SPEC.has(path) && !path.endsWith('.id')) {
+    // a hand-edited catalog spec is no longer the catalog item
+    const cur = getPath(cfg, spec) as { id: string; name: string };
+    next = setPath(next, `${spec}.id`, 'custom');
+    if (!cur.name.endsWith(' (изм.)')) next = setPath(next, `${spec}.name`, `${cur.name} (изм.)`);
+  }
+  apply(normalizeConfig(next, cfg), commit);
+}
+
+function pickCatalog(path: string, id: string) {
+  if (id === 'custom') {
+    const cur = getPath(cfg, path) as { name: string };
+    let next = setPath(cfg, `${path}.id`, 'custom');
+    if (!cur.name.endsWith(' (изм.)')) next = setPath(next, `${path}.name`, `${cur.name} (изм.)`);
+    apply(normalizeConfig(next, cfg), true);
+    const sec = params.querySelector<HTMLDetailsElement>(`.sec[data-sec] .adv`);
+    if (sec && path !== 'suspension.spring') sec.open = true;
+    return;
+  }
+  let spec: unknown;
+  if (path === 'motor') spec = cloneSpec(getMotor(id)!);
+  else if (path === 'servo') spec = cloneSpec(getServo(id)!);
+  else if (path === 'suspension.spring') spec = cloneSpec(getSpring(id)!);
+  else if (path === 'battery') spec = { ...cloneSpec(getBattery(id)!), series: cfg.battery.series, parallel: cfg.battery.parallel };
+  if (!spec) return;
+  apply(normalizeConfig(setPath(cfg, path, spec), cfg), true);
+}
+
+function pickType(id: ChassisType) {
+  if (id === cfg.type) return;
+  pushUndo(cfg);
+  cfg = presetConfig(id, { print: cfg.print });
+  panel.sync(cfg);
+  syncTop();
+  viewer.requestFit();
+  select(null);
+  build();
+  persist();
+}
+
+function pushUndo(c: Config) {
+  undoStack.push(c);
+  if (undoStack.length > 100) undoStack.shift();
+  redoStack.length = 0;
+  syncTop();
+}
+function undo() {
+  const prev = undoStack.pop();
+  if (!prev) return;
+  redoStack.push(cfg);
+  restore(prev);
+}
+function redo() {
+  const next = redoStack.pop();
+  if (!next) return;
+  undoStack.push(cfg);
+  restore(next);
+}
+function restore(c: Config) {
+  const typeChanged = c.type !== cfg.type;
+  cfg = c;
+  dragging = false;
+  viewer.setColors(cfg.print.color, cfg.print.accent);
+  panel.sync(cfg);
+  syncTop();
+  if (typeChanged) viewer.requestFit();
+  build();
+  persist();
+}
+
+function syncTop() {
+  for (const [id, b] of typeBtns) pressed(b, id === cfg.type);
+  undoBtn.disabled = undoStack.length === 0;
+  redoBtn.disabled = redoStack.length === 0;
+}
+
+function persist() {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(cfg));
+  } catch {
+    /* storage full or disabled */
+  }
+  history.replaceState(null, '', `#c=${encodeConfig(cfg)}`);
+}
+
+// ------------------------------------------------------------------ selection
+
+function select(id: string | null, fromList = true) {
+  selected = id;
+  viewer.select(id);
+  sidePanels.highlight(id);
+  if (fromList && id) sidePanels.show('parts');
+  refreshCard();
+}
+function refreshCard() {
+  const p = last?.parts.find((x) => x.id === selected);
+  partCard(card, p, last?.counts.get(selected ?? '') ?? 1, (id) => exportFile('stl', id), () => select(null));
+}
+
+// ------------------------------------------------------------------ share / files
+
+async function share() {
+  persist();
+  const url = location.href;
+  try {
+    await navigator.clipboard.writeText(url);
+    toast('Ссылка на конфигурацию скопирована');
+  } catch {
+    prompt('Ссылка на конфигурацию', url);
+  }
+}
+
+const fileStem = () => (cfg.name || 'rc_chassis').trim().replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_|_$/g, '') || 'rc_chassis';
+
+function saveConfig() {
+  download(`${fileStem()}.json`, JSON.stringify(cfg, null, 2), 'application/json');
+  toast('Конфигурация сохранена');
+}
+
+async function openConfigFile() {
+  const f = fileInput.files?.[0];
+  fileInput.value = '';
+  if (!f) return;
+  try {
+    const raw = JSON.parse(await f.text());
+    pushUndo(cfg);
+    restore(normalizeConfig(raw, defaultConfig()));
+    viewer.requestFit();
+    toast(`Открыто: ${f.name}`);
+  } catch {
+    toast(`Файл ${f.name} не похож на конфигурацию: нужен JSON, сохранённый из конструктора`, 'error');
+  }
+}
+
+function dataUrlBytes(url: string): Uint8Array {
+  const bin = atob(url.slice(url.indexOf(',') + 1));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function openMenu() {
+  menu.hidden = false;
+  menuBtn.setAttribute('aria-expanded', 'true');
+  menu.querySelector('button')?.focus();
+}
+function closeMenu() {
+  menu.hidden = true;
+  menuBtn.setAttribute('aria-expanded', 'false');
+}
+document.addEventListener('click', (e) => {
+  if (!menu.hidden && !(e.target as HTMLElement).closest('.menu-wrap')) closeMenu();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (!menu.hidden) closeMenu();
+    else if (selected) select(null);
+    return;
+  }
+  const t = e.target as HTMLElement;
+  if (t.matches('input:not([type=range]):not([type=checkbox]), select, textarea')) return;
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    if (e.shiftKey) redo();
+    else undo();
+  }
+});
+window.addEventListener('hashchange', () => {
+  const c = decodeConfig(location.hash, defaultConfig());
+  if (c && JSON.stringify(c) !== JSON.stringify(cfg)) {
+    pushUndo(cfg);
+    restore(c);
+  }
+});
+
+// ------------------------------------------------------------------ boot
+
+panel.render(cfg);
+syncTop();
+build();

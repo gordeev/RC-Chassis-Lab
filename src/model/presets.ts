@@ -17,7 +17,7 @@ export function baseConfig(): Config {
     name: 'Моё шасси',
     type: 'buggy',
     body: { frame: 'plate', wheelbase: 200, track: 160, clearance: 18, length: 250, width: 96, thickness: 4, lightening: 'hex', bumpers: true },
-    drive: { layout: 'rwd', axle: 'spool', transfer: 'direct', module: 1, pinion: 12, spur: 40, ring: 30, ringPinion: 10, axleD: 5, motorsPerSide: 1 },
+    drive: { layout: 'rwd', axle: 'spool', transfer: 'direct', module: 1, pinion: 10, spur: 48, ring: 30, ringPinion: 10, axleD: 5, motorsPerSide: 1 },
     steering: { kind: 'servo', maxAngle: 30, ackermann: true },
     suspension: { kind: 'rigid', travel: 10, spring: must(getSpring('std-35-med'), 'spring'), leaves: 3, leafWidth: 10, leafThickness: 1.6 },
     wheels: { d: 80, w: 34, rim: 'spoke5', tread: 'knobby', rimRatio: 0.62, hub: 'hex12' },
@@ -27,7 +27,7 @@ export function baseConfig(): Config {
     battery: { ...must(getBattery('lipo-2s-1000'), 'battery'), series: 2, parallel: 1 },
     boards: boards('esc-brushed-30a', 'rx-4ch'),
     make: { axles: 'buy', tires: 'print', leafSprings: 'print', driveshafts: 'print', links: 'print', gears: 'print', shocks: 'buy' },
-    print: { bedX: 256, bedY: 256, bedZ: 256, tol: 0.2, screw: 3, material: 'PETG', color: '#f2a33a', accent: '#2b2f36' },
+    print: { bedX: 256, bedY: 256, bedZ: 256, tol: 0.2, screw: 3, material: 'PETG', color: '#f2a33a', accent: '#dfe3e6' },
   };
 }
 

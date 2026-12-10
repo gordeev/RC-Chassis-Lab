@@ -30,6 +30,7 @@ export class Ctx {
 
   /** Purchased item; same category+name+spec lines are merged. */
   buy(category: BomItem['category'], name: string, spec: string, qty: number, unit?: string, note?: string): void {
+    if (!(qty > 0)) return;
     const key = `${category}|${name}|${spec}|${unit ?? ''}`;
     const cur = this.bomMap.get(key);
     if (cur) cur.qty += qty;

@@ -179,6 +179,16 @@ function motorRpm(c: Config): number {
   return c.motor.rpm ?? 10000;
 }
 
+/** Skid/tank steering needs a two-channel driver with throttle/steer mixing. */
+function addMixingDriver(ctx: Ctx, motors: number, note: string): void {
+  if (ctx.cfg.boards.some((b) => b.role === 'driver' || b.role === 'esc')) {
+    ctx.warn('info', `Смешение газа и руля по бортам делает контроллер (${ctx.cfg.boards.find((b) => b.role === 'mcu')?.name ?? 'приёмник с микшированием'}): ${note.toLowerCase()}`);
+    return;
+  }
+  ctx.buy('electronics', 'Двухканальный регулятор с микшированием', `${motors} мотора, каналы лево/право`, 1, undefined, note);
+  ctx.warn('info', 'В списке плат нет драйвера моторов — в спецификацию добавлен двухканальный регулятор; добавьте плату, чтобы под неё была площадка');
+}
+
 /** Gaps of [lo, hi] not covered by any busy interval. */
 function freeIntervals(lo: number, hi: number, busy: [number, number][]): [number, number][] {
   const out: [number, number][] = [];
@@ -365,7 +375,7 @@ function buildBuggy(ctx: Ctx): void {
   const dlId = printPart(ctx, `link-${Math.round(dl.len)}`, `Тяга серво ${Math.round(dl.len)} мм`, 'steering', link(Math.max(6, dl.len), { eyeR: 3.5, hole: 2.2, t: 3 }), { finish: 'accent' });
   ctx.place(dlId, T().move(0, 0, -1.5).then(dl.tf), [0, 0, 1]);
   ctx.screw(2, 8, 2, 'тяга серво');
-  ctx.dim('Угол Аккермана', [frontX, kp, R + 12], [tipL[0], tipL[1], R + 12]);
+  ctx.dim('Рычаг кулака', [frontX, kp, R + 12], [tipL[0], tipL[1], R + 12]);
 
   // ---- payload between motor zone and servo zone
   const servoZone0 = servoX - sv.flangeL / 2 - 10;
@@ -848,7 +858,7 @@ function buildTank(ctx: Ctx): void {
   ctx.buy('material', c.tracks.pinD <= 1.8 ? 'Филамент как пальцы траков' : 'Пруток стальной (пальцы траков)', `Ø${tr.pinD}×${tr.width + 2} мм`, linksTotal);
   ctx.buy('hardware', 'Винт-ось катка', `M3×${tr.width + sideT + 6}`, 2 * (n + 1));
   ctx.nut(3, 2 * (n + 1));
-  ctx.buy('electronics', 'Двухканальный драйвер/регулятор (танковое смешение)', 'mix: канал газа ± канал руля', 1, undefined, 'Повороты разностью скоростей или реверсом бортов');
+  addMixingDriver(ctx, 2, 'Повороты разностью скоростей или реверсом бортов');
   ctx.stats.trackLinks = linksTotal;
   // payload
   addPayload(ctx, s, rearX + (c.motor.kind === 'tt' ? 30 : 40), frontX - 10, zTop, W - 8);
@@ -957,7 +967,7 @@ function buildSkid(ctx: Ctx): void {
   const nMotors = (per === 2 ? 4 : 2);
   if (tt) ctx.buy('electronics', 'Мотор', motorSpecLine(c), nMotors);
   addWheels(ctx, xs, tt ? { dBore: { d: m.shaftD, flat: 3.7 } } : {});
-  ctx.buy('electronics', 'Драйвер моторов / регулятор с микшированием', `${nMotors} мотора, 2 канала (лево/право)`, 1, undefined, 'Моторы одного борта параллельно');
+  addMixingDriver(ctx, nMotors, nMotors > 2 ? 'Моторы одного борта параллельно' : 'Повороты разностью скоростей бортов');
   let px0 = zone0 + 4;
   let px1 = zone1 - 4;
   let pW = W - 8;
@@ -998,10 +1008,14 @@ export function buildAssembly(cfg: Config): Assembly {
   // stats
   const R = cfg.type === 'tank' ? sprocketPitchR(cfg.tracks.sprocketTeeth, cfg.tracks.pitch) + cfg.tracks.linkThickness : cfg.wheels.d / 2;
   const rpm = motorRpm(cfg);
-  ctx.stats.topSpeedKmh = Math.round(((rpm / Math.max(ctx.stats.gearRatio, 0.01)) * 2 * Math.PI * R * 60) / 1e6 * 10) / 10;
+  // typical load takes ~20 % off the no-load rpm
+  // gear motors list rpm at the gearbox output; others at the motor shaft
+  const wheelRpm = cfg.motor.gearbox ? rpm : rpm / Math.max(ctx.stats.gearRatio, 0.01);
+  ctx.stats.topSpeedKmh = Math.round(((0.8 * wheelRpm) * 2 * Math.PI * R * 60) / 1e6 * 10) / 10;
   if (cfg.steering.kind === 'servo') ctx.stats.turnRadius = Math.round(cfg.body.wheelbase / Math.tan((cfg.steering.maxAngle * Math.PI) / 180) + cfg.body.track / 2);
   const W = cfg.type === 'tank' ? cfg.body.track + cfg.tracks.width : cfg.body.track + cfg.wheels.w;
   const L = Math.max(cfg.body.length + (cfg.body.bumpers ? 30 : 0), cfg.body.wheelbase + (cfg.type === 'tank' ? 2 * R : cfg.wheels.d));
+  // height needs the meshes: the worker replaces this with the measured box
   ctx.stats.overall = [Math.round(L), Math.round(W), 0];
   ctx.buy('material', `Филамент ${cfg.print.material}`, 'см. объём деталей', 1, 'катушка');
   return { parts: [...ctx.parts.values()], instances: ctx.instances, bom: ctx.bom, warnings: ctx.warnings, dims: ctx.dims, stats: ctx.stats };

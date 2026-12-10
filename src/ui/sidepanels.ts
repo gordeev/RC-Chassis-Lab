@@ -1,0 +1,200 @@
+import type { BomItem, PartGroup, Warning } from '../assembly/types';
+import type { Config } from '../model/config';
+import type { PartMeta } from '../worker/protocol';
+import { fill, h, svgEl } from './dom';
+import { icon } from './icons';
+
+export interface BuildView {
+  parts: PartMeta[];
+  counts: Map<string, number>;
+  bom: BomItem[];
+  warnings: Warning[];
+  stats: { overall: [number, number, number]; gearRatio: number; topSpeedKmh?: number; turnRadius?: number; trackLinks?: number };
+}
+
+const GROUP_TITLE: Record<PartGroup, string> = {
+  chassis: 'Шасси',
+  drive: 'Трансмиссия',
+  steering: 'Рулевое',
+  suspension: 'Подвеска',
+  wheels: 'Колёса и гусеницы',
+  mounts: 'Крепления',
+  electronics: 'Электроника',
+  hardware: 'Крепёж',
+};
+const CAT_TITLE: Record<BomItem['category'], string> = {
+  printed: 'Печатные детали',
+  electronics: 'Электроника',
+  drivetrain: 'Механика',
+  hardware: 'Крепёж и подшипники',
+  material: 'Расходники',
+};
+const DENSITY: Record<string, number> = { PLA: 1.24, PETG: 1.27, ABS: 1.04, ASA: 1.07, TPU: 1.21 };
+/** Rough slicer factor: walls + 20 % infill end up near half of the solid volume. */
+const FILL = 0.5;
+
+export function filamentGrams(parts: PartMeta[], counts: Map<string, number>): number {
+  let g = 0;
+  for (const p of parts) if (p.role === 'print') g += (p.volume / 1000) * (DENSITY[p.material ?? 'PLA'] ?? 1.2) * FILL * (counts.get(p.id) ?? 1);
+  return g;
+}
+
+const size = (p: PartMeta) => p.max.map((v, i) => Math.round(v - p.min[i])).join('×');
+
+export interface SideHandlers {
+  select(id: string | null): void;
+  hover(id: string | null): void;
+  stl(id: string): void;
+  csv(): void;
+}
+
+export class SidePanels {
+  readonly tabs: Record<'parts' | 'bom' | 'checks', HTMLButtonElement>;
+  private readonly bodies: Record<'parts' | 'bom' | 'checks', HTMLElement>;
+  private rows = new Map<string, HTMLElement>();
+  private selected: string | null = null;
+
+  constructor(host: HTMLElement, private readonly hd: SideHandlers) {
+    const mk = (id: 'parts' | 'bom' | 'checks', label: string) =>
+      h('button', { type: 'button', role: 'tab', class: 'tab', id: `tab-${id}`, 'aria-controls': `pane-${id}`, onclick: () => this.show(id) }, label);
+    this.tabs = { parts: mk('parts', 'Детали'), bom: mk('bom', 'Покупки'), checks: mk('checks', 'Проверки') };
+    this.bodies = {
+      parts: h('div', { class: 'pane', id: 'pane-parts', role: 'tabpanel' }),
+      bom: h('div', { class: 'pane', id: 'pane-bom', role: 'tabpanel' }),
+      checks: h('div', { class: 'pane', id: 'pane-checks', role: 'tabpanel' }),
+    };
+    host.append(h('div', { class: 'tabs', role: 'tablist' }, this.tabs.parts, this.tabs.bom, this.tabs.checks), this.bodies.parts, this.bodies.bom, this.bodies.checks);
+    this.show('parts');
+  }
+
+  show(id: 'parts' | 'bom' | 'checks') {
+    for (const k of Object.keys(this.tabs) as (keyof typeof this.tabs)[]) {
+      this.tabs[k].setAttribute('aria-selected', String(k === id));
+      this.bodies[k].hidden = k !== id;
+    }
+  }
+
+  render(v: BuildView, cfg: Config) {
+    this.renderParts(v, cfg);
+    this.renderBom(v);
+    this.renderChecks(v);
+  }
+
+  private renderParts(v: BuildView, cfg: Config) {
+    this.rows.clear();
+    const printed = v.parts.filter((p) => p.role === 'print');
+    const bought = v.parts.filter((p) => p.role === 'buy');
+    const total = printed.reduce((n, p) => n + (v.counts.get(p.id) ?? 1), 0);
+    const grams = filamentGrams(v.parts, v.counts);
+    const groups = new Map<PartGroup, PartMeta[]>();
+    for (const p of printed) groups.set(p.group, [...(groups.get(p.group) ?? []), p]);
+    const out: HTMLElement[] = [
+      h('p', { class: 'pane-lead' }, `${total} деталей к печати, около ${Math.round(grams)} г ${cfg.print.material}. Стол ${cfg.print.bedX}×${cfg.print.bedY}×${cfg.print.bedZ} мм.`),
+    ];
+    for (const [g, list] of groups) {
+      out.push(h('h3', { class: 'pane-h' }, GROUP_TITLE[g]));
+      for (const p of list) out.push(this.partRow(p, v.counts.get(p.id) ?? 1, true));
+    }
+    if (bought.length) {
+      out.push(h('h3', { class: 'pane-h' }, 'Покупные узлы в сборке'));
+      for (const p of bought) out.push(this.partRow(p, v.counts.get(p.id) ?? 1, false));
+    }
+    this.bodies.parts.replaceChildren(...out);
+    this.highlight(this.selected);
+  }
+
+  private partRow(p: PartMeta, qty: number, printed: boolean): HTMLElement {
+    const row = h('div', { class: `part${printed ? '' : ' part-buy'}${p.fitsBed ? '' : ' part-bad'}`, tabindex: 0, role: 'button', 'data-id': p.id },
+      h('span', { class: 'part-qty' }, `${qty}×`),
+      h('span', { class: 'part-main' },
+        h('span', { class: 'part-name' }, p.name),
+        h('span', { class: 'part-meta' }, printed ? `${size(p)} мм, ${(p.volume / 1000).toFixed(1)} см³${p.material ? `, ${p.material}` : ''}` : p.spec ?? size(p) + ' мм')),
+      !p.fitsBed ? h('span', { class: 'badge badge-warn', title: 'Не помещается на стол' }, 'стол') : null,
+      printed ? h('button', { type: 'button', class: 'btn-ghost btn-small', title: `Скачать STL: ${p.name}`, onclick: (e: Event) => { e.stopPropagation(); this.hd.stl(p.id); } }, 'STL') : null);
+    row.addEventListener('click', () => this.hd.select(this.selected === p.id ? null : p.id));
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        this.hd.select(this.selected === p.id ? null : p.id);
+      }
+    });
+    row.addEventListener('mouseenter', () => this.hd.hover(p.id));
+    row.addEventListener('mouseleave', () => this.hd.hover(null));
+    this.rows.set(p.id, row);
+    return row;
+  }
+
+  highlight(id: string | null) {
+    this.selected = id;
+    for (const [k, r] of this.rows) r.classList.toggle('on', k === id);
+    if (id) this.rows.get(id)?.scrollIntoView({ block: 'nearest' });
+  }
+
+  hoverRow(id: string | null) {
+    for (const [k, r] of this.rows) r.classList.toggle('hover', k === id);
+  }
+
+  private renderBom(v: BuildView) {
+    const cats = new Map<BomItem['category'], BomItem[]>();
+    for (const b of v.bom) if (b.category !== 'printed') cats.set(b.category, [...(cats.get(b.category) ?? []), b]);
+    const out: HTMLElement[] = [
+      h('div', { class: 'pane-actions' },
+        h('p', { class: 'pane-lead' }, 'Что купить для сборки. Печатные детали — на вкладке «Детали».'),
+        h('button', { type: 'button', class: 'btn-ghost btn-small', onclick: () => this.hd.csv() }, svgEl(icon('download')), 'CSV')),
+    ];
+    for (const [cat, items] of cats) {
+      out.push(h('h3', { class: 'pane-h' }, CAT_TITLE[cat]));
+      out.push(h('table', { class: 'bom' }, h('tbody', {}, ...items.map((b) => h('tr', {},
+        h('td', { class: 'bom-qty' }, `${b.qty}${b.unit ? ' ' + b.unit : ''}`),
+        h('td', {}, h('span', { class: 'part-name' }, b.name), h('span', { class: 'part-meta' }, b.spec + (b.note ? `. ${b.note}` : ''))))))));
+    }
+    this.bodies.bom.replaceChildren(...out);
+  }
+
+  private renderChecks(v: BuildView) {
+    const n = v.warnings.filter((w) => w.level !== 'info').length;
+    fill(this.tabs.checks, 'Проверки', n ? h('span', { class: 'tab-count' }, String(n)) : null);
+    const order = { error: 0, warn: 1, info: 2 } as const;
+    const list = [...v.warnings].sort((a, b) => order[a.level] - order[b.level]);
+    this.bodies.checks.replaceChildren(
+      list.length === 0
+        ? h('div', { class: 'empty' }, svgEl(icon('ok'), 'ico ico-ok'), h('p', {}, 'Размеры согласованы: всё помещается, зазоры соблюдены.'))
+        : h('ul', { class: 'checks' }, ...list.map((w) => h('li', { class: `check check-${w.level}` }, svgEl(icon(w.level === 'error' ? 'error' : w.level === 'warn' ? 'warn' : 'info')), h('span', {}, w.msg)))),
+    );
+  }
+}
+
+export function statsStrip(host: HTMLElement, v: BuildView, cfg: Config) {
+  const [L, W, H] = v.stats.overall.map((x) => Math.round(x));
+  const items: [string, string][] = [
+    ['Габарит', `${L}×${W}×${H} мм`],
+    ['Передача', `${v.stats.gearRatio.toFixed(1)} : 1`],
+  ];
+  if (v.stats.topSpeedKmh) items.push(['Скорость', `≈ ${v.stats.topSpeedKmh.toFixed(v.stats.topSpeedKmh < 10 ? 1 : 0)} км/ч`]);
+  if (v.stats.turnRadius) items.push(['Разворот', `R ${Math.round(v.stats.turnRadius)} мм`]);
+  else if (cfg.steering.kind === 'skid') items.push(['Разворот', 'на месте']);
+  if (v.stats.trackLinks) items.push(['Траки', `${v.stats.trackLinks} на борт`]);
+  items.push(['Пластик', `≈ ${Math.round(filamentGrams(v.parts, v.counts))} г`]);
+  host.replaceChildren(...items.map(([k, val]) => h('div', { class: 'stat' }, h('span', { class: 'stat-k' }, k), h('span', { class: 'stat-v' }, val))));
+}
+
+export function partCard(host: HTMLElement, p: PartMeta | undefined, qty: number, onStl: (id: string) => void, onClose: () => void) {
+  if (!p) {
+    host.hidden = true;
+    return;
+  }
+  host.hidden = false;
+  fill(host,
+    h('div', { class: 'card-head' },
+      h('span', { class: `role role-${p.role}` }, p.role === 'print' ? 'Печать' : 'Покупка'),
+      h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Закрыть', onclick: onClose }, svgEl(icon('close')))),
+    h('h4', {}, p.name),
+    h('dl', {},
+      h('dt', {}, 'Количество'), h('dd', {}, `${qty} шт.`),
+      h('dt', {}, 'Габарит'), h('dd', {}, `${size(p)} мм`),
+      p.role === 'print' ? [h('dt', {}, 'Объём'), h('dd', {}, `${(p.volume / 1000).toFixed(1)} см³`), h('dt', {}, 'Материал'), h('dd', {}, p.material ?? '—')] : null,
+      p.spec ? [h('dt', {}, 'Спецификация'), h('dd', {}, p.spec)] : null),
+    p.note ? h('p', { class: 'card-note' }, p.note) : null,
+    p.role === 'print' ? h('button', { type: 'button', class: 'btn btn-small', onclick: () => onStl(p.id) }, svgEl(icon('download')), 'Скачать STL') : null,
+  );
+}
