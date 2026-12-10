@@ -6,8 +6,9 @@
  *  - battery pack / board: centred in XY, bottom at z=0, long side along X
  */
 import type { S3, V3 } from '../cad/csg';
-import { box, cyl, diff, extrude, inter, move, rect, rotate, union, cylX, cylY } from '../cad/csg';
+import { box, cyl, diff, extrude, inter, move, poly, rect, rotate, union, cylX, cylY } from '../cad/csg';
 import { flattedCircle } from '../cad/profiles';
+import { Tf } from '../cad/transform';
 import type { BatterySpec, BoardSpec, MotorSpec, ServoSpec } from '../model/catalog/types';
 import { screwSpec } from '../model/catalog/hardware';
 import { holeZ, screwClear, screwTap, slotZ, zipTieSlots } from './common';
@@ -64,7 +65,7 @@ export function motorOutput(m: MotorSpec): { p: V3; axis: 'z' | 'x'; tip: number
  * along +Y, motor face against the plate at y=0, motor axis height `axisZ`
  * above the base bottom; base spans x ∈ [-baseL/2, baseL/2], y ∈ [-depth, wall].
  */
-export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: number; screw: number; bearingD?: number; bearingB?: number; bearingAt?: [number, number] }): { node: S3; baseHoles: [number, number][] } {
+export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: number; screw: number; bearingD?: number; bearingB?: number; bearingAt?: [number, number] }): { node: S3; toMount: Tf; baseHoles: [number, number][] } {
   const w = o.wall;
   const r = m.d / 2;
   const depth = Math.min(m.len * 0.75, 40);
@@ -113,7 +114,9 @@ export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: 
   ];
   let node = union(face, cradle, base);
   node = diff(node, canCut, canCutTop, ...cuts, ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)), move(zipTieSlots(m.d + 2 * w + 3), 0, -depth / 2, 0));
-  return { node, baseHoles: holes };
+  // printed face plate down: motor and axle loads stay in the plane of the layers,
+  // cradle and base rise from the plate without supports
+  return { node: move(rotate(node, -90, 0, 0), 0, 0, w), toMount: Tf.of().move(0, 0, -w).rot(90, 0, 0), baseHoles: holes };
 }
 
 // ------------------------------------------------------------------ servo
@@ -167,6 +170,35 @@ export function servoMount(s: ServoSpec, o: { tol: number; screw: number; lift: 
     ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)),
   ];
   return { node: diff(union(base, tower(1), tower(-1)), ...cuts), baseHoles: holes };
+}
+
+/**
+ * Shelf that hangs a servo upside down beside a frame rail (chassis-mounted
+ * steering servo). Vehicle frame of the shelf (`toShelf` maps the print node
+ * into it): rail web outer face at y=0 with the shelf growing toward +y, ear
+ * plane z=0 (ears under the shelf, body up through the window), servo on x=0,
+ * centre line `bodyY` from the web. The back plate runs down the web to
+ * z = -drop with two screws at x = ±`holeX`, z = `holeZ`. Printed shelf face
+ * down: the ear seat is the flat first layer, gussets rise without supports.
+ */
+export function servoShelf(s: ServoSpec, o: { tol: number; screw: number; drop: number; holeZ: number }): { node: S3; toShelf: Tf; bodyY: number; holeX: number; L: number; out: number } {
+  const T = 3;
+  const bodyY = T + 0.6 + s.bodyW / 2;
+  const L = s.flangeL + 8;
+  const out = T + 0.6 + s.bodyW + 4;
+  const holeX = L / 2 - 9;
+  const shelf = box(L, out, T, 'x');
+  const plate = move(box(L, T, o.drop + T, 'x'), 0, 0, -o.drop);
+  // gusset profile drawn as (-z, y), extruded along x
+  const gd = Math.min(o.drop, 14);
+  const gusset = (x: number) => move(rotate(extrude(poly([[0, T], [0, out - 2], [gd, T]]), 3), 0, 90, 0), x, 0, 0);
+  const node = diff(
+    union(shelf, plate, gusset(-L / 2), gusset(L / 2 - 3)),
+    move(box(s.bodyL + 2 * o.tol + 1, s.bodyW + 2 * o.tol + 1, 20, true), 0, bodyY, 0),
+    ...earHoles(s).map(([x, y]) => move(screwTap(s.holeD >= 2.4 ? 3 : 2, 12), x, bodyY + y, 0)),
+    ...[-holeX, holeX].map((x) => move(cylY(screwSpec(o.screw).clearance / 2 + o.tol / 2, 20, { center: true }), x, 0, o.holeZ)),
+  );
+  return { node: move(rotate(node, 180, 0, 0), 0, 0, T), toShelf: Tf.of().move(0, 0, -T).rot(180, 0, 0), bodyY, holeX, L, out };
 }
 
 // ------------------------------------------------------------------ battery

@@ -71,7 +71,7 @@ export const PRESETS: Preset[] = [
     patch: () => ({
       name: 'Краулер 4×4',
       type: 'crawler',
-      body: { frame: 'ladder', wheelbase: 250, track: 180, clearance: 71, length: 330, width: 64, lightening: 'circles', bumpers: true },
+      body: { frame: 'ladder', wheelbase: 250, track: 180, clearance: 71, length: 380, width: 76, lightening: 'circles', bumpers: true },
       drive: { layout: 'awd', axle: 'spool', transfer: 'shaft', module: 0.8, pinion: 11, spur: 54, ring: 32, ringPinion: 9, axleD: 5 },
       suspension: { kind: 'leaf', travel: 25, leaves: 4, leafWidth: 10, leafThickness: 1.4 },
       wheels: { d: 108, w: 42, rim: 'beadlock', tread: 'crawler', rimRatio: 0.52, hub: 'hex12' },

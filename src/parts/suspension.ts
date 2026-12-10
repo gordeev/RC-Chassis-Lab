@@ -40,13 +40,38 @@ export function leafSpring(o: { L: number; arch: number; leaves: number; t: numb
 }
 
 /** Spring hanger bracket bolted to a frame rail web; eye pin at height `drop` below the bolt line. Vehicle orientation: plate in XZ, base against y=0. */
-export function springHanger(o: { drop: number; w: number; m: number; tol: number }): S3 {
-  const plate = move(box(16, 3, o.drop + 12, 'x'), 0, 0, -o.drop - 6);
-  const lugs = [0, o.w + 3.4].map((y) => move(union(box(12, 3, 10, 'x'), cylY(6, 3)), 0, y + 3, -o.drop));
+export function springHanger(o: { drop: number; w: number; m: number; tol: number; boltY: number }): S3 {
+  // Vehicle frame: plate top at z=0 against the underside of the bottom rail
+  // flange, eye bolt along Y at z = -drop, lugs straddle a spring eye `w` wide
+  // centred on y=0, two screws up through the flange at y = boltY. Caller
+  // prints it plate down (rotate 180° about X): the lugs rise as walls and the
+  // spring load presses them into the plate.
+  const lugY = o.w / 2 + 0.2;
+  const half = lugY + 3;
+  const plate = box(16, 2 * half, 3, 'xy');
+  const lug = (sy: number) => move(union(move(box(12, 3, o.drop, 'x'), 0, 0, -o.drop), move(cylY(5, 3), 0, 0, -o.drop)), 0, sy > 0 ? lugY : -lugY - 3, 0);
   return diff(
-    union(plate, move(box(12, o.w + 9.4, 4, 'x'), 0, 0, -o.drop + 4), ...lugs.map((l, i) => move(l, 0, i === 0 ? -3 : 0, 0))),
+    union(move(plate, 0, 0, -3), lug(1), lug(-1)),
     move(cylY(1.7 + o.tol / 2, 100, { center: true }), 0, 0, -o.drop),
-    move(cylY((3.4 + o.tol) / 2, 20, { center: true }), 0, 0, 0),
+    ...[-4.5, 4.5].map((x) => move(holeZ(3.4 + o.tol, 20), x, o.boltY, 0)),
+  );
+}
+
+/**
+ * Flat bracket bolted to the outer face of a frame rail web: plate in XZ,
+ * y ∈ [0, t], from z = bottom to top, a tapped pin hole along Y at pinZ (shock
+ * eye) and two screws to the web at (±boltDX, boltZ). Prints lying flat:
+ * the shock load runs along the layers.
+ */
+export function railBracket(o: { bottom: number; top: number; w: number; t: number; pinZ: number; boltZ: number; boltDX: number; m: number; tol: number; boss?: number }): S3 {
+  const h = o.top - o.bottom;
+  const plate = move(box(o.w, o.t, h, 'x'), 0, 0, o.bottom);
+  // the pin boss reaches out to the shock eye (spacer printed in)
+  const boss = move(cylY(5, Math.max(o.t, o.boss ?? 0)), 0, 0, o.pinZ);
+  return diff(
+    union(plate, boss),
+    move(cylY(1.25, 40, { center: true }), 0, 0, o.pinZ),
+    ...[-o.boltDX, o.boltDX].map((x) => move(cylY((3.4 + o.tol) / 2, 40, { center: true }), x, 0, o.boltZ)),
   );
 }
 

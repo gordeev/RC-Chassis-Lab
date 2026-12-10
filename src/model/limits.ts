@@ -93,6 +93,16 @@ export function paramLimits(c: Config): Record<string, Limit> {
     if (shaftAxle) {
       const ringR = (c.drive.module * (c.drive.ring + 2)) / 2;
       setMin('wheels.d', 2 * (ringR + 10), 'Коронная шестерня моста цепляет землю');
+      // 8. The centre transmission sits on the tray between the bottom rail flanges
+      //    (inner gap = width - 17); its case is as wide as the spur + 6.
+      const m = c.drive.module;
+      setMax('drive.spur', Math.floor((c.body.width - 23) / m - 2), `Редуктор с такой шестернёй шире рамы ${mm(c.body.width)} мм между полками лонжеронов`);
+      setMin('body.width', Math.ceil(Math.max(m * (c.drive.spur + 2), c.motor.d, 26 - 6) + 23), `Редуктор (шестерня ${c.drive.spur}T m${m}, мотор Ø${mm(c.motor.d)}) не встаёт между лонжеронами`);
+      // 9. Leaf springs need overhang past each axle for the rear hanger.
+      if (c.suspension.kind === 'leaf') {
+        setMin('body.length', c.body.wheelbase + 80, `Рессорам нужен свес рамы ≥ 40 мм за каждым мостом`);
+        setMax('body.wheelbase', c.body.length - 80, `Рессорам нужен свес рамы ≥ 40 мм за каждым мостом`);
+      }
     }
   }
 

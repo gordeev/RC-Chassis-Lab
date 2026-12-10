@@ -3,7 +3,8 @@
  * differential, center transmission, driveshafts.
  */
 import type { S3 } from '../cad/csg';
-import { box, cyl, cylX, cylY, diff, extrude, inter, move, rect, rotate, sphere, union, scale } from '../cad/csg';
+import { box, cyl, cylX, cylY, diff, extrude, inter, move, poly, rect, rotate, sphere, union, scale } from '../cad/csg';
+import { Tf } from '../cad/transform';
 import { gearOuterR, gearPitchR, involuteGear } from '../cad/profiles';
 import { screwSpec } from '../model/catalog/hardware';
 import type { BearingSpec } from '../model/catalog/types';
@@ -42,31 +43,49 @@ export function spurGear(o: { m: number; z: number; width: number; bore: number;
 /** Straight bevel gear approximation (conical extrusion of an involute profile). Axis Z, base z=0, big end at z=0. */
 export function bevelGear(o: { m: number; z: number; face: number; bore: number; coneTop: number; hubLen?: number }): S3 {
   const g = extrude(involuteGear(o.m, o.z, { backlash: 0.1 }), o.face, { top: o.coneTop });
-  const back = o.hubLen ? move(cyl(Math.max(o.bore + 4, gearOuterR(o.m, o.z) * 0.45), o.hubLen), 0, 0, -o.hubLen) : undefined;
+  const back = o.hubLen ? move(cyl(Math.max(o.bore / 2 + 2, gearOuterR(o.m, o.z) * 0.45), o.hubLen), 0, 0, -o.hubLen) : undefined;
   return diff(back ? union(g, back) : g, holeZ(o.bore, 400));
 }
 
 /** Pillow block: base flange + upright carrying a bearing, axle along Y at height h. Base on z=0. */
-export function bearingBlock(b: BearingSpec, o: { h: number; tol: number; screw: number; span?: number }): { node: S3; holes: [number, number][] } {
-  const t = b.B + 3;
+/**
+ * Pillow block for a shaft bearing, drawn as a side profile (base + upright +
+ * gussets) extruded along the shaft. It prints lying on that profile: the
+ * axle load runs along the layers, the bearing seat prints as a round vertical
+ * hole and nothing needs supports. `node` is in print orientation; `toBlock`
+ * maps it to the block frame (base on z=0, shaft along Y at height h, seat on
+ * the +Y face); `holes` are the base screw positions in that frame.
+ */
+export function bearingBlock(b: BearingSpec, o: { h: number; tol: number; screw: number; span?: number }): { node: S3; toBlock: Tf; holes: [number, number][]; t: number } {
+  const sc = screwSpec(o.screw);
+  const t = Math.max(b.B + 3, sc.headD + 3);
   const ro = b.D / 2 + 3;
-  const span = o.span ?? Math.max(ro * 2 + screwSpec(o.screw).headD + 4, 24);
-  const baseT = 3.2;
-  const upright = union(move(box(ro * 2, t, o.h, 'xy'), 0, 0, 0), move(cylY(ro, t, { center: true }), 0, 0, o.h));
-  const base = extrude(rect(span + 10, t + 4, 2), baseT);
+  const span = o.span ?? Math.max(ro * 2 + sc.headD + 4, 24);
+  const baseT = 4;
+  const g = Math.min(6, Math.max(2, o.h - ro - baseT)); // gusset size
+  const half = span / 2 + sc.headD / 2 + 2.5;
+  const profile = poly([
+    [-half, 0], [half, 0], [half, baseT], [ro + g, baseT], [ro, baseT + g], [ro, o.h],
+    [-ro, o.h], [-ro, baseT + g], [-ro - g, baseT], [-half, baseT],
+  ]);
+  const body = union(extrude(profile, t), move(cyl(ro, t), 0, o.h, 0));
   const holes: [number, number][] = [[-span / 2, 0], [span / 2, 0]];
   const node = diff(
-    union(upright, base),
-    move(cylY((b.D + o.tol) / 2, b.B + 0.3), 0, t / 2 - b.B - 0.29, o.h),
-    move(cylY((b.D - 2.5) / 2, 40, { center: true }), 0, 0, o.h),
-    ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)),
+    body,
+    move(cyl((b.D + o.tol) / 2, b.B + 0.3), 0, o.h, -0.01),
+    move(holeZ(b.D - 2.5, 200), 0, o.h, 0),
+    ...holes.map(([x]) => move(cylY((sc.clearance + o.tol) / 2, 40, { center: true }), x, 0, t / 2)),
   );
-  return { node, holes };
+  return { node, toBlock: Tf.of().rot(90, 0, 0).move(0, t / 2, 0), holes, t };
 }
 
 export function bearingMock(b: BearingSpec): S3 {
   return diff(cyl(b.D / 2, b.B), holeZ(b.d, 50), move(diff(cyl(b.D / 2 - 0.6, 0.4), cyl(b.d / 2 + 0.8, 0.4)), 0, 0, b.B - 0.3));
 }
+
+/** Bought drive joint (U-joint / CVD) for `d` shafts: a ball centred on the origin. */
+export const jointMock = (d: number): S3 => sphere(jointRadius(d));
+export const jointRadius = (d: number): number => d / 2 + 2.5;
 
 /** Steel rod along Z (base z=0). */
 export const rodMock = (d: number, len: number): S3 => cyl(d / 2, len);
@@ -76,15 +95,25 @@ export const rodMock = (d: number, len: number): S3 => cyl(d / 2, len);
 export interface AxleHousingGeom {
   rt: number; // tube outer radius
   rp: number; // pumpkin radius
+  ringR: number; // ring gear outer radius
   half: number; // half length to the end face (C-hub / bearing seat end)
   pinionDir: 1 | -1; // input pinion points +X (rear axle) or -X (front axle)
   pinionLen: number;
+  /** input bevel pinion: outer radius (teeth or hub), gear face centre-side end and hub end, from the axle axis */
+  pin: { r: number; x0: number; x1: number };
 }
 
-export function axleHousingGeom(axleD: number, bearing: BearingSpec, ringOuterR: number, halfLen: number, pinionDir: 1 | -1): AxleHousingGeom {
+/** Bevel pinion position: its outer face (hub side) `at` from the ring axis. */
+export function pinionAt(m: number, ring: number): number {
+  return (m * ring) / 2 * 0.55 + 4;
+}
+
+export function axleHousingGeom(axleD: number, bearing: BearingSpec, ringOuterR: number, halfLen: number, pinionDir: 1 | -1, pinion: { m: number; ring: number; z: number; face: number; hubLen: number; bore: number }): AxleHousingGeom {
   const rt = Math.max(bearing.D / 2 + 2.6, axleD / 2 + 4);
   const rp = Math.max(ringOuterR + 4.5, rt + 6);
-  return { rt, rp, half: halfLen, pinionDir, pinionLen: rp + 8 };
+  const at = pinionAt(pinion.m, pinion.ring);
+  const pin = { r: Math.max(gearOuterR(pinion.m, pinion.z), pinion.bore / 2 + 2, gearOuterR(pinion.m, pinion.z) * 0.45), x0: at - pinion.face, x1: at + pinion.hubLen };
+  return { rt, rp, ringR: ringOuterR, half: halfLen, pinionDir, pinionLen: Math.max(rp + 8, pin.x1 + bearing.B + 3), pin };
 }
 
 /**
@@ -92,11 +121,14 @@ export function axleHousingGeom(axleD: number, bearing: BearingSpec, ringOuterR:
  * pinion input along ±X. `steer` adds C-hub tabs at the ends (kingpin along Z).
  * Returns full body; caller splits into halves for printing.
  */
-export function axleHousing(g: AxleHousingGeom, o: { axleD: number; bearing: BearingSpec; tol: number; steer: boolean; kingpinOff: number; mounts: S3[] }): S3 {
+export function axleHousing(g: AxleHousingGeom, o: { axleD: number; bearing: BearingSpec; tol: number; steer: boolean; kingpinOff: number; mounts: S3[]; gap?: number }): S3 {
   const { rt, rp, half } = g;
   const tube = cylY(rt, 2 * half, { center: true });
-  const pumpkin = scale(sphere(rp), 0.85, 1, 1);
-  const pinionHousing = rotate(cyl(rt * 0.9, g.pinionLen, { r2: rt * 0.75 }), 0, 90 * g.pinionDir, 0);
+  // squashed along X, but never tighter than the ring gear plus a wall
+  const sx = Math.min(1, Math.max(0.85, (g.ringR + 3.4) / rp));
+  const pumpkin = scale(sphere(rp), sx, 1, 1);
+  const pr = Math.max(rt * 0.9, g.pin.r + 3);
+  const pinionHousing = rotate(cyl(pr, g.pinionLen, { r2: Math.max(rt * 0.75, o.bearing.D / 2 + 2) }), 0, 90 * g.pinionDir, 0);
   const ends: S3[] = [];
   const cuts: S3[] = [];
   for (const s of [-1, 1]) {
@@ -104,12 +136,16 @@ export function axleHousing(g: AxleHousingGeom, o: { axleD: number; bearing: Bea
       // C-hub: upper/lower tabs that hold the knuckle on a vertical kingpin at y = s*(half + kingpinOff)
       const ky = s * (half + o.kingpinOff);
       const tabH = 4;
-      const gapH = rt * 2 + 2;
+      const gapH = o.gap ?? rt * 2 + 2;
+      // the C: an upright on the tube end carries the upper and lower tabs out to the
+      // kingpin. It stands on the front side only: the steering arm swings behind it.
+      const y0 = s * (half - 6);
+      const ux = rt * 1.1 - 0.5;
+      ends.push(move(box(ux, 6, gapH + 2 * tabH, true), 0.5 + ux / 2, s * (half - 3), 0));
       for (const z of [gapH / 2, -gapH / 2 - tabH]) {
-        ends.push(move(extrude(rect(rt * 2.2, Math.abs(ky - s * (half - rt)) * 2, rt), tabH), 0, s * (half - rt) + (ky - s * (half - rt)) / 2 * 1, z));
+        ends.push(move(extrude(rect(rt * 2.2, Math.abs(ky - y0), rt), tabH), 0, (y0 + ky) / 2, z));
         ends.push(move(cyl(rt * 1.1, tabH), 0, ky, z));
       }
-      ends.push(move(cylY(rt + 1.5, 4, { center: true }), 0, s * (half - 2), 0));
       cuts.push(move(holeZ(screwSpec(3).clearance + o.tol, 200), 0, ky, 0));
     } else {
       ends.push(move(cylY(o.bearing.D / 2 + 2.6, o.bearing.B + 2, { center: true }), 0, s * (half - (o.bearing.B + 2) / 2), 0));
@@ -119,8 +155,10 @@ export function axleHousing(g: AxleHousingGeom, o: { axleD: number; bearing: Bea
   const body = union(tube, pumpkin, pinionHousing, ...ends, ...o.mounts);
   // internal cavities
   cuts.push(cylY(o.axleD / 2 + 0.8, 2 * half + 40, { center: true }));
-  cuts.push(scale(sphere(rp - 2.4), 0.82, 0.92, 1));
+  cuts.push(scale(sphere(rp - 2.4), Math.min(1, Math.max(0.82, (g.ringR + 1) / (rp - 2.4))), 0.92, 1));
   cuts.push(rotate(cyl(o.bearing.D / 2 - 1, g.pinionLen + 2), 0, 90 * g.pinionDir, 0));
+  // chamber for the bevel pinion and its hub
+  cuts.push(move(rotate(cyl(g.pin.r + 1, g.pin.x1 - g.pin.x0 + 2), 0, 90 * g.pinionDir, 0), g.pinionDir * (g.pin.x0 - 1), 0, 0));
   cuts.push(move(rotate(cyl((o.bearing.D + o.tol) / 2, o.bearing.B + 0.3), 0, 90 * g.pinionDir, 0), g.pinionDir * (g.pinionLen - o.bearing.B - 0.29), 0, 0));
   // inner bearings at the pumpkin sides
   for (const s of [-1, 1]) cuts.push(move(cylY((o.bearing.D + o.tol) / 2, o.bearing.B + 0.2, { center: true }), 0, s * (rp * 0.92 - 1), 0));
@@ -175,6 +213,24 @@ export function transmissionCase(o: { cd: number; spurR: number; gearW: number; 
   }
   cuts.push(...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, bot)));
   return { node: diff(union(shell, flange), ...cuts), holes, len };
+}
+
+/**
+ * Gear guard under the tray for a spur that hangs below it: a cup open toward
+ * the tray, clamped by the transmission flange screws at x = ±(len/2 + 6).
+ * Vehicle frame: top face (against the tray underside) at z=0. Printed rim
+ * down (`node` is already flipped): the floor bridges the cavity.
+ */
+export function transmissionSump(o: { len: number; inner: number; w: number; depth: number; screw: number; tol: number }): { node: S3; toVehicle: Tf } {
+  const H = o.depth + 2;
+  const cup = move(box(o.inner + 6, o.w, H, 'xy'), 0, 0, -H);
+  const flange = move(box(o.len + 22, o.w, 3, 'xy'), 0, 0, -3);
+  const node = diff(
+    union(cup, flange),
+    move(box(o.inner, o.w - 5, o.depth + 1, 'xy'), 0, 0, -o.depth),
+    ...[-1, 1].map((s) => move(screwClear(o.screw, o.tol, 20), s * (o.len / 2 + 6), 0, -10)),
+  );
+  return { node: rotate(node, 180, 0, 0), toVehicle: Tf.of().rot(180, 0, 0) };
 }
 
 /** Lid for the transmission (top cover over the gears) — simple plate. */
