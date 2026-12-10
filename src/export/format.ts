@@ -39,3 +39,13 @@ export function ident(id: string): string {
   const s = id.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
   return /^[0-9]/.test(s) ? `p_${s}` : s || 'part';
 }
+
+/** Escape text for XML content / attribute values (3MF and other OPC parts). */
+export function xmlEsc(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
