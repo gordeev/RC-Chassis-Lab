@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
 import { buildAssembly } from '../assembly/build';
-import { checkAssembly } from '../assembly/check';
+import { checkAssembly, poseClashes, steerPose } from '../assembly/check';
 import { findRemedies, problemKey } from '../assembly/remedies';
 import { makeCheckOps } from '../cad/checkOps';
 import type { Assembly, Warning } from '../assembly/types';
@@ -97,6 +97,24 @@ function measure(asm: Assembly, meshes: Map<string, MeshData>): void {
 
 let latestBuild = 0;
 let checkEv: ManifoldEvaluator | null = null;
+/** the last build on screen: the steering preview poses it */
+let shown: { seq: number; cfg: Config; asm: Assembly; meshes: Map<string, MeshData> } | null = null;
+
+async function handleSteer(seq: number, build: number, deg: number) {
+  if (!shown || shown.seq !== build) return;
+  const { cfg, asm, meshes } = shown;
+  checkEv ??= await evaluator('preview');
+  const pose = steerPose(asm, deg, { wheelbase: cfg.body.wheelbase, ackermann: cfg.steering.ackermann });
+  const found = Math.abs(deg) < 0.01 ? [] : poseClashes(asm, makeCheckOps(checkEv, asm, meshes), pose);
+  const clashes: ClashPayload[] = [];
+  const transfer: Transferable[] = [];
+  for (const c of found) {
+    if (!c.mesh) continue;
+    clashes.push({ a: c.a, b: c.b, volume: c.volume, positions: c.mesh.positions, indices: c.mesh.indices });
+    transfer.push(c.mesh.positions.buffer, c.mesh.indices.buffer);
+  }
+  post({ type: 'steer', seq, build, deg, pose: [...pose].map(([k, m]) => ({ k, m: [...m] })), clashes }, transfer);
+}
 
 /** Clashes, steering sweep and belly clearance; runs after the preview is on screen. */
 async function runChecks(seq: number, cfg: Config, asm: Assembly, meshes: Map<string, MeshData>) {
@@ -125,6 +143,7 @@ async function handleBuild(seq: number, cfg: Config) {
   }, hashes);
   if (seq !== latestBuild) return; // superseded
   measure(asm, meshes);
+  shown = { seq, cfg, asm, meshes };
   const parts: PartMeta[] = [];
   const payload: MeshPayload[] = [];
   const transfer: Transferable[] = [];
@@ -180,6 +199,7 @@ ctx.onmessage = async (e: MessageEvent<ToWorker>) => {
     if (msg.type === 'build') await handleBuild(msg.seq, msg.cfg);
     else if (msg.type === 'export') await handleExport(msg.seq, msg.cfg, msg);
     else if (msg.type === 'remedies') await handleRemedies(msg.seq, msg.cfg, msg.warning, msg.baseline);
+    else if (msg.type === 'steer') await handleSteer(msg.seq, msg.build, msg.deg);
   } catch (err) {
     post({ type: 'error', seq: msg.seq, message: (err as Error).message ?? String(err) });
   }

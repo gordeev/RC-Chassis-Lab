@@ -16,6 +16,14 @@ export async function runChecks(cfg: Config): Promise<{ asm: Assembly; res: Chec
   return { asm, res, meshes };
 }
 
+/** Preview meshes of every part, with the shared test evaluator. */
+export async function evalForTests(asm: Assembly): Promise<{ ev: ManifoldEvaluator; meshes: Map<string, MeshData> }> {
+  ev ??= new ManifoldEvaluator(await loadManifold());
+  const meshes = new Map<string, MeshData>();
+  for (const p of asm.parts) meshes.set(p.id, ev.toMesh(p.node));
+  return { ev, meshes };
+}
+
 export function describe(asm: Assembly, res: CheckResult): string {
   const name = new Map(asm.parts.map((p) => [p.id, p.id]));
   const pairs = new Map<string, number>();

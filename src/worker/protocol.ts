@@ -42,7 +42,15 @@ export type ToWorker =
   | { type: 'build'; seq: number; cfg: Config }
   | { type: 'export'; seq: number; cfg: Config; what: ExportKind; partId?: string }
   /** search single-setting fixes for `warning` (runs in its own worker: terminate it to cancel) */
-  | { type: 'remedies'; seq: number; cfg: Config; warning: Warning; baseline: Warning[] };
+  | { type: 'remedies'; seq: number; cfg: Config; warning: Warning; baseline: Warning[] }
+  /** steering preview of build `build`: inner wheel at `deg` (+ = left) */
+  | { type: 'steer'; seq: number; build: number; deg: number };
+
+/** Extra transform per moving instance (index into asm.instances), column-major 4×4. */
+export interface PoseEntry {
+  k: number;
+  m: number[];
+}
 
 export type FromWorker =
   | { type: 'ready' }
@@ -53,4 +61,5 @@ export type FromWorker =
   | { type: 'remedy'; seq: number; key: string; remedy: Remedy }
   | { type: 'remedy-progress'; seq: number; key: string; probes: number }
   | { type: 'remedies-done'; seq: number; key: string; probes: number }
+  | { type: 'steer'; seq: number; build: number; deg: number; pose: PoseEntry[]; clashes: ClashPayload[] }
   | { type: 'error'; seq: number; message: string };

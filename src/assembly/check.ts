@@ -83,6 +83,74 @@ export function rotationAbout(p: V3, axis: V3, deg: number): Mat4 {
   return mul(translation(p[0], p[1], p[2]), mul(r, translation(-p[0], -p[1], -p[2])));
 }
 
+/**
+ * Steered wheel angle on one side for the inner-wheel lock `deg` (+ = left turn): with Ackermann the
+ * outer wheel turns less, both aimed at one point on the rear axle line.
+ */
+export function wheelAngle(deg: number, side: 1 | -1, kp: number, o: { wheelbase: number; ackermann: boolean }): number {
+  if (!o.ackermann || Math.abs(deg) < 0.01) return deg;
+  const inner = Math.sign(deg) === side;
+  if (inner) return deg;
+  const t = Math.tan((Math.abs(deg) * Math.PI) / 180);
+  const rc = o.wheelbase / t + kp; // turn centre to the car centre line
+  return (Math.sign(deg) * Math.atan(o.wheelbase / (rc + kp)) * 180) / Math.PI;
+}
+
+/**
+ * Steering preview pose: the extra transform of every instance that moves when the inner wheel locks
+ * `deg` (+ = left). Knuckles, stubs and wheels turn about their kingpins; the linkage (tie rod, links,
+ * horn) moves with the mean displacement of the arm tips (an approximation: enough to see it follow).
+ */
+export function steerPose(asm: Assembly, deg: number, o: { wheelbase: number; ackermann: boolean }): Map<number, Mat4> {
+  const out = new Map<number, Mat4>();
+  const disp: V3[] = [];
+  for (const g of asm.steer) {
+    const side = g.pivot[1] >= 0 ? 1 : -1;
+    const rot = rotationAbout(g.pivot, g.axis, wheelAngle(deg, side, Math.abs(g.pivot[1]), o));
+    for (const k of g.members) out.set(k, rot);
+    if (g.tip) {
+      const p = apply(rot, g.tip);
+      disp.push([p[0] - g.tip[0], p[1] - g.tip[1], p[2] - g.tip[2]]);
+    }
+  }
+  if (disp.length) {
+    const d = [0, 1, 2].map((i) => disp.reduce((s, v) => s + v[i], 0) / disp.length);
+    const tr = translation(d[0], d[1], d[2]);
+    const linkage = new Set(asm.linkage);
+    asm.instances.forEach((inst, k) => {
+      if (linkage.has(inst.part) && !out.has(k)) out.set(k, tr);
+    });
+  }
+  return out;
+}
+
+/** Clashes of the turned wheel ends (steer members, as in the sweep) with the parts that stay put, at a pose. */
+export function poseClashes(asm: Assembly, ops: CheckOps, pose: Map<number, Mat4>, withMeshes = true): Clash[] {
+  const allowed = new Set(asm.allow.flatMap(([a, b]) => [`${a}|${b}`, `${b}|${a}`]));
+  const moving = new Set(asm.steer.flatMap((g) => g.members));
+  const linkage = new Set(asm.linkage);
+  const infos = asm.instances.map((i) => ops.shape(i.part));
+  const statics = asm.instances.map((_, k) => k).filter((k) => !pose.has(k) && infos[k] && !linkage.has(asm.instances[k].part));
+  const staticBox = new Map(statics.map((k) => [k, worldBox(infos[k]!, asm.instances[k].m)]));
+  const out: Clash[] = [];
+  for (const k of moving) {
+    const info = infos[k];
+    const rot = pose.get(k);
+    if (!info || !rot) continue;
+    const m = mul(rot, asm.instances[k].m);
+    const bk = worldBox(info, m);
+    for (const s of statics) {
+      if (!overlaps(bk, staticBox.get(s)!)) continue;
+      const a = asm.instances[k].part;
+      const b = asm.instances[s].part;
+      if (allowed.has(`${a}|${b}`)) continue;
+      const r = ops.intersect(a, m, b, asm.instances[s].m, withMeshes);
+      if (r.volume >= CLASH_MIN_VOLUME) out.push({ a, b, ia: k, ib: s, volume: r.volume, mesh: r.mesh });
+    }
+  }
+  return out.sort((p, q) => q.volume - p.volume);
+}
+
 export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: number; maxAngle: number | null; withMeshes?: boolean }): CheckResult {
   const names = new Map(asm.parts.map((p) => [p.id, p.name]));
   const group = new Map(asm.parts.map((p) => [p.id, p.group]));

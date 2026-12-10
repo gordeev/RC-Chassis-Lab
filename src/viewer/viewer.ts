@@ -34,6 +34,8 @@ export class Viewer {
   private readonly clashGroup = new THREE.Group();
   private clashMat = new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.85, depthTest: false });
   private clashParts = new Set<string>();
+  private instList: Instance[] = [];
+  private pose = new Map<Instance, THREE.Matrix4>();
   private parts = new Map<string, PartView>();
   private mats = new Map<string, THREE.MeshPhysicalMaterial>();
   private edgeMat = new THREE.LineBasicMaterial({ color: 0x0b0d10, transparent: true, opacity: 0.35 });
@@ -170,7 +172,15 @@ export class Viewer {
   }
 
   /** Replace the scene content. Geometry is reused for unchanged parts (same id + same CSG hash). */
+  /** Steering preview: extra transforms by instance index (cleared by every new assembly). */
+  setPose(pose: { k: number; m: number[] }[] | null) {
+    this.pose = new Map((pose ?? []).filter((p) => this.instList[p.k]).map((p) => [this.instList[p.k], new THREE.Matrix4().fromArray(p.m)]));
+    this.applyTransforms();
+  }
+
   setAssembly(parts: PartMeta[], meshes: MeshPayload[], instances: Instance[], dims: Dimension[]) {
+    this.instList = instances;
+    this.pose = new Map();
     const byId = new Map(meshes.map((m) => [m.id, m]));
     const inst = new Map<string, Instance[]>();
     for (const i of instances) {
@@ -258,6 +268,8 @@ export class Viewer {
 
   private instMatrix(i: Instance): THREE.Matrix4 {
     const m = new THREE.Matrix4().fromArray(i.m);
+    const p = this.pose.get(i);
+    if (p) m.premultiply(p);
     if (this.opts.explode > 0 && i.explode) {
       const k = this.opts.explode * this.explodeScale;
       m.premultiply(new THREE.Matrix4().makeTranslation(i.explode[0] * k, i.explode[1] * k, i.explode[2] * k));

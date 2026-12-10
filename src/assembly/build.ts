@@ -615,8 +615,8 @@ function buildBuggy(ctx: Ctx): void {
   const stubId = buyPart(ctx, 'stub-axle', `Полуось Ø${c.drive.axleD}`, 'steering', rodMock(c.drive.axleD, stubL), 'steel');
   const sli = ctx.place(stubId, T().rot(-90, 0, 0).move(frontX, kp + stub0, R));
   const sri = ctx.place(stubId, T().rot(90, 0, 0).move(frontX, -kp - stub0, R));
-  ctx.steer.push({ label: 'левое', pivot: [frontX, kp, R], axis: [0, 0, 1], members: [kli, sli], wheelAt: { x: frontX, side: 1 } });
-  ctx.steer.push({ label: 'правое', pivot: [frontX, -kp, R], axis: [0, 0, 1], members: [kri, sri], wheelAt: { x: frontX, side: -1 } });
+  ctx.steer.push({ label: 'левое', pivot: [frontX, kp, R], axis: [0, 0, 1], members: [kli, sli], wheelAt: { x: frontX, side: 1 }, tip: [frontX + arm[0], kp + arm[1], tieZ] });
+  ctx.steer.push({ label: 'правое', pivot: [frontX, -kp, R], axis: [0, 0, 1], members: [kri, sri], wheelAt: { x: frontX, side: -1 }, tip: [frontX + arm[0], -kp - arm[1], tieZ] });
   ctx.buy('drivetrain', 'Пруток стальной (полуоси)', `Ø${c.drive.axleD}×${Math.ceil(stubL)} мм`, 2);
   const tipX = frontX + arm[0];
   ctx.dim('Рычаг кулака', [frontX, kp, R + 12], [tipX, kp + arm[1], R + 12]);
@@ -1449,8 +1449,9 @@ function addSolidSteering(ctx: Ctx, o: { ax: number; R: number; kp: number; rt: 
   const krId = printPart(ctx, 'knuckle-r', 'Поворотный кулак правый', 'steering', kpr.node, { note: 'Печать вверх ногами, рычагом на стол (ось шкворня по Z)' });
   const kli = ctx.place(klId, kpl.toVehicle.then(T().move(ax, kp, R)), [0, 1, 0]);
   const kri = ctx.place(krId, kpr.toVehicle.then(T().move(ax, -kp, R)), [0, -1, 0]);
-  ctx.steer.push({ label: 'левое', pivot: [ax, kp, R], axis: [0, 0, 1], members: [kli], wheelAt: { x: ax, side: 1 } });
-  ctx.steer.push({ label: 'правое', pivot: [ax, -kp, R], axis: [0, 0, 1], members: [kri], wheelAt: { x: ax, side: -1 } });
+  const armTipZ = R + knuckleArm(kg).top;
+  ctx.steer.push({ label: 'левое', pivot: [ax, kp, R], axis: [0, 0, 1], members: [kli], wheelAt: { x: ax, side: 1 }, tip: [ax + arm[0], kp + arm[1], armTipZ] });
+  ctx.steer.push({ label: 'правое', pivot: [ax, -kp, R], axis: [0, 0, 1], members: [kri], wheelAt: { x: ax, side: -1 }, tip: [ax + arm[0], -kp - arm[1], armTipZ] });
   if (o.jointR) {
     ctx.screw(3, 12, 4, 'шкворни: сверху и снизу кулака, шарнир между ними');
     ctx.nut(3, 4);

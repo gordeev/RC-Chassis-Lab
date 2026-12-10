@@ -295,9 +295,14 @@ input[type='color'] { width: 44px; height: 28px; padding: 2px; border: 1px solid
 .toolgroup .sep { width: 1px; align-self: stretch; margin: 4px 3px; background: var(--line-soft); }
 .explode { display: flex; align-items: center; gap: 8px; padding: 0 8px; color: var(--ink-2); font-size: 13px; }
 .explode input { width: 110px; }
+.toolcol { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+.toolcol > * { pointer-events: auto; }
+.steer input { width: 130px; }
+.steer-val { min-width: 36px; font: 600 13px var(--f-tech); color: var(--ink); font-variant-numeric: tabular-nums; text-align: right; }
 @container (max-width: 1060px) {
   .toolgroup .lbl { display: none; }
   .explode input { width: 80px; }
+  .steer input { width: 90px; }
 }
 @container (max-width: 640px) {
   .tools { flex-direction: column; align-items: flex-start; }

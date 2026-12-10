@@ -103,6 +103,13 @@ const xrayBtn = h('button', { type: 'button', 'aria-pressed': 'false', title: '�
 const printedBtn = h('button', { type: 'button', 'aria-pressed': 'false', title: 'Только печать: скрыть покупные узлы', 'aria-label': 'Только печать' }, svgEl(icon('printer')), h('span', { class: 'lbl' }, 'Только печать'));
 const dimsBtn = h('button', { type: 'button', 'aria-pressed': 'true', title: 'Размерные линии', 'aria-label': 'Размеры' }, svgEl(icon('dims')), h('span', { class: 'lbl' }, 'Размеры'));
 const explode = h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: 0, 'aria-label': 'Разнести детали' });
+// steering preview: turn the wheels (inner wheel angle), parts they touch light up red; red track = beyond the reachable lock
+const steerRange = h('input', { type: 'range', min: -30, max: 30, step: 1, value: 0, 'aria-label': 'Повернуть руль' });
+const steerVal = h('b', { class: 'steer-val' }, '0°');
+const steerPlay = h('button', { type: 'button', 'aria-pressed': 'false', title: 'Покрутить руль влево-вправо', 'aria-label': 'Покрутить руль' }, svgEl(icon('rotate')));
+const steerGroup = h('div', { class: 'toolgroup', role: 'group', 'aria-label': 'Руль' },
+  h('label', { class: 'explode steer', title: 'Повернуть колёса: вправо ← → влево; красным — что они задевают' }, svgEl(icon('steer')), h('span', { class: 'lbl' }, 'Руль'), steerRange, steerVal),
+  steerPlay);
 const tools = h('div', { class: 'tools' },
   h('div', { class: 'toolgroup', role: 'group', 'aria-label': 'Вид' },
     viewBtn('iso', 'Изометрия'), viewBtn('front', 'Спереди'), viewBtn('side', 'Сбоку'), viewBtn('top', 'Сверху'),
@@ -111,6 +118,11 @@ const tools = h('div', { class: 'tools' },
   h('div', { class: 'toolgroup', role: 'group', 'aria-label': 'Отображение' },
     h('label', { class: 'explode', title: 'Разнести детали' }, svgEl(icon('explode')), h('span', { class: 'lbl' }, 'Разнести'), explode),
     h('span', { class: 'sep' }), xrayBtn, printedBtn, dimsBtn));
+// the steering slider sits under the view buttons (the toolbar row has no room for a third group)
+const viewGroup = tools.firstElementChild!;
+const toolcol = h('div', { class: 'toolcol' });
+tools.replaceChild(toolcol, viewGroup);
+toolcol.append(viewGroup, steerGroup);
 stage.append(busy, tools, stats, card, status, empty);
 
 const viewer = new Viewer(stage);
@@ -181,6 +193,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
       resultSeq = m.seq;
       viewer.setAssembly(m.parts, m.meshes, m.asm.instances, m.asm.dims);
       viewer.markClashesStale();
+      steerReset(m.asm.steer.length > 0);
       sidePanels.render(last, cfg);
       flagParams();
       statsStrip(stats, last, cfg);
@@ -193,13 +206,23 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
       } else busy.classList.remove('on');
       break;
     }
+    case 'steer':
+      steerBusy = false;
+      if (m.build !== resultSeq || !last) break;
+      if (steerDeg !== 0) {
+        viewer.setPose(m.pose);
+        viewer.setClashes(m.clashes);
+      }
+      if (m.deg !== steerDeg) requestSteer();
+      break;
     case 'checks': {
       if (m.seq !== resultSeq || !last) break;
       const { type: _t, seq: _s, ...checks } = m;
       void _t;
       void _s;
       last.checks = checks;
-      viewer.setClashes(checks.clashes);
+      if (steerDeg === 0) viewer.setClashes(checks.clashes);
+      steerLimits();
       sidePanels.render(last, cfg);
       flagParams();
       statsStrip(stats, last, cfg);
@@ -265,8 +288,88 @@ function findFix(w: Warning, baseline: Warning[]) {
   fw.postMessage({ type: 'remedies', seq: s, cfg, warning: w, baseline } satisfies ToWorker);
 }
 
+// ------------------------------------------------------------------ steering preview
+
+let steerDeg = 0;
+let steerBusy = false;
+let steerRaf = 0;
+
+function steerPct(v: number): string {
+  const max = +steerRange.max || 1;
+  return `${((v + max) / (2 * max)) * 100}%`;
+}
+
+function steerLimits() {
+  const lim = last?.checks?.steer;
+  const max = +steerRange.max;
+  steerRange.style.setProperty('--lo', lim && lim.right < max - 0.25 ? steerPct(-lim.right) : '0%');
+  steerRange.style.setProperty('--hi', lim && lim.left < max - 0.25 ? steerPct(lim.left) : '100%');
+  steerRange.title = lim ? `Влево до ${lim.left}°, вправо до ${lim.right}°${lim.blockLeft || lim.blockRight ? ' — дальше упирается' : ''}` : '';
+}
+
+function requestSteer() {
+  if (steerBusy || !resultSeq) return;
+  steerBusy = true;
+  worker.postMessage({ type: 'steer', seq: ++seq, build: resultSeq, deg: steerDeg } satisfies ToWorker);
+}
+
+function setSteer(v: number) {
+  steerDeg = v;
+  steerRange.value = String(v);
+  steerRange.style.setProperty('--fill', steerPct(v));
+  steerVal.textContent = `${v > 0 ? '←' : v < 0 ? '→' : ''}${Math.abs(v)}°`;
+  if (v === 0) {
+    viewer.setPose(null);
+    viewer.setClashes(last?.checks?.clashes ?? []);
+  } else requestSteer();
+}
+
+function steerStop() {
+  if (steerRaf) cancelAnimationFrame(steerRaf);
+  steerRaf = 0;
+  pressed(steerPlay, false);
+}
+
+/** New build: the instances changed, start straight; the slider spans ± the configured lock. */
+function steerReset(steered: boolean) {
+  steerStop();
+  steerGroup.hidden = !steered;
+  const max = Math.max(5, cfg.steering.maxAngle);
+  steerRange.min = String(-max);
+  steerRange.max = String(max);
+  steerDeg = 0;
+  steerRange.value = '0';
+  steerRange.style.setProperty('--fill', '50%');
+  steerVal.textContent = '0°';
+  steerLimits();
+}
+
+steerRange.addEventListener('input', () => {
+  steerStop();
+  setSteer(Math.round(+steerRange.value));
+});
+steerPlay.addEventListener('click', () => {
+  if (steerRaf) return steerStop(), setSteer(0);
+  pressed(steerPlay, true);
+  const t0 = performance.now();
+  const max = +steerRange.max;
+  const step = (now: number) => {
+    const u = (now - t0) / 5000;
+    if (u >= 1) {
+      steerStop();
+      setSteer(0);
+      return;
+    }
+    const v = Math.round(Math.sin(u * 2 * Math.PI) * max);
+    if (v !== steerDeg) setSteer(v);
+    steerRaf = requestAnimationFrame(step);
+  };
+  steerRaf = requestAnimationFrame(step);
+});
+
 function build() {
   stopFix();
+  steerStop();
   if (inFlight) {
     pending = true;
     return;

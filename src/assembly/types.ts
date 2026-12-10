@@ -81,6 +81,8 @@ export interface SteerGroup {
   members: number[];
   /** wheel position this group picks up from addWheels */
   wheelAt: { x: number; side: 1 | -1 };
+  /** where the tie rod / link joins the knuckle arm: the steering linkage follows it in the steer preview */
+  tip?: [number, number, number];
 }
 
 export interface Assembly {
