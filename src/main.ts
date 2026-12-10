@@ -59,6 +59,7 @@ const types = h('nav', { class: 'types', 'aria-label': 'Тип шасси' },
 
 const undoBtn = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Отменить', title: 'Отменить (⌘Z)', onclick: () => undo() }, svgEl(icon('undo')));
 const redoBtn = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Повторить', title: 'Повторить (⇧⌘Z)', onclick: () => redo() }, svgEl(icon('redo')));
+const resetBtn = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Сбросить', title: 'Вернуть настройки пресета', onclick: () => resetScene() }, svgEl(icon('reset')));
 const fileInput = h('input', { type: 'file', accept: '.json,application/json', hidden: true });
 fileInput.addEventListener('change', () => openConfigFile());
 
@@ -80,7 +81,7 @@ const menuBtn = h('button', { type: 'button', class: 'btn', 'aria-haspopup': 'me
 const top = h('header', { class: 'top' },
   h('div', { class: 'brand' }, h('b', {}, 'RC Chassis Lab'), h('span', {}, 'Шасси под 3D-печать')),
   types,
-  h('div', { class: 'actions' }, undoBtn, redoBtn,
+  h('div', { class: 'actions' }, undoBtn, redoBtn, resetBtn,
     h('button', { type: 'button', class: 'btn-ghost', onclick: () => share() }, svgEl(icon('share')), h('span', { class: 'lbl' }, 'Поделиться')),
     h('div', { class: 'menu-wrap' }, menuBtn, menu), fileInput));
 
@@ -292,6 +293,14 @@ function pickType(id: ChassisType) {
   select(null);
   build();
   persist();
+}
+
+/** Return the current chassis type's preset values (print settings are kept). */
+function resetScene() {
+  pushUndo(cfg);
+  restore(presetConfig(cfg.type, { print: cfg.print }));
+  viewer.requestFit();
+  select(null);
 }
 
 function pushUndo(c: Config) {
