@@ -20,9 +20,9 @@ export interface WheelGeom {
   hubInnerZ: number;
 }
 
-/** Hub bearing: the catalogue choice from `wheels.bearing` when it fits the axle. */
+/** Hub bearing: the catalogue choice (or the typed size) from `wheels.bearing`. */
 export function wheelBearing(c: Config): BearingSpec {
-  return wheelBearingFor(c.wheels.bearing, c.drive.axleD);
+  return wheelBearingFor(c.wheels.bearing, c.drive.axleD, c.wheels.bearingCustom);
 }
 
 export function wheelGeom(c: Config): WheelGeom {

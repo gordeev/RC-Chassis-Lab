@@ -1,4 +1,4 @@
-import type { BearingSpec, ScrewSpec } from './types';
+import type { BearingSpec, CustomBearingSize, ScrewSpec } from './types';
 
 /**
  * Bought hardware catalog: metric fasteners and miniature ball bearings.
@@ -73,9 +73,11 @@ export function bearingForShaft(d: number): BearingSpec {
 
 /**
  * Wheel-hub bearing: the user's catalogue choice `id` when it fits an axle of
- * `axleD`, else the automatic choice for that shaft. `id` "" is "Авто".
+ * `axleD`, else the automatic choice for that shaft. `id` "" is "Авто",
+ * `id` "custom" is the hand-typed size `custom` (id "custom", its own d/D/B).
  */
-export function wheelBearingFor(id: string, axleD: number): BearingSpec {
+export function wheelBearingFor(id: string, axleD: number, custom?: CustomBearingSize): BearingSpec {
+  if (id === 'custom' && custom) return { id: 'custom', d: custom.d, D: custom.D, B: custom.B };
   const b = id === '' ? undefined : BEARINGS_BY_ID.get(id);
   if (b && Math.abs(b.d - axleD) < EPS) return b;
   return bearingForShaft(axleD);

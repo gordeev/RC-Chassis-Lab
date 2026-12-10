@@ -49,6 +49,7 @@ function makeBaseConfig(): Config {
       rimRatio: 0.65,
       hub: 'hex12',
       bearing: '',
+      bearingCustom: { d: 4, D: 9, B: 4 },
     },
     tracks: {
       width: 60,

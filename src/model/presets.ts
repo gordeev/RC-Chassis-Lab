@@ -1,7 +1,7 @@
 import { cloneSpec, getBattery, getBoard, getMotor, getServo, getSpring } from './catalog';
 import type { BoardSpec } from './catalog/types';
 import type { ChassisType, Config, ConfigPatch } from './config';
-import { mergeDeep, normalizeConfig } from './config';
+import { DEFAULT_BEARING_CUSTOM, mergeDeep, normalizeConfig } from './config';
 
 function must<T>(v: T | undefined, what: string): T {
   if (!v) throw new Error(`catalog entry missing: ${what}`);
@@ -20,7 +20,7 @@ export function baseConfig(): Config {
     drive: { layout: 'rwd', axle: 'spool', transfer: 'direct', module: 1, pinion: 10, spur: 48, ring: 30, ringPinion: 10, axleD: 5, motorsPerSide: 1 },
     steering: { kind: 'servo', maxAngle: 30, ackermann: true, servoMount: 'bridge' },
     suspension: { kind: 'rigid', travel: 10, spring: must(getSpring('std-35-med'), 'spring'), leaves: 3, leafWidth: 10, leafThickness: 1.6 },
-    wheels: { d: 80, w: 34, rim: 'spoke5', tread: 'knobby', rimRatio: 0.62, hub: 'hex12', bearing: '' },
+    wheels: { d: 80, w: 34, rim: 'spoke5', tread: 'knobby', rimRatio: 0.62, hub: 'hex12', bearing: '', bearingCustom: { ...DEFAULT_BEARING_CUSTOM } },
     tracks: { width: 36, pitch: 12, sprocketTeeth: 11, roadWheels: 4, roadWheelD: 30, linkThickness: 4, pinD: 1.75 },
     motor: must(getMotor('370'), 'motor'),
     servo: must(getServo('mg996r'), 'servo'),

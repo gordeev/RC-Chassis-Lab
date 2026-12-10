@@ -122,6 +122,13 @@ export interface BearingSpec {
   B: number; // width
 }
 
+/** A hand-typed bearing size (bore x outer x width) for sizes outside the catalogue. */
+export interface CustomBearingSize {
+  d: number; // bore
+  D: number; // outer
+  B: number; // width
+}
+
 export interface ScrewSpec {
   m: number; // nominal, e.g. 3
   clearance: number; // clearance hole diameter for printing

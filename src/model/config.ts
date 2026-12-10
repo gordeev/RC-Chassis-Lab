@@ -1,5 +1,5 @@
 import { bearing } from './catalog/hardware';
-import type { BatterySpec, BoardSpec, MotorSpec, ServoSpec, SpringSpec } from './catalog/types';
+import type { BatterySpec, BoardSpec, CustomBearingSize, MotorSpec, ServoSpec, SpringSpec } from './catalog/types';
 
 /**
  * The whole design. JSON-serialisable; persisted in share links and project
@@ -82,8 +82,10 @@ export interface Config {
     rimRatio: number;
     /** wheel hub interface */
     hub: 'hex12' | 'hex7' | 'bearing';
-    /** hub bearing id from BEARINGS; '' = automatic (bearingForShaft(drive.axleD)) */
+    /** hub bearing id from BEARINGS; '' = automatic (bearingForShaft(drive.axleD)), 'custom' = `bearingCustom` */
     bearing: string;
+    /** hand-typed bearing (bore / outer / width) used when `bearing === 'custom'` */
+    bearingCustom: CustomBearingSize;
   };
 
   tracks: {
@@ -161,6 +163,21 @@ export function mergeDeep<T>(base: T, patch: unknown): T {
 
 const clamp = (v: number, lo: number, hi: number) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo);
 
+/** Fallback hand-typed hub bearing size (an MR105-sized bore). */
+export const DEFAULT_BEARING_CUSTOM: CustomBearingSize = { d: 5, D: 10, B: 4 };
+
+/** Hand-typed hub bearing: the default when absent/not numbers, then clamped (D clears the bore). */
+function normalizeBearingCustom(v: unknown): CustomBearingSize {
+  const s = isObj(v) ? v : {};
+  const num = (x: unknown, def: number): number => (typeof x === 'number' && Number.isFinite(x) ? x : def);
+  const d = clamp(num(s.d, DEFAULT_BEARING_CUSTOM.d), 1, 20);
+  return {
+    d,
+    D: clamp(num(s.D, DEFAULT_BEARING_CUSTOM.D), d + 1.5, 60),
+    B: clamp(num(s.B, DEFAULT_BEARING_CUSTOM.B), 1, 20),
+  };
+}
+
 /**
  * Merges `raw` over `base`, clamps ranges and enforces the cross-field rules
  * (tank => dual + skid, awd => shafts, ...). Always returns a valid Config.
@@ -181,6 +198,7 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   w.d = clamp(w.d, 30, 250);
   w.w = clamp(w.w, 8, 120);
   w.rimRatio = clamp(w.rimRatio, 0.4, 0.9);
+  w.bearingCustom = normalizeBearingCustom(w.bearingCustom);
 
   const d = c.drive;
   d.module = clamp(d.module, 0.3, 2);
@@ -205,8 +223,8 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   t.linkThickness = clamp(t.linkThickness, 2, 8);
   t.pinD = clamp(t.pinD, 1, 4);
 
-  // a hand-picked hub bearing must exist and fit the axle, else it is automatic
-  if (typeof w.bearing !== 'string' || bearing(w.bearing)?.d !== d.axleD) w.bearing = '';
+  // a hand-picked hub bearing must exist and fit the axle, else it is automatic; 'custom' is a typed size
+  if (w.bearing !== 'custom' && (typeof w.bearing !== 'string' || bearing(w.bearing)?.d !== d.axleD)) w.bearing = '';
 
   c.steering.maxAngle = clamp(c.steering.maxAngle, 10, 45);
   if (c.steering.servoMount !== 'plate') c.steering.servoMount = 'bridge';

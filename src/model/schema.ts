@@ -71,14 +71,32 @@ export const SECTIONS: Section[] = [
         options: [
           { value: '', label: `Авто (${bearingLabel(bearingForShaft(D))})` },
           ...BEARINGS.filter((b) => b.d === D).map((b) => ({ value: b.id, label: bearingLabel(b) })),
+          { value: 'custom', label: 'Свой размер…' },
         ],
         show: (c: Config) => c.type !== 'tank' && c.wheels.hub === 'bearing' && c.drive.axleD === D,
+      })),
+      // the typed size behind the "Свой размер…" option
+      ...([
+        { path: 'wheels.bearingCustom.d', label: 'Внутр. Ø', min: 1, max: 20 },
+        { path: 'wheels.bearingCustom.D', label: 'Наружн. Ø', min: 3, max: 60 },
+        { path: 'wheels.bearingCustom.B', label: 'Ширина', min: 1, max: 20 },
+      ] as const).map((f) => ({
+        kind: 'number' as const,
+        path: f.path,
+        label: f.label,
+        unit: 'мм' as const,
+        min: f.min,
+        max: f.max,
+        step: 0.1,
+        show: (c: Config) => c.wheels.hub === 'bearing' && c.wheels.bearing === 'custom',
       })),
       {
         kind: 'info',
         text: (c) => {
-          const b = wheelBearingFor(c.wheels.bearing, c.drive.axleD);
-          return `Ступица на 2 подшипниках ${bearingLabel(b)} (внутр. Ø${b.d}, наружн. Ø${b.D}, ширина ${b.B} мм) на колесо; посадка в диск с натягом, снаружи — шайба и стопорное кольцо.`;
+          const b = wheelBearingFor(c.wheels.bearing, c.drive.axleD, c.wheels.bearingCustom);
+          const name = b.id === 'custom' ? `свой ${b.d}×${b.D}×${b.B}` : bearingLabel(b);
+          const smallBore = b.d < c.drive.axleD ? ' — внутренний Ø меньше оси!' : '';
+          return `Ступица на 2 подшипниках ${name} (внутр. Ø${b.d}, наружн. Ø${b.D}, ширина ${b.B} мм) на колесо; посадка в диск с натягом, снаружи — шайба и стопорное кольцо.${smallBore}`;
         },
         show: (c) => c.wheels.hub === 'bearing',
       },

@@ -9,10 +9,16 @@ import { normalizeConfig } from '../src/model/config';
 import { presetConfig } from '../src/model/presets';
 import { SECTIONS, type Field } from '../src/model/schema';
 import { collarMock, collarSize } from '../src/parts/components';
-import { rim, wheelBearing } from '../src/parts/wheels';
+import { rim, wheelBearing, wheelGeom } from '../src/parts/wheels';
+import { decodeConfig, encodeConfig } from '../src/model/share';
 
-/** buggy with another wheel hub / hub bearing */
-function wheelCfg(over: { hub?: Config['wheels']['hub']; bearing?: string; axleD?: number }): Config {
+/** buggy with another wheel hub / hub bearing (catalogue id or a typed size) */
+function wheelCfg(over: {
+  hub?: Config['wheels']['hub'];
+  bearing?: string;
+  axleD?: number;
+  bearingCustom?: Config['wheels']['bearingCustom'];
+}): Config {
   const { axleD, ...wheels } = over;
   return normalizeConfig({ wheels, ...(axleD === undefined ? {} : { drive: { axleD } }) }, presetConfig('buggy'));
 }
@@ -46,6 +52,41 @@ describe('hub bearing choice', () => {
   });
 });
 
+describe('custom hub bearing size', () => {
+  const size = { d: 2, D: 6, B: 3 };
+
+  it('resolves the typed size untouched', () => {
+    expect(wheelBearingFor('custom', 5, size)).toEqual({ id: 'custom', d: 2, D: 6, B: 3 });
+    expect(bearingLabel(wheelBearingFor('custom', 5, size))).toBe('custom 2×6×3');
+    // without a size (old configs) the resolver still falls back to the automatic bearing
+    expect(wheelBearingFor('custom', 5).id).toBe('MR105');
+    expect(wheelBearingFor('MR105', 5, size).id).toBe('MR105');
+  });
+
+  it('drives the hub of the wheel', () => {
+    const c = wheelCfg({ hub: 'bearing', bearing: 'custom', bearingCustom: size });
+    expect(wheelBearing(c)).toEqual({ id: 'custom', d: 2, D: 6, B: 3 });
+    const { Rr, hubR } = wheelGeom(c);
+    expect(hubR).toBe(Math.min(6 / 2 + 2.5, Rr - 4));
+    // the rim really changes with the typed bearing
+    expect(hashNode(rim(c))).not.toBe(hashNode(rim(wheelCfg({ hub: 'bearing' }))));
+  });
+
+  it('is bought by that size', () => {
+    const asm = buildAssembly(wheelCfg({ hub: 'bearing', bearing: 'custom', bearingCustom: size }));
+    expect(asm.warnings.filter((w) => w.level === 'error')).toEqual([]);
+    expect(bomQty(asm, 'Подшипник', 'custom 2×6×3')).toBe(8);
+  });
+
+  it('survives a share round trip', () => {
+    const c = wheelCfg({ hub: 'bearing', bearing: 'custom', bearingCustom: size });
+    const back = decodeConfig(encodeConfig(c), presetConfig('buggy'))!;
+    expect(back.wheels.bearing).toBe('custom');
+    expect(back.wheels.bearingCustom).toEqual(size);
+    expect(wheelBearing(back)).toEqual({ id: 'custom', d: 2, D: 6, B: 3 });
+  });
+});
+
 describe('wheels.bearing normalisation', () => {
   it('keeps a bearing that matches the axle, drops the rest', () => {
     const axle5 = presetConfig('buggy');
@@ -58,6 +99,26 @@ describe('wheels.bearing normalisation', () => {
     expect(normalizeConfig({ wheels: { bearing: '685' } }, axle4).wheels.bearing).toBe('');
     expect(normalizeConfig({ wheels: { bearing: 'nope' } }, axle5).wheels.bearing).toBe('');
     expect(normalizeConfig({ wheels: { bearing: 685 } }, axle5).wheels.bearing).toBe('');
+  });
+
+  it('keeps the custom choice for any axle', () => {
+    const axle5 = presetConfig('buggy');
+    expect(normalizeConfig({ wheels: { bearing: 'custom' } }, axle5).wheels.bearing).toBe('custom');
+    const axle3 = normalizeConfig({ drive: { axleD: 3 }, wheels: { bearing: 'custom' } }, axle5);
+    expect(axle3.wheels.bearing).toBe('custom');
+  });
+
+  it('defaults and clamps the typed bearing size', () => {
+    const base = presetConfig('buggy');
+    expect(base.wheels.bearingCustom).toEqual({ d: 5, D: 10, B: 4 });
+    // a config from before the field (or with junk in it) gets the default
+    expect(normalizeConfig({}, base).wheels.bearingCustom).toEqual({ d: 5, D: 10, B: 4 });
+    expect(normalizeConfig({ wheels: { bearingCustom: 'nope' } }, base).wheels.bearingCustom).toEqual({ d: 5, D: 10, B: 4 });
+    expect(normalizeConfig({ wheels: { bearingCustom: { D: 'x' } } }, base).wheels.bearingCustom).toEqual({ d: 5, D: 10, B: 4 });
+    // the outer race must clear the bore, the width stays printable
+    expect(normalizeConfig({ wheels: { bearingCustom: { d: 5, D: 4, B: 0 } } }, base).wheels.bearingCustom).toEqual({ d: 5, D: 6.5, B: 1 });
+    expect(normalizeConfig({ wheels: { bearingCustom: { d: 0, D: 900, B: 50 } } }, base).wheels.bearingCustom).toEqual({ d: 1, D: 60, B: 20 });
+    expect(normalizeConfig({ wheels: { bearingCustom: { d: 30 } } }, base).wheels.bearingCustom).toEqual({ d: 20, D: 21.5, B: 4 });
   });
 });
 
@@ -142,7 +203,7 @@ describe('wheels.bearing schema', () => {
       const f = selects.find((x) => x.show?.(wheelCfg({ hub: 'bearing', axleD: d })))!;
       expect(f, `axleD ${d}`).toBeDefined();
       expect(f.label).toBe('Подшипник ступицы');
-      expect(f.options.map((o) => o.value)).toEqual(['', ...BEARINGS.filter((b) => b.d === d).map((b) => b.id)]);
+      expect(f.options.map((o) => o.value)).toEqual(['', ...BEARINGS.filter((b) => b.d === d).map((b) => b.id), 'custom']);
       expect(f.options[0].label).toBe(`Авто (${bearingLabel(bearingForShaft(d))})`);
       // hidden for other axles, for hex hubs and for tanks
       expect(f.show?.(wheelCfg({ hub: 'bearing', axleD: d === 3 ? 4 : 3 }))).toBe(false);
@@ -162,5 +223,45 @@ describe('wheels.bearing schema', () => {
     expect(text).toContain('наружн. Ø11');
     expect(text).toContain('стопорное кольцо');
     expect(section.fields.some((f) => f.kind === 'info' && f.show?.(wheelCfg({ hub: 'hex12' })))).toBe(false);
+  });
+
+  it('asks for the three sizes only when "Свой размер…" is picked', () => {
+    const isSize = (f: Field): f is Extract<Field, { kind: 'number' }> => f.kind === 'number' && f.path.startsWith('wheels.bearingCustom.');
+    const fields = section.fields.filter(isSize);
+    expect(fields.map((f) => [f.path, f.label, f.unit, f.min, f.max, f.step])).toEqual([
+      ['wheels.bearingCustom.d', 'Внутр. Ø', 'мм', 1, 20, 0.1],
+      ['wheels.bearingCustom.D', 'Наружн. Ø', 'мм', 3, 60, 0.1],
+      ['wheels.bearingCustom.B', 'Ширина', 'мм', 1, 20, 0.1],
+    ]);
+    const picked = wheelCfg({ hub: 'bearing', bearing: 'custom' });
+    for (const f of fields) {
+      expect(f.show?.(picked), f.path).toBe(true);
+      // hidden for a catalogue/auto bearing, for a hex hub and while the hub selector is off
+      expect(f.show?.(wheelCfg({ hub: 'bearing' })), f.path).toBe(false);
+      expect(f.show?.(wheelCfg({ hub: 'hex12', bearing: 'custom' })), f.path).toBe(false);
+    }
+    // the selectors list it last, whatever the axle
+    for (const d of [3, 4, 5, 6]) {
+      const f = selects.find((x) => x.show?.(wheelCfg({ hub: 'bearing', bearing: 'custom', axleD: d })))!;
+      expect(f.options[f.options.length - 1]).toEqual({ value: 'custom', label: 'Свой размер…' });
+    }
+  });
+
+  it('info line prints the typed size and flags a bore under the axle', () => {
+    const info = section.fields.find((f) => f.kind === 'info' && f.show?.(wheelCfg({ hub: 'bearing' })))!;
+    const text = info.kind === 'info' ? info.text(wheelCfg({ hub: 'bearing', bearing: 'custom', bearingCustom: { d: 2, D: 6, B: 3 } })) : '';
+    expect(text).toContain('свой 2×6×3');
+    expect(text).toContain('внутр. Ø2');
+    expect(text).toContain('наружн. Ø6');
+    expect(text).toContain('ширина 3 мм');
+    expect(text.endsWith(' — внутренний Ø меньше оси!'), text).toBe(true);
+    // a typed bore that fits the axle gets no warning
+    const fit = info.kind === 'info' ? info.text(wheelCfg({ hub: 'bearing', bearing: 'custom', bearingCustom: { d: 5, D: 10, B: 4 } })) : '';
+    expect(fit).toContain('свой 5×10×4');
+    expect(fit).not.toContain('меньше оси');
+    // catalogue bearings keep their label
+    const cat = info.kind === 'info' ? info.text(wheelCfg({ hub: 'bearing', bearing: '685' })) : '';
+    expect(cat).toContain('685 5×11×5');
+    expect(cat).not.toContain('меньше оси');
   });
 });
