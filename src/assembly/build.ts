@@ -15,8 +15,8 @@ import { bumper, chassisPlate, crossMember, frameRail, type Keepout, type MountH
 import {
   batteryHolder, batteryMock, boardMock, collarMock, collarSize, deckPost, electronicsDeck, hornMock, motorMock, motorMount, motorOutput, packBoards, packLayout, servoMock, servoBridge, servoMount, servoShelf,
 } from '../parts/components';
-import { axleHousing, axleHousingGeom, bearingBlock, bevelGear, driveshaft, jointMock, jointRadius, pinionAt, rodMock, splitHalves, spurGear, transmissionCase, transmissionSump, ujBlock, ujHeadLen, ujMiddle, ujShaftYoke, uJoint } from '../parts/drivetrain';
-import { alignX, alignZ, frontBeam, hornExtension, knuckle, knuckleRadius, knuckleStubStart, link, rodEndMock } from '../parts/steering';
+import { axleHousing, axleHousingGeom, bearingBlock, bevelGear, cHubGeom, cHubPlate, cHubPlatePlaces, driveshaft, jointMock, jointRadius, pinionAt, rodMock, splitHalves, spurGear, transmissionCase, transmissionSump, ujBlock, ujHeadLen, ujMiddle, ujShaftYoke, uJoint } from '../parts/drivetrain';
+import { alignX, alignZ, frontBeam, hornExtension, knuckle, knuckleArm, knucklePrint, knuckleRadius, knuckleStubStart, link, rodEndMock } from '../parts/steering';
 import { leafSpring, printedShockBody, railBracket, shockMock, springHanger } from '../parts/suspension';
 import { beltPath, roadWheel, sidePlate, sprocket, sprocketPitchR, trackLink, type Circle2 } from '../parts/tracks';
 import { holeZ } from '../parts/common';
@@ -496,10 +496,12 @@ function buildBuggy(ctx: Ctx): void {
   s.keepouts.push({ x: frontX - beam.barW / 2 + padL / 2, y: 0, w: padL + 4, h: padW + 10 });
   ctx.screw(c.print.screw, t + 8, 4);
   const kl = knuckle(kg, { axleD: c.drive.axleD, tol, kingpinM: 3 });
-  const klId = printPart(ctx, 'knuckle-l', 'Поворотный кулак левый', 'steering', move(kl, 0, 0, gap / 2 - 0.3), { note: 'Печать вертикально (ось шкворня по Z)' });
-  const krId = printPart(ctx, 'knuckle-r', 'Поворотный кулак правый', 'steering', move(mirror(kl, 0, 1, 0), 0, 0, gap / 2 - 0.3));
-  const kli = ctx.place(klId, T().move(0, 0, -(gap / 2 - 0.3)).move(frontX, kp, R), [0, 1, 0]);
-  const kri = ctx.place(krId, T().move(0, 0, -(gap / 2 - 0.3)).move(frontX, -kp, R), [0, -1, 0]);
+  const kpl = knucklePrint(kl, kg);
+  const kpr = knucklePrint(mirror(kl, 0, 1, 0), kg);
+  const klId = printPart(ctx, 'knuckle-l', 'Поворотный кулак левый', 'steering', kpl.node, { note: 'Печать вверх ногами, рычагом на стол (ось шкворня по Z)' });
+  const krId = printPart(ctx, 'knuckle-r', 'Поворотный кулак правый', 'steering', kpr.node, { note: 'Печать вверх ногами, рычагом на стол (ось шкворня по Z)' });
+  const kli = ctx.place(klId, kpl.toVehicle.then(T().move(frontX, kp, R)), [0, 1, 0]);
+  const kri = ctx.place(krId, kpr.toVehicle.then(T().move(frontX, -kp, R)), [0, -1, 0]);
   ctx.screw(3, gap + 2 * tab + 4, 2, 'шкворни');
   ctx.nut(3, 2);
   // stub axles: the stub starts past the kingpin hole (blind bore), so the kingpin screw goes straight through
@@ -699,7 +701,7 @@ function buildSolidAxle(ctx: Ctx): void {
   // the tie rod rides on the knuckle arms just above the tube: the rails and
   // the leaf packs have to pass over it
   const armZ = Math.max(gapF / 2 - 2.5, rt + 2.5);
-  const tieTop = R + armZ + 2 + 4;
+  const tieTop = R + knuckleArm({ gap: gapF, stubLen: 0, arm: [0, 0], armZ }).top + 4;
   // ---- frame height from the suspension
   let frameBottom = c.body.clearance + t; // underside of rails = tray top
   const L = c.body.length;
@@ -771,6 +773,13 @@ function buildSolidAxle(ctx: Ctx): void {
     ctx.screw(3, 2 * rt + 4, 6, 'стяжка моста');
     ctx.nut(3, 6, false);
     ctx.buy('hardware', 'Подшипник', bearingLabel(b), steer ? 3 : 5, undefined, `${label.toLowerCase()}`);
+    if (steer) {
+      // C-hub plates: the same flat part above and below each knuckle
+      const cg = cHubGeom(geo, kingOff, gapF);
+      const plId = printPart(ctx, 'c-hub-plate', 'Пластина C-хаба', 'steering', cHubPlate(cg, { tol }), { finish: 'accent', note: 'Печать плашмя; 4 шт., по две на кулак' });
+      for (const tf of cHubPlatePlaces(cg)) ctx.place(plId, tf.then(T().move(ax, 0, R)), [0, 0, 0.9]);
+      ctx.screw(3, cg.tabH + 6, 8, 'пластины C-хабов к мосту');
+    }
     // ring + pinion inside
     if (driven) {
       const ring = bevelGear({ m: bevelM, z: d.ring, face: bevelFace, bore: d.axleD + tol, coneTop: 0.82, hubLen: 4 });
@@ -1082,11 +1091,12 @@ function addSolidSteering(ctx: Ctx, o: { ax: number; R: number; kp: number; rt: 
   const armZ = Math.max(gap / 2 - 2.5, o.rt + 2.5);
   const kg = { gap, stubLen: Math.max(4, o.wi - kp - 1), arm, armZ };
   const kl = knuckle(kg, { axleD: c.drive.axleD, tol, kingpinM: 3, jointR: o.jointR, ...(o.journal ? { journal: o.journal } : {}) });
-  const lift = gap / 2 - 0.3;
-  const klId = printPart(ctx, 'knuckle-l', 'Поворотный кулак левый', 'steering', move(kl, 0, 0, lift), { note: 'Печать вертикально (ось шкворня по Z)' });
-  const krId = printPart(ctx, 'knuckle-r', 'Поворотный кулак правый', 'steering', move(mirror(kl, 0, 1, 0), 0, 0, lift));
-  const kli = ctx.place(klId, T().move(0, 0, -lift).move(ax, kp, R), [0, 1, 0]);
-  const kri = ctx.place(krId, T().move(0, 0, -lift).move(ax, -kp, R), [0, -1, 0]);
+  const kpl = knucklePrint(kl, kg);
+  const kpr = knucklePrint(mirror(kl, 0, 1, 0), kg);
+  const klId = printPart(ctx, 'knuckle-l', 'Поворотный кулак левый', 'steering', kpl.node, { note: 'Печать вверх ногами, рычагом на стол (ось шкворня по Z)' });
+  const krId = printPart(ctx, 'knuckle-r', 'Поворотный кулак правый', 'steering', kpr.node, { note: 'Печать вверх ногами, рычагом на стол (ось шкворня по Z)' });
+  const kli = ctx.place(klId, kpl.toVehicle.then(T().move(ax, kp, R)), [0, 1, 0]);
+  const kri = ctx.place(krId, kpr.toVehicle.then(T().move(ax, -kp, R)), [0, -1, 0]);
   ctx.steer.push({ label: 'левое', pivot: [ax, kp, R], axis: [0, 0, 1], members: [kli], wheelAt: { x: ax, side: 1 } });
   ctx.steer.push({ label: 'правое', pivot: [ax, -kp, R], axis: [0, 0, 1], members: [kri], wheelAt: { x: ax, side: -1 } });
   if (o.jointR) {
@@ -1096,8 +1106,9 @@ function addSolidSteering(ctx: Ctx, o: { ax: number; R: number; kp: number; rt: 
     ctx.screw(3, gap + 10, 2, 'шкворни');
     ctx.nut(3, 2);
   }
-  const tipL: V3 = [ax + arm[0], kp + arm[1], R + armZ + 2];
-  const tipR: V3 = [ax + arm[0], -kp - arm[1], R + armZ + 2];
+  const armTop = knuckleArm(kg).top;
+  const tipL: V3 = [ax + arm[0], kp + arm[1], R + armTop];
+  const tipR: V3 = [ax + arm[0], -kp - arm[1], R + armTop];
   const tie = alignX(tipR, tipL);
   const lid = c.make.links === 'print'
     ? printPart(ctx, `link-${Math.round(tie.len)}`, `Рулевая тяга ${Math.round(tie.len)} мм`, 'steering', link(tie.len, { eyeR: 4, hole: 3.4, t: 4 }), { finish: 'accent' })

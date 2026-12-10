@@ -5,7 +5,7 @@
 import type { S3 } from '../cad/csg';
 import { box, cyl, cylX, cylY, diff, extrude, inter, move, poly, rect, rotate, sphere, union, scale } from '../cad/csg';
 import { Tf } from '../cad/transform';
-import { gearOuterR, gearPitchR, involuteGear } from '../cad/profiles';
+import { ensureCCW, gearOuterR, gearPitchR, involuteGear } from '../cad/profiles';
 import { screwSpec } from '../model/catalog/hardware';
 import type { BearingSpec } from '../model/catalog/types';
 import { holeZ, screwClear, screwTap, nutTrap, hexPrism } from './common';
@@ -127,6 +127,71 @@ export function axleHousingGeom(axleD: number, bearing: BearingSpec, ringOuterR:
  * pinion input along ±X. `steer` adds C-hub tabs at the ends (kingpin along Z).
  * Returns full body; caller splits into halves for printing.
  */
+/**
+ * C-hub of a steered solid axle, left side (mirror in Y for the right): two flat
+ * plates (`cHubPlate`, the same part four times) above and below the knuckle,
+ * screwed onto a pad on the front of the tube end. The pad is the upright of the
+ * C; the plates print flat, the pad is a plain wall of the housing halves.
+ */
+export interface CHubGeom {
+  ky: number; // kingpin y
+  gapH: number; // between the plates
+  tabH: number; // plate thickness
+  half: number; // tube end
+  padX0: number; // pad / wide part of the plate: in front of the tube, x ∈ [padX0, padX1]
+  padX1: number;
+  padY0: number; // pad inboard end (the pad ends at the tube end)
+  wideY1: number; // the plate's wide part runs this far past the tube end
+  armX: number; // the plate arm to the kingpin: x ∈ [-armX, armX]
+  screws: [number, number][]; // (x, y) of the plate screws, along Z into the pad
+}
+
+export function cHubGeom(g: AxleHousingGeom, kingpinOff: number, gapH: number): CHubGeom {
+  const { rt, half } = g;
+  // the wide part keeps in front of x = 5 (shock eyes and leaf pads sit over the tube centre line)
+  const padX0 = 5.2;
+  const padX1 = rt + 9;
+  return {
+    ky: half + kingpinOff, gapH, tabH: 4, half, padX0, padX1, padY0: half - 4, wideY1: half + 3.5, armX: rt * 1.1,
+    screws: [[padX0 + 2.6, half - 1.8], [padX1 - 2.6, half - 1.8]],
+  };
+}
+
+/** One C-hub plate, flat on the bed as printed (z ∈ [0, tabH]); vehicle XY of the left side. */
+export function cHubPlate(cg: CHubGeom, o: { tol: number }): S3 {
+  const outline = poly(ensureCCW([
+    [cg.padX0, cg.padY0], [cg.padX1, cg.padY0], [cg.padX1, cg.wideY1], [cg.armX, cg.ky], [-cg.armX, cg.ky],
+    [-cg.armX, cg.half + 0.5], [cg.padX0, cg.half + 0.5],
+  ]));
+  return diff(
+    union(extrude(outline, cg.tabH), move(cyl(cg.armX, cg.tabH), 0, cg.ky, 0)),
+    move(holeZ(screwSpec(3).clearance + o.tol, 50), 0, cg.ky, 0),
+    ...cg.screws.map(([x, y]) => move(screwClear(3, o.tol), x, y, cg.tabH)),
+  );
+}
+
+/** Placements of the four plates (vehicle frame, axle centre at the origin). */
+export function cHubPlatePlaces(cg: CHubGeom): Tf[] {
+  const up = cg.gapH / 2;
+  return [
+    Tf.of().move(0, 0, up),
+    Tf.of().move(0, 0, -up - cg.tabH),
+    Tf.of().rot(180, 0, 0).move(0, 0, up + cg.tabH),
+    Tf.of().rot(180, 0, 0).move(0, 0, -up),
+  ];
+}
+
+/**
+ * Bore along Y (or X) with 45° tips up and down: both housing halves print split
+ * face down, so every bore roof rises at 45° in either half.
+ */
+function boreTipped(r: number, len: number, axis: 'y' | 'x' = 'y'): S3 {
+  const tips = inter(rotate(box(2 * r, 2 * r, len, true), 0, 0, 45), box(2 * r, 4 * r, len, true));
+  // built along Z with the tips along local Y ('y': turns to vehicle Z) or local X ('x': turns to vehicle Z)
+  const c = cyl(r, len, { center: true });
+  return axis === 'y' ? rotate(union(c, tips), 90, 0, 0) : rotate(union(c, rotate(tips, 0, 0, 90)), 0, 90, 0);
+}
+
 export function axleHousing(g: AxleHousingGeom, o: { axleD: number; bearing: BearingSpec; tol: number; steer: boolean; kingpinOff: number; mounts: S3[]; gap?: number }): S3 {
   const { rt, rp, half } = g;
   const tube = cylY(rt, 2 * half, { center: true });
@@ -139,35 +204,34 @@ export function axleHousing(g: AxleHousingGeom, o: { axleD: number; bearing: Bea
   const cuts: S3[] = [];
   for (const s of [-1, 1]) {
     if (o.steer) {
-      // C-hub: upper/lower tabs that hold the knuckle on a vertical kingpin at y = s*(half + kingpinOff)
-      const ky = s * (half + o.kingpinOff);
-      const tabH = 4;
-      const gapH = o.gap ?? rt * 2 + 2;
-      // the C: an upright on the tube end carries the upper and lower tabs out to the
-      // kingpin. It stands on the front side only: the steering arm swings behind it.
-      const y0 = s * (half - 6);
-      const ux = rt * 1.1 - 0.5;
-      ends.push(move(box(ux, 6, gapH + 2 * tabH, true), 0.5 + ux / 2, s * (half - 3), 0));
-      for (const z of [gapH / 2, -gapH / 2 - tabH]) {
-        ends.push(move(extrude(rect(rt * 2.2, Math.abs(ky - y0), rt), tabH), 0, (y0 + ky) / 2, z));
-        ends.push(move(cyl(rt * 1.1, tabH), 0, ky, z));
-      }
-      cuts.push(move(holeZ(screwSpec(3).clearance + o.tol, 200), 0, ky, 0));
+      // pad on the front of the tube end (the C's upright): the C-hub plates screw onto its top and bottom
+      const cg = cHubGeom(g, o.kingpinOff, o.gap ?? rt * 2 + 2);
+      // the pad starts inside the tube front so it fuses with it
+      const px0 = Math.min(cg.padX0, rt - 1.5);
+      ends.push(move(box(cg.padX1 - px0, cg.half - cg.padY0, cg.gapH, 'x'), (px0 + cg.padX1) / 2, s > 0 ? cg.padY0 : -cg.half, -cg.gapH / 2));
+      for (const [x, y] of cg.screws) for (const z of [cg.gapH / 2, -cg.gapH / 2]) cuts.push(move(screwTap(3, 14), x, s * y, z));
     } else {
       ends.push(move(cylY(o.bearing.D / 2 + 2.6, o.bearing.B + 2, { center: true }), 0, s * (half - (o.bearing.B + 2) / 2), 0));
-      cuts.push(move(cylY((o.bearing.D + o.tol) / 2, o.bearing.B + 0.2, { center: true }), 0, s * (half - (o.bearing.B + 0.2) / 2 + 0.01), 0));
+      cuts.push(move(boreTipped((o.bearing.D + o.tol) / 2, o.bearing.B + 0.2), 0, s * (half - (o.bearing.B + 0.2) / 2 + 0.01), 0));
     }
   }
   const body = union(tube, pumpkin, pinionHousing, ...ends, ...o.mounts);
   // internal cavities
-  cuts.push(cylY(o.axleD / 2 + 0.8, 2 * half + 40, { center: true }));
-  cuts.push(scale(sphere(rp - 2.4), Math.min(1, Math.max(0.82, (g.ringR + 1) / (rp - 2.4))), 0.92, 1));
-  cuts.push(rotate(cyl(o.bearing.D / 2 - 1, g.pinionLen + 2), 0, 90 * g.pinionDir, 0));
+  // every bore and cavity has 45° tips up and down: the halves print split face down
+  cuts.push(boreTipped(o.axleD / 2 + 0.8, 2 * half + 40));
+  // ring-gear cavity: a sphere whose dome above the 45° latitude becomes a 45° cone, cut flat 2 mm under the shell
+  const rc = rp - 2.4;
+  const domeH = Math.min(rc * Math.SQRT2 - rc / Math.SQRT2, rp - 2 - rc / Math.SQRT2);
+  const cone = (sgn: number) => move(cyl(rc / Math.SQRT2, domeH, { r2: rc / Math.SQRT2 - domeH }), 0, 0, sgn > 0 ? rc / Math.SQRT2 : -rc / Math.SQRT2 - domeH);
+  const coneDown = move(cyl(rc / Math.SQRT2 - domeH, domeH, { r2: rc / Math.SQRT2 }), 0, 0, -rc / Math.SQRT2 - domeH);
+  cuts.push(scale(union(sphere(rc), cone(1), coneDown), Math.min(1, Math.max(0.82, (g.ringR + 1) / rc)), 0.92, 1));
+  const toPin = (n: S3, at: number) => move(rotate(n, 0, 0, g.pinionDir > 0 ? 0 : 180), g.pinionDir * at, 0, 0);
+  cuts.push(toPin(boreTipped(o.bearing.D / 2 - 1, g.pinionLen + 2, 'x'), (g.pinionLen + 2) / 2));
   // chamber for the bevel pinion and its hub
-  cuts.push(move(rotate(cyl(g.pin.r + 1, g.pin.x1 - g.pin.x0 + 2), 0, 90 * g.pinionDir, 0), g.pinionDir * (g.pin.x0 - 1), 0, 0));
-  cuts.push(move(rotate(cyl((o.bearing.D + o.tol) / 2, o.bearing.B + 0.3), 0, 90 * g.pinionDir, 0), g.pinionDir * (g.pinionLen - o.bearing.B - 0.29), 0, 0));
+  cuts.push(toPin(boreTipped(g.pin.r + 1, g.pin.x1 - g.pin.x0 + 2, 'x'), g.pin.x0 - 1 + (g.pin.x1 - g.pin.x0 + 2) / 2));
+  cuts.push(toPin(boreTipped((o.bearing.D + o.tol) / 2, o.bearing.B + 0.3, 'x'), g.pinionLen - o.bearing.B - 0.29 + (o.bearing.B + 0.3) / 2));
   // inner bearings at the pumpkin sides
-  for (const s of [-1, 1]) cuts.push(move(cylY((o.bearing.D + o.tol) / 2, o.bearing.B + 0.2, { center: true }), 0, s * (rp * 0.92 - 1), 0));
+  for (const s of [-1, 1]) cuts.push(move(boreTipped((o.bearing.D + o.tol) / 2, o.bearing.B + 0.2), 0, s * (rp * 0.92 - 1), 0));
   // housing screws (through both halves, along Z)
   const screwPts: [number, number][] = [
     [rp * 0.62, rp * 0.62], [-rp * 0.62, rp * 0.62], [rp * 0.62, -rp * 0.62], [-rp * 0.62, -rp * 0.62],

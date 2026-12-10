@@ -21,6 +21,19 @@ export function knuckleRadius(axleD: number, jointR = 0): number {
   return jointR > 0 ? jointR + 0.8 + 3 : Math.max(5, axleD / 2 + 3.5);
 }
 
+/**
+ * Steering arm placement: an arm near the knuckle top goes flush with it (the
+ * knuckle then prints upside down, arm on the bed); any other arm becomes a web
+ * down to the knuckle bottom (printed as modelled). Returns the arm top, the
+ * arm's z range and whether the print is flipped.
+ */
+export function knuckleArm(g: KnuckleGeom): { top: number; z0: number; flip: boolean } {
+  const h = g.gap - 0.6;
+  const armT = 4;
+  if (h / 2 - (g.armZ + armT / 2) < 1.5) return { top: h / 2, z0: h / 2 - armT, flip: true };
+  return { top: g.armZ + armT / 2, z0: -h / 2, flip: false };
+}
+
 /** Distance from the kingpin to where the stub axle starts inside the knuckle. */
 export function knuckleStubStart(o: { axleD: number; tol: number; kingpinM: number; jointR?: number }): number {
   return o.jointR ? o.jointR + 0.5 : (screwSpec(o.kingpinM).clearance + o.tol) / 2 + 1.2;
@@ -39,30 +52,43 @@ export function knuckle(g: KnuckleGeom, o: { axleD: number; tol: number; kingpin
   const h = g.gap - 0.6;
   const body = cyl(r, h, { center: true });
   // `journal`: the printed joint's stub yoke runs in a bore of the stub boss, out to `len` from the kingpin
-  const stub = o.journal
-    ? cylY(Math.max(o.axleD / 2 + 3, o.journal.r + 2), Math.max(g.stubLen - 1, o.journal.len))
-    : cylY(o.axleD / 2 + 3, g.stubLen - 1);
+  const am = knuckleArm(g);
+  // the stub boss gets a 45° ridge on the side that faces down in print, so its underside
+  // grows at 45° instead of hanging as a half cylinder
+  const rs = o.journal ? Math.max(o.axleD / 2 + 3, o.journal.r + 2) : o.axleD / 2 + 3;
+  const ls = o.journal ? Math.max(g.stubLen - 1, o.journal.len) : g.stubLen - 1;
+  const ridge = am.flip
+    ? inter(rotate(move(box(2 * rs, ls, 2 * rs, 'x'), 0, 0, -rs), 0, 45, 0), move(box(4 * rs, ls, h / 2, 'x'), 0, 0, 0))
+    : inter(rotate(move(box(2 * rs, ls, 2 * rs, 'x'), 0, 0, -rs), 0, 45, 0), move(box(4 * rs, ls, h / 2, 'x'), 0, 0, -h / 2));
+  const stub = union(cylY(rs, ls), ridge);
   const [ax, ay] = g.arm;
   const len = Math.hypot(ax, ay);
   const ang = (Math.atan2(ay, ax) * 180) / Math.PI;
-  const armT = 4;
-  const arm = move(rotate(extrude(poly([[0, -r * 0.75], [len, -3.5], [len + 3.5, 0], [len, 3.5], [0, r * 0.75]]), armT), 0, 0, ang), 0, 0, g.armZ - armT / 2);
-  const armBoss = move(cyl(4, armT), ax, ay, g.armZ - armT / 2);
+  const armH = am.top - am.z0;
+  const arm = move(rotate(extrude(poly([[0, -r * 0.75], [len, -3.5], [len + 3.5, 0], [len, 3.5], [0, r * 0.75]]), armH), 0, 0, ang), 0, 0, am.z0);
+  const armBoss = move(cyl(4, armH), ax, ay, am.z0);
   const cuts: S3[] = [holeZ(screwSpec(o.kingpinM).clearance + o.tol, 100), move(screwTap(3, 40), ax, ay, 0)];
   if (o.jointR) {
     const jr = o.jointR + 0.8;
     // chamber for the joint, the inboard half open for the inner shaft to swing in
     cuts.push(cyl(jr, 2 * jr, { center: true }), move(box(2 * r + 2, r + 1, 2 * jr, true), 0, -(r + 1) / 2, 0));
     cuts.push(cylY(o.axleD / 2 + o.tol / 2 + 0.3, 200));
-    // teardrop bore: the knuckle prints kingpin-up, so the journal's roof rises at 45° instead of bridging
+    // teardrop bore: its roof in print (vehicle -Z when printed upside down) rises at 45° instead of bridging
     if (o.journal) {
       const jr = o.journal.r;
-      cuts.push(cylY(jr, 200), inter(rotate(move(box(2 * jr, 200, 2 * jr, 'x'), 0, 0, -jr), 0, 45, 0), move(box(4 * jr, 200, 4 * jr, 'x'), 0, 0, 0)));
+      cuts.push(cylY(jr, 200), inter(rotate(move(box(2 * jr, 200, 2 * jr, 'x'), 0, 0, -jr), 0, 45, 0), move(box(4 * jr, 200, 4 * jr, 'x'), 0, 0, am.flip ? -4 * jr : 0)));
     }
   } else {
     cuts.push(move(cylY(o.axleD / 2 + o.tol / 2, 200), 0, knuckleStubStart(o), 0));
   }
   return diff(union(body, stub, arm, armBoss), ...cuts);
+}
+
+/** Knuckle turned for printing (see `knuckleArm`): the arm side on the bed. */
+export function knucklePrint(k: S3, g: KnuckleGeom): { node: S3; toVehicle: Tf } {
+  const lift = (g.gap - 0.6) / 2;
+  if (!knuckleArm(g).flip) return { node: move(k, 0, 0, lift), toVehicle: Tf.of().move(0, 0, -lift) };
+  return { node: move(rotate(k, 180, 0, 0), 0, 0, lift), toVehicle: Tf.of().move(0, 0, -lift).rot(180, 0, 0) };
 }
 
 /**

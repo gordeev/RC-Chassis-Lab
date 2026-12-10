@@ -63,3 +63,19 @@ describe('driveshaft parts print without supports', () => {
     }
   });
 });
+
+// Axle housing halves print split face down, knuckles arm-side down, C-hub plates flat: no supports.
+// What remains is flat bridges (cavity roof, the joint chamber roof), not overhangs.
+describe('axles and knuckles print without supports', () => {
+  it('truck, crawler, buggy', async () => {
+    const ev = new ManifoldEvaluator(await loadManifold());
+    const limits: Record<string, number> = { 'axle-front-top': 260, 'axle-front-bottom': 260, 'axle-rear-top': 260, 'axle-rear-bottom': 260, 'c-hub-plate': 5, 'knuckle-l': 210 };
+    for (const preset of ['truck', 'crawler', 'buggy'] as const) {
+      const asm = buildAssembly(presetConfig(preset));
+      for (const [id, lim] of Object.entries(limits)) {
+        const p = asm.parts.find((x) => x.id === id);
+        if (p) expect(overhang(ev, p.node), `${preset} ${id}`).toBeLessThan(lim);
+      }
+    }
+  });
+});
