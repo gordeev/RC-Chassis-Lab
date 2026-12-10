@@ -70,12 +70,17 @@ function wheelTf(x: number, side: 1 | -1, halfTrack: number, w: number, R: numbe
  * `dBore`: gearmotor shaft straight into a solid hub. `free`: idler wheels spinning on
  * their own bearings on a dead axle, whatever hub the driven wheels use.
  */
-function addWheels(ctx: Ctx, xs: number[], opts: { dBore?: ShaftBore; free?: boolean } = {}): void {
+function addWheels(ctx: Ctx, xs: number[], opts: { dBore?: ShaftBore; free?: boolean; boss?: number } = {}): void {
   const c: Config = opts.free ? { ...ctx.cfg, wheels: { ...ctx.cfg.wheels, hub: 'bearing' } } : ctx.cfg;
   const g = wheelGeom(c);
   const freeRim = opts.free && ctx.cfg.wheels.hub !== 'bearing';
-  const rp = rimPrint(rim(c, { dBore: opts.dBore }), c);
-  const rimId = printPart(ctx, freeRim ? 'rim-free' : opts.dBore ? 'rim-d' : 'rim', freeRim ? 'Диск свободного колеса (на подшипниках)' : 'Диск колеса', 'wheels', rp.node, { finish: 'accent', note: 'Печать лицевой стороной на стол: спицы на столе, ступица и обод растут вверх; 3–4 периметра' });
+  const boss = opts.dBore && opts.boss && opts.boss > 0.2 ? Math.round(opts.boss * 10) / 10 : 0;
+  // rimPrint flips about the show face: a boss below the inner face becomes the top of the print
+  const rp = rimPrint(rim(c, { dBore: opts.dBore, boss }), c);
+  const rimId = printPart(ctx, freeRim ? 'rim-free' : opts.dBore ? `rim-d${boss ? `-b${Math.round(boss)}` : ''}` : 'rim', freeRim ? 'Диск свободного колеса (на подшипниках)' : 'Диск колеса', 'wheels', rp.node, {
+    finish: 'accent',
+    note: `Печать лицевой стороной на стол: спицы на столе, ступица и обод растут вверх; 3–4 периметра${boss ? `. Бобышка ступицы ${boss.toFixed(0)} мм тянется к валу мотора` : ''}`,
+  });
   const tyre = tire(c);
   const tyreId = c.make.tires === 'print'
     ? printPart(ctx, 'tyre', 'Шина (TPU)', 'wheels', tyre, { finish: 'tpu', material: 'TPU', note: 'TPU 95A, лёжа на внутренней стороне; поддержки не нужны (все выступы под 45°). 2 периметра, gyroid 15–20 %' })
@@ -1574,9 +1579,8 @@ function buildSkid(ctx: Ctx): void {
   // coaxial gearmotors: the mount sits at the plate edge (may overhang it a little), the shaft must reach the hub
   const coaxWall = c.drive.mountWall > 0 ? c.drive.mountWall : 3;
   const coaxFace = Math.min(wi - 1, W / 2 + 6);
-  if (coax && coaxFace - coaxWall + m.shaftLen - 4 < wi) {
-    ctx.warn('error', `Вал ${m.name} (${m.shaftLen} мм) не достаёт до колеса: колея ${c.body.track} мм велика для шасси шириной ${W} мм — сузьте колею или расширьте шасси`, 'body.track', 'body.width');
-  }
+  // short gearmotor shafts: the wheel hub grows a boss inward to the motor (mount wall face + 0.5 mm)
+  let shaftBoss = coax && coaxFace - coaxWall + m.shaftLen - 4 < wi ? wi - coaxFace - 0.5 : 0;
   for (const x of xs) {
     const driven = per === 2 || x < 0;
     for (const sy of [-1, 1] as const) {
@@ -1590,6 +1594,8 @@ function buildSkid(ctx: Ctx): void {
         const b2 = base.then(dirIn);
         const local = b2.point(out.p);
         const yOut = sy * Math.min(W / 2 - gb.h / 2 - 1, wi - gb.h / 2 - 3);
+        // the output bushing face; the wheel hub reaches it with a boss when the track is wider than the plate
+        shaftBoss = Math.max(shaftBoss, wi - (Math.abs(yOut) + gb.h / 2 + 0.5) - 0.5);
         innerY = Math.min(innerY, Math.abs(yOut) - (gb.h + 8) / 2 - 2);
         const mtf = b2.move(x - local[0], yOut - local[1], R - local[2]);
         const mo = buyPart(ctx, 'motor', m.name, 'drive', motorMock(m), 'motor', motorSpecLine(c));
@@ -1612,6 +1618,13 @@ function buildSkid(ctx: Ctx): void {
   const nMotors = per === 2 ? 4 : 2;
   if (tt) ctx.buy('electronics', 'Мотор', motorSpecLine(c), nMotors);
   const dBore: ShaftBore | undefined = tt ? { d: m.shaftD, flat: 3.7 } : coax ? { d: m.shaftD, flat: m.shaftD - 0.5, single: true } : undefined;
+  shaftBoss = Math.max(0, shaftBoss);
+  if (dBore && shaftBoss > 25) {
+    ctx.warn('error', `Вал ${m.name} (${m.shaftLen} мм) не достаёт до колеса: между мотором и колесом ${Math.round(shaftBoss)} мм — сузьте колею или расширьте шасси`, 'body.track', 'body.width');
+    shaftBoss = 0;
+  } else if (dBore && shaftBoss > 8) {
+    ctx.warn('info', `Ступица колеса вытянута на ${Math.round(shaftBoss)} мм к валу мотора: колея шире шасси. Короче и жёстче — шасси шире или колея уже`, 'body.width', 'body.track');
+  }
   if (freeX !== null) {
     // idler wheels: one steel axle across the chassis, clamped in two blocks; the wheels spin on their own bearings
     const blk = bearingBlock({ id: 'clamp', d: ad, D: ad + 4, B: 4 }, { h: R - zTop, tol, screw: c.print.screw, clamp: ad });
@@ -1630,10 +1643,10 @@ function buildSkid(ctx: Ctx): void {
     ctx.buy('hardware', 'Установочный винт (без головки)', 'M3×4', 2, undefined, 'фиксирует общую ось');
     addAxleRod(ctx, 'front', freeX, R, 2 * (ht + g.w / 2 + cs.w + 3), ad);
     innerY = Math.min(innerY, by - blk.t / 2 - 2);
-    addWheels(ctx, [-wb / 2], { dBore });
+    addWheels(ctx, [-wb / 2], { dBore, boss: shaftBoss });
     addWheels(ctx, [freeX], { free: true });
   } else {
-    addWheels(ctx, xs, { dBore });
+    addWheels(ctx, xs, { dBore, boss: shaftBoss });
   }
   addMixingDriver(ctx, nMotors, nMotors > 2 ? 'Моторы одного борта параллельно' : 'Повороты разностью скоростей бортов');
   // payload: the strip between the side units along the whole plate if the battery fits there,

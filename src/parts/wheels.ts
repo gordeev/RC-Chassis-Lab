@@ -56,9 +56,11 @@ export function wheelGeom(c: Config): WheelGeom {
  * Rim in the wheel frame (axis Z, inner face z=0, show face z=w). Printed show
  * face down (see `rimPrint`): spokes lie on the bed and the hub and barrel grow
  * up from them; the bead lips are 45° bevels. `dBore` makes a solid hub bored
- * for a gearmotor D-shaft from the inner side (no hex, no collar seat).
+ * for a gearmotor D-shaft from the inner side (no hex, no collar seat); `boss`
+ * (mm) extends that hub inward past the inner face to meet a short motor shaft
+ * (it prints on top of the hub, face down).
  */
-export function rim(c: Config, o: { dBore?: ShaftBore } = {}): S3 {
+export function rim(c: Config, o: { dBore?: ShaftBore; boss?: number } = {}): S3 {
   const g = wheelGeom(c);
   const tol = c.print.tol;
   const shell = 1.8;
@@ -73,7 +75,8 @@ export function rim(c: Config, o: { dBore?: ShaftBore } = {}): S3 {
   let face: S3 = move(cyl(innerR, g.faceT), 0, 0, faceZ);
   const hubR = o.dBore ? Math.max(g.hubR, o.dBore.d / 2 + 3) : g.hubR;
   const hubZ0 = o.dBore ? 0 : g.hubInnerZ;
-  const hub = move(cyl(hubR, g.w - hubZ0), 0, 0, hubZ0);
+  const boss = o.dBore && o.boss && o.boss > 0 ? o.boss : 0;
+  const hub = union(move(cyl(hubR, g.w - hubZ0), 0, 0, hubZ0), ...(boss ? [move(cyl(o.dBore!.d / 2 + 2.8, boss + 0.5), 0, 0, -boss)] : []));
   const cuts: S3[] = [];
   const style = c.wheels.rim;
   const span = innerR - hubR;
@@ -112,7 +115,7 @@ export function rim(c: Config, o: { dBore?: ShaftBore } = {}): S3 {
   // hub interface
   const hubCuts: S3[] = [];
   if (o.dBore) {
-    hubCuts.push(move(extrude(poly(dShape(o.dBore.d + tol, o.dBore.flat + tol, o.dBore.single)), g.w + 2), 0, 0, -1));
+    hubCuts.push(move(extrude(poly(dShape(o.dBore.d + tol, o.dBore.flat + tol, o.dBore.single)), g.w + boss + 2), 0, 0, -boss - 1));
     // head of the screw into the shaft end, sunk into the show face
     hubCuts.push(move(cyl(2.4, 10), 0, 0, g.w - 2));
   } else if (c.wheels.hub === 'hex12' || c.wheels.hub === 'hex7') {
