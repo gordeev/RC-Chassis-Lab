@@ -9,6 +9,8 @@ import type { Config } from '../model/config';
 import { wheelBearingFor } from '../model/catalog/hardware';
 import type { BearingSpec } from '../model/catalog/types';
 import { hexPrism, holeZ } from './common';
+import { collarSize } from './components';
+import { Tf } from '../cad/transform';
 
 export interface WheelGeom {
   R: number; // tyre outer radius
@@ -25,36 +27,61 @@ export function wheelBearing(c: Config): BearingSpec {
   return wheelBearingFor(c.wheels.bearing, c.drive.axleD, c.wheels.bearingCustom);
 }
 
+/** Hex hub across flats and pocket depth for the hub style. */
+export function hexSize(c: Config): { af: number; depth: number } {
+  return c.wheels.hub === 'hex7' ? { af: 7, depth: 3.5 } : { af: 12, depth: 5 };
+}
+
+/** Recess on the outer face that takes the shaft collar of a hex hub (radius, depth). */
+export function collarSeat(c: Config): { r: number; depth: number } {
+  const cs = collarSize(c.drive.axleD);
+  return { r: cs.od / 2 + 0.5, depth: cs.w + 0.3 };
+}
+
+/** Hub radius the hub interface needs (wall around the hex / collar seat / bearing). */
+export function hubNeed(c: Config): number {
+  if (c.wheels.hub === 'bearing') return wheelBearing(c).D / 2 + 2.5;
+  const hx = hexSize(c);
+  return Math.max(hx.af / Math.sqrt(3) + c.print.tol + 1.6, collarSeat(c).r + 1.6, c.wheels.hub === 'hex12' ? 10 : 6.5);
+}
+
 export function wheelGeom(c: Config): WheelGeom {
   const R = c.wheels.d / 2;
   const Rr = Math.max(R * c.wheels.rimRatio, 10);
   const w = c.wheels.w;
-  const hubR = c.wheels.hub === 'hex12' ? 10 : c.wheels.hub === 'hex7' ? 6.5 : wheelBearing(c).D / 2 + 2.5;
-  return { R, Rr, w, hubR: Math.min(hubR, Rr - 4), faceT: Math.max(2.4, Math.min(4, w * 0.1)), hubInnerZ: Math.max(2, w * 0.25) };
+  return { R, Rr, w, hubR: Math.min(hubNeed(c), Rr - 4), faceT: Math.max(2.4, Math.min(4, w * 0.1)), hubInnerZ: Math.max(2, w * 0.25) };
 }
 
-export function rim(c: Config): S3 {
+/**
+ * Rim in the wheel frame (axis Z, inner face z=0, show face z=w). Printed show
+ * face down (see `rimPrint`): spokes lie on the bed and the hub and barrel grow
+ * up from them; the bead lips are 45° bevels. `dBore` makes a solid hub bored
+ * for a gearmotor D-shaft from the inner side (no hex, no collar seat).
+ */
+export function rim(c: Config, o: { dBore?: { d: number; flat: number } } = {}): S3 {
   const g = wheelGeom(c);
   const tol = c.print.tol;
   const shell = 1.8;
   const lip = Math.min(1.6, (g.R - g.Rr) * 0.25);
-  // barrel with bead lips on both edges (revolved profile, x = radius, y = z)
+  // barrel with bead lips on both edges (revolved profile, x = radius, y = z), 45° bevels
   const barrel = revolve(poly([
-    [g.Rr - shell, 0], [g.Rr + lip, 0], [g.Rr + lip, 1.6], [g.Rr, 2.4],
-    [g.Rr, g.w - 2.4], [g.Rr + lip, g.w - 1.6], [g.Rr + lip, g.w], [g.Rr - shell, g.w],
+    [g.Rr - shell, 0], [g.Rr + lip, 0], [g.Rr + lip, 1], [g.Rr, 1 + lip],
+    [g.Rr, g.w - 1 - lip], [g.Rr + lip, g.w - 1], [g.Rr + lip, g.w], [g.Rr - shell, g.w],
   ]));
   const faceZ = g.w - g.faceT;
   const innerR = g.Rr - shell + 0.01;
   let face: S3 = move(cyl(innerR, g.faceT), 0, 0, faceZ);
-  const hub = move(cyl(g.hubR, g.w - g.hubInnerZ), 0, 0, g.hubInnerZ);
+  const hubR = o.dBore ? Math.max(g.hubR, o.dBore.d / 2 + 3) : g.hubR;
+  const hubZ0 = o.dBore ? 0 : g.hubInnerZ;
+  const hub = move(cyl(hubR, g.w - hubZ0), 0, 0, hubZ0);
   const cuts: S3[] = [];
   const style = c.wheels.rim;
-  const span = innerR - g.hubR;
+  const span = innerR - hubR;
   if (style === 'spoke5' || style === 'beadlock') {
     const n = style === 'spoke5' ? 5 : 6;
     const win = (i: number) => {
       const a = (360 * i) / n + 180 / n;
-      const r0 = g.hubR + span * 0.18;
+      const r0 = hubR + Math.max(1.6, span * 0.18);
       const r1 = innerR - span * 0.12;
       const half = (Math.PI / n) * 0.62;
       const pts: (readonly [number, number])[] = [];
@@ -63,34 +90,38 @@ export function rim(c: Config): S3 {
       pts.push(polarArr(r0, Math.min(hr, half * 2)), polarArr(r0, -Math.min(hr, half * 2)));
       return rotate(move(extrude(poly(ensureCCW(pts)), g.faceT + 2), 0, 0, faceZ - 1), 0, 0, a);
     };
-    for (let i = 0; i < n; i++) cuts.push(win(i));
+    if (span > 6) for (let i = 0; i < n; i++) cuts.push(win(i));
   } else if (style === 'dish') {
-    face = union(face, move(cyl(innerR, 1.2, { r2: g.hubR + 2 }), 0, 0, faceZ - 1.2));
-    for (let i = 0; i < 8; i++) cuts.push(rotate(move(holeZ(Math.max(3, span * 0.16)), g.hubR + span * 0.55, 0, 0), 0, 0, i * 45));
+    // dished face: thicker toward the hub, the slope away from the show face (prints face down without overhang)
+    face = union(face, move(cyl(hubR + 2, 1.2, { r2: innerR }), 0, 0, faceZ - 1.2));
+    const hd = Math.max(3, span * 0.16);
+    if (span > hd + 3.2) for (let i = 0; i < 8; i++) cuts.push(rotate(move(holeZ(hd), hubR + span * 0.55, 0, 0), 0, 0, i * 45));
   } else {
-    // mesh: two rings of round holes
-    const n1 = Math.max(6, Math.round((2 * Math.PI * (g.hubR + span * 0.35)) / (span * 0.42)));
-    const n2 = Math.max(8, Math.round((2 * Math.PI * (g.hubR + span * 0.72)) / (span * 0.42)));
-    for (let i = 0; i < n1; i++) cuts.push(rotate(move(holeZ(span * 0.24), g.hubR + span * 0.35, 0, 0), 0, 0, (360 * i) / n1));
-    for (let i = 0; i < n2; i++) cuts.push(rotate(move(holeZ(span * 0.22), g.hubR + span * 0.74, 0, 0), 0, 0, (360 * i) / n2 + 180 / n2));
+    // mesh: two rings of round holes, each hole with a 1.2 mm wall to the hub, to the barrel and to its neighbours
+    const ring = (rc: number, d: number, phase: number) => {
+      const nH = Math.floor((2 * Math.PI * rc) / (d + 1.2));
+      if (nH < 5 || d < 1.6) return;
+      for (let i = 0; i < nH; i++) cuts.push(rotate(move(holeZ(d), rc, 0, 0), 0, 0, (360 * i) / nH + phase));
+    };
+    const d1 = Math.min(span * 0.24, (span - 3.6) / 2);
+    ring(hubR + 1.2 + d1 / 2, d1, 0);
+    const d2 = Math.min(span * 0.22, span - 3.6 - d1 - 1.2);
+    ring(hubR + 1.2 + d1 + 1.2 + d2 / 2, d2, 9);
   }
-  let body = union(barrel, diff(face, ...cuts), hub);
-  if (style === 'beadlock') {
-    const ring = move(diff(cyl(g.Rr + lip + 0.6, 2.2), cyl(g.Rr - shell - 1.5, 2.2)), 0, 0, g.w);
-    const bolts: S3[] = [];
-    const nb = Math.max(8, Math.round((2 * Math.PI * g.Rr) / 9));
-    for (let i = 0; i < nb; i++) bolts.push(rotate(move(cyl(1.2, 1.2), g.Rr - shell * 0.2, 0, g.w + 2.2), 0, 0, (360 * i) / nb));
-    body = union(body, ring, ...bolts);
-  }
+  const body = union(barrel, diff(face, ...cuts), hub);
   // hub interface
   const hubCuts: S3[] = [];
-  if (c.wheels.hub === 'hex12' || c.wheels.hub === 'hex7') {
-    const af = c.wheels.hub === 'hex12' ? 12 : 7;
-    const depth = c.wheels.hub === 'hex12' ? 5 : 3.5;
-    hubCuts.push(move(hexPrism(af + tol, depth + 0.01), 0, 0, g.hubInnerZ - 0.01));
+  if (o.dBore) {
+    hubCuts.push(move(extrude(poly(dShape(o.dBore.d + tol, o.dBore.flat + tol)), g.w + 2), 0, 0, -1));
+    // head of the screw into the shaft end, sunk into the show face
+    hubCuts.push(move(cyl(2.4, 10), 0, 0, g.w - 2));
+  } else if (c.wheels.hub === 'hex12' || c.wheels.hub === 'hex7') {
+    const hx = hexSize(c);
+    hubCuts.push(move(hexPrism(hx.af + tol, hx.depth + 0.01), 0, 0, g.hubInnerZ - 0.01));
     hubCuts.push(holeZ(c.drive.axleD + 0.6 + tol));
-    // nut seat on the outside
-    hubCuts.push(move(cyl(c.drive.axleD * 1.1 + 2.2, 50), 0, 0, g.w - 2.5));
+    // the shaft collar sits in a recess on the show face
+    const seat = collarSeat(c);
+    hubCuts.push(move(cyl(seat.r, 50), 0, 0, g.w - Math.min(seat.depth, g.w - g.hubInnerZ - hx.depth - 1.2)));
   } else {
     const b = wheelBearing(c);
     hubCuts.push(move(cyl((b.D + tol) / 2, b.B + 0.2), 0, 0, g.hubInnerZ - 0.01));
@@ -100,48 +131,118 @@ export function rim(c: Config): S3 {
   return diff(body, ...hubCuts);
 }
 
-/** Tyre with tread. Axis Z, z ∈ [0, w]. */
+/** Depth of the collar recess actually cut into a hex hub (the collar sits that deep). */
+export function collarSeatDepth(c: Config): number {
+  const g = wheelGeom(c);
+  return Math.min(collarSeat(c).depth, g.w - g.hubInnerZ - hexSize(c).depth - 1.2);
+}
+
+/** Rim node turned for printing (show face on the bed) and the transform back to the wheel frame. */
+export function rimPrint(node: S3, c: Config): { node: S3; toWheel: Tf } {
+  const w = c.wheels.w;
+  return { node: move(rotate(node, 180, 0, 0), 0, 0, w), toWheel: Tf.of().move(0, 0, -w).rot(180, 0, 0) };
+}
+
+/** Beadlock ring bolted over the tyre bead on the show face; base z=0 against the face. */
+export function beadlockRing(c: Config): { node: S3; bolts: number } {
+  const g = wheelGeom(c);
+  const shell = 1.8;
+  const lip = Math.min(1.6, (g.R - g.Rr) * 0.25);
+  const ro = g.Rr + lip + 0.6;
+  const ri = g.Rr - shell - 1.5;
+  const nb = Math.max(8, Math.round((2 * Math.PI * g.Rr) / 9));
+  const rb = (ro + ri) / 2;
+  const holes: S3[] = [];
+  for (let i = 0; i < nb; i++) holes.push(rotate(move(holeZ(2.2 + c.print.tol, 20), rb, 0, 0), 0, 0, (360 * i) / nb));
+  return { node: diff(cyl(ro, 2.2), cyl(ri, 10, { center: true }), ...holes), bolts: nb };
+}
+
+/** Gearmotor shaft outline: round `d` with two flats `flat` apart (TT / N20 style), for bores. */
+export function dShape(d: number, flat: number): [number, number][] {
+  const r = d / 2;
+  const f = flat / 2;
+  const pts: [number, number][] = [];
+  for (let i = 0; i < 40; i++) {
+    const a = (2 * Math.PI * i) / 40;
+    pts.push([Math.max(-f, Math.min(f, r * Math.cos(a))), r * Math.sin(a)]);
+  }
+  return pts;
+}
+
+/**
+ * Tyre with tread. Axis Z, z ∈ [0, w]; printed lying on its inner face (z=0).
+ * Nothing overhangs more than 45° (TPU and supports do not mix): the carcass
+ * has a flat bottom and a 45° lower shoulder, and every tread block grows out
+ * of the carcass with a 45° underside and follows the shoulders.
+ */
 export function tire(c: Config): S3 {
   const g = wheelGeom(c);
   const tread = c.wheels.tread;
   const depth = tread === 'slick' ? 0 : tread === 'crawler' ? Math.min(4, (g.R - g.Rr) * 0.3) : Math.min(2.5, (g.R - g.Rr) * 0.25);
   const Rc = g.R - depth; // carcass radius
-  const sh = Math.min((Rc - g.Rr) * 0.45, g.w * 0.25);
-  // carcass profile (x = radius, y = z): flat inner seat, rounded shoulders
+  const sh = Math.max(0.5, Math.min((Rc - g.Rr) * 0.45, g.w * 0.25));
+  // carcass profile (x = radius, y = z): flat bottom, 45° lower shoulder, round upper shoulder
   const prof = poly([
-    [g.Rr, 0.8], [Rc - sh, 0.3], ...arc(Rc - sh, sh + 0.3, sh, 270, 360), ...arc(Rc - sh, g.w - sh - 0.3, sh, 0, 90), [Rc - sh, g.w - 0.3], [g.Rr, g.w - 0.8],
+    [g.Rr, 0], [Rc - sh, 0], [Rc, sh], ...arc(Rc - sh, g.w - sh, sh, 0, 90), [g.Rr, g.w],
   ]);
-  const carcass = diff(revolve(prof), move(cyl(g.Rr + 0.6, g.w - 4), 0, 0, 2));
+  // groove for the rim bead lip, 45° roof so it prints without a ledge
+  const carcass = diff(revolve(prof), revolve(poly([[g.Rr - 1, 2], [g.Rr + 0.6, 2], [g.Rr + 0.6, g.w - 2.6], [g.Rr - 1, g.w - 1]])));
   if (tread === 'slick') {
-    const grooves = [0.33, 0.66].map((f) => move(diff(cyl(g.R + 1, 1.2), cyl(g.R - 0.8, 1.2)), 0, 0, g.w * f - 0.6));
-    return diff(carcass, ...grooves);
+    // V grooves (45° flanks) instead of square ones
+    const groove = (z: number) => revolve(poly([[g.R + 1, z - 1.6], [g.R - 0.8, z - 0.2], [g.R - 0.8, z + 0.2], [g.R + 1, z + 1.6]]));
+    return diff(carcass, ...[0.33, 0.66].map((f) => groove(g.w * f)));
   }
+  // carcass surface radius at height z
+  const surf = (z: number): number => {
+    if (z <= sh) return Rc - sh + Math.max(0, z);
+    if (z >= g.w - sh) return Rc - sh + Math.sqrt(Math.max(0, sh * sh - (z - (g.w - sh)) ** 2));
+    return Rc;
+  };
+  // block from z0 to z1, `d` deep, `bw` wide (tangential), centred on +X; its
+  // underside rises at 45° from the carcass, its roots sink 1 mm into it
+  const block = (z0: number, z1: number, d: number, bw: number): S3 => {
+    const n = Math.max(4, Math.ceil((z1 - z0) / 0.8));
+    const outer: [number, number][] = [];
+    const inner: [number, number][] = [];
+    for (let i = 0; i <= n; i++) {
+      const z = z0 + ((z1 - z0) * i) / n;
+      const base = surf(z);
+      outer.push([Math.max(base + 0.01, Math.min(base + d, surf(z0) + (z - z0) + 0.01)), z]);
+      inner.push([base - 1, z]);
+    }
+    const pts = ensureCCW([...inner.reverse(), ...outer]);
+    // profile drawn in (x = radius, y = z), extruded along Z by bw -> turn so the profile's y is Z
+    return move(rotate(extrude(poly(pts), bw), 90, 0, 0), 0, bw / 2, 0);
+  };
   const pitch = tread === 'crawler' ? Math.max(7, g.R * 0.32) : Math.max(5, g.R * 0.2);
   const n = Math.max(12, Math.round((2 * Math.PI * Rc) / pitch));
   const blocks: S3[] = [];
-  const sink = 1.2;
   for (let i = 0; i < n; i++) {
     const a = (360 * i) / n;
     const odd = i % 2 === 1;
     if (tread === 'knobby') {
       const bw = pitch * 0.5;
       const bz = g.w * 0.28;
-      for (const z of odd ? [g.w * 0.16, g.w * 0.62] : [g.w * 0.39]) {
-        blocks.push(rotate(move(box(depth + sink, bw, Math.min(bz, g.w - z - 0.5), 'y'), Rc - sink, 0, z), 0, 0, a));
-      }
+      for (const z of odd ? [g.w * 0.16, g.w * 0.62] : [g.w * 0.39]) blocks.push(rotate(block(z, Math.min(z + bz, g.w), depth, bw), 0, 0, a));
     } else if (tread === 'crawler') {
       const bw = pitch * 0.42;
       const bz = g.w * 0.42;
-      blocks.push(rotate(move(box(depth + sink, bw, bz, 'y'), Rc - sink, 0, odd ? 0.6 : g.w - bz - 0.6), 0, 0, a));
-      blocks.push(rotate(move(box(depth * 0.6 + sink, bw * 0.8, g.w * 0.16, 'y'), Rc - sink, 0, odd ? g.w * 0.52 : g.w * 0.32), 0, 0, a));
+      const z0 = odd ? 0 : g.w - bz;
+      blocks.push(rotate(block(z0, z0 + bz, depth, bw), 0, 0, a));
+      const zs = odd ? g.w * 0.52 : g.w * 0.32;
+      blocks.push(rotate(block(zs, zs + g.w * 0.16, depth * 0.6, bw * 0.8), 0, 0, a));
     } else {
-      // chevron: two angled bars per pitch
+      // chevron: one V plate per pitch (constant tangential thickness, solid apex),
+      // standing radially on the carcass; the lower arm grows from the bed
       const bw = pitch * 0.32;
-      const len = g.w * 0.5;
-      for (const [z, ang] of [[g.w * 0.25, 24], [g.w * 0.75, -24]] as const) {
-        const bar = rotate(move(box(depth + sink, bw, len, true), 0, 0, 0), ang, 0, 0);
-        blocks.push(rotate(move(bar, Rc - sink + (depth + sink) / 2, 0, z), 0, 0, a));
-      }
+      const dz = g.w / 2;
+      const dy = dz * Math.tan((24 * Math.PI) / 180);
+      const v: [number, number][] = [
+        [-dy - bw / 2, -0.2], [-bw / 2, dz], [-dy - bw / 2, g.w + 0.2], [-dy + bw / 2, g.w + 0.2], [bw / 2, dz], [-dy + bw / 2, -0.2],
+      ];
+      // (y, z) outline extruded radially: (u, v, w) -> (w, u, v)
+      const plate = move(rotate(extrude(poly(ensureCCW(v.map(([y, z]) => [y + dy / 2, z] as [number, number]))), depth + 1), 90, 0, 90), Rc - 1, 0, 0);
+      blocks.push(rotate(plate, 0, 0, a));
     }
   }
   const body = union(carcass, ...blocks);

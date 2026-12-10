@@ -59,8 +59,9 @@ export class Ctx {
     this.buy('hardware', lock ? 'Гайка самоконтрящаяся DIN 985' : 'Гайка DIN 934', `M${m}`, qty);
   }
 
-  warn(level: Warning['level'], msg: string): void {
-    if (!this.warnings.some((w) => w.msg === msg)) this.warnings.push({ level, msg });
+  /** `paths`: config parameters that fix the problem (the panel marks them) */
+  warn(level: Warning['level'], msg: string, ...paths: string[]): void {
+    if (!this.warnings.some((w) => w.msg === msg)) this.warnings.push(paths.length ? { level, msg, paths } : { level, msg });
   }
 
   dim(label: string, a: V3, b: V3): void {

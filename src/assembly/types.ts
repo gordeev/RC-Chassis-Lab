@@ -45,6 +45,8 @@ export interface BomItem {
 export interface Warning {
   level: 'info' | 'warn' | 'error';
   msg: string;
+  /** config paths whose change fixes it (the panel marks these rows) */
+  paths?: string[];
 }
 
 export interface Dimension {

@@ -66,6 +66,8 @@ export function paramLimits(c: Config): Record<string, Limit> {
     setMax('body.width', c.body.track - c.wheels.w - 6, `Шире пространства между колёсами (колея ${mm(c.body.track)}, шина ${mm(c.wheels.w)})`);
     const whyTrack = `Шасси ${mm(c.body.width)} мм не помещается между колёсами`;
     setMin('body.track', trackPlain, whyTrack);
+    // the same rule seen from the tyre: it grows inward from the track line
+    setMax('wheels.w', c.body.track - c.body.width - 6, `Шина шире места между шасси ${mm(c.body.width)} мм и колеёй ${mm(c.body.track)} мм — расширьте колею или сузьте шасси`);
 
     // 4. Steered wheels: the front tyre swings about the kingpin.
     if (steered) {
