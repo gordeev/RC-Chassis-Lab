@@ -9,6 +9,7 @@ function makeBaseConfig(): Config {
   return {
     v: 1,
     name: 'Buggy One',
+    variant: '',
     type: 'buggy',
     body: {
       frame: 'plate',

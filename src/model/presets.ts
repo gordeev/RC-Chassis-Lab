@@ -15,6 +15,7 @@ export function baseConfig(): Config {
   return {
     v: 1,
     name: 'Моё шасси',
+    variant: '',
     type: 'buggy',
     body: { frame: 'plate', wheelbase: 200, track: 160, trackRear: 0, clearance: 18, length: 250, width: 96, thickness: 4, lightening: 'hex', bumpers: true, compact: false },
     drive: { layout: 'rwd', axle: 'spool', transfer: 'direct', module: 1, pinion: 10, spur: 48, ring: 30, ringPinion: 10, axleD: 5, motorsPerSide: 1, mountWall: 0, gearWidth: 0, bevelModule: 0, bevelFace: 0 },
@@ -114,6 +115,127 @@ export const PRESETS: Preset[] = [
     }),
   },
 ];
+
+/**
+ * Presets inside a chassis type: a patch over the type preset. Each one must build with no clash
+ * and no error and fit the 220 mm bed (tests/variants.test.ts runs them all).
+ */
+export interface Variant {
+  type: ChassisType;
+  id: string;
+  title: string;
+  hint: string;
+  patch: (base: Config) => ConfigPatch;
+}
+
+const smallElectronics = () => ({
+  battery: { ...must(getBattery('lipo-1s-600'), 'battery'), series: 1, parallel: 1 },
+  boards: boards('xiao', 'tb6612'),
+});
+
+/** The small N20 buggy: Ø55 wheels, m0.4 stage on a Ø2 axle, micro servo on the plate. */
+const miniBuggy = (): ConfigPatch => ({
+  body: { wheelbase: 129, track: 113, clearance: 8, length: 166, width: 63, lightening: 'none', bumpers: true },
+  wheels: { d: 55, w: 28, rim: 'spoke5', tread: 'knobby', rimRatio: 0.62, hub: 'hex12' },
+  drive: { module: 0.4, pinion: 9, spur: 23, axleD: 2 },
+  steering: { kind: 'servo', maxAngle: 35, servoMount: 'plate' },
+  motor: must(getMotor('n20'), 'motor'),
+  servo: must(getServo('sg90'), 'servo'),
+  ...smallElectronics(),
+});
+
+export const VARIANTS: Variant[] = [
+  {
+    type: 'buggy', id: 'mini-n20', title: 'Мини на N20',
+    hint: 'Колёса Ø55, мотор-редуктор N20, микро-серво на плите, 1S LiPo, XIAO + TB6612',
+    patch: () => ({ name: 'Мини-багги N20', ...miniBuggy() }),
+  },
+  {
+    type: 'buggy', id: 'linear-micro', title: 'Микро с линейным рулём',
+    hint: 'Мини на N20, руль — линейный шаговый привод (ход 12 мм) вместо серво',
+    patch: () => ({ name: 'Микро-багги, линейный руль', ...miniBuggy(), steering: { kind: 'linear', maxAngle: 30 } }),
+  },
+  {
+    type: 'buggy', id: 'onroad', title: 'Шоссейная 1:10',
+    hint: 'Низкий клиренс, широкие слики, мелкий модуль шестерён, серво на плите',
+    patch: () => ({
+      name: 'Шоссейная багги',
+      body: { wheelbase: 220, track: 170, clearance: 10, length: 270, width: 96, lightening: 'slots' },
+      wheels: { d: 64, w: 26, rim: 'mesh', tread: 'slick', rimRatio: 0.7, hub: 'hex12' },
+      drive: { module: 0.6, pinion: 12, spur: 56 },
+      steering: { maxAngle: 35, servoMount: 'plate' },
+    }),
+  },
+  {
+    type: 'buggy', id: 'dragster', title: 'Драгстер',
+    hint: 'Узкие передние колёса, большие и широкие задние (Ø100×44)',
+    patch: () => ({
+      name: 'Драгстер',
+      body: { wheelbase: 230, track: 150, trackRear: 170, clearance: 14, length: 290, width: 90, lightening: 'circles' },
+      wheels: { d: 66, w: 24, dRear: 100, wRear: 44, rim: 'spoke5', tread: 'slick', rimRatio: 0.62, hub: 'hex12' },
+      steering: { maxAngle: 25, servoMount: 'plate' },
+    }),
+  },
+  {
+    type: 'truck', id: 'short', title: 'Короткий трак',
+    hint: 'База 230 мм, колёса Ø90, рама короче',
+    patch: () => ({
+      name: 'Короткий трак',
+      body: { wheelbase: 230, track: 180, clearance: 55, length: 300, width: 70 },
+      wheels: { d: 90, w: 36 },
+    }),
+  },
+  {
+    type: 'truck', id: 'wide-rear', title: 'Трак с широкими задними',
+    hint: 'Задние шины шире передних (48 против 40 мм)',
+    patch: () => ({ name: 'Трак, широкие задние', wheels: { wRear: 48 }, body: { trackRear: 200 } }),
+  },
+  {
+    type: 'crawler', id: 'short', title: 'Короткий краулер',
+    hint: 'База 220 мм, колёса Ø100 — проходимее в узких местах',
+    patch: () => ({
+      name: 'Короткий краулер',
+      body: { wheelbase: 220, length: 340 },
+      wheels: { d: 100, w: 40 },
+    }),
+  },
+  {
+    type: 'tank', id: 'mini-n20', title: 'Мини на N20',
+    hint: 'Два N20, база 103, узкие гусеницы 20 мм, 1S LiPo, ESP32-C3 + TB6612',
+    patch: () => ({
+      name: 'Мини-танк N20',
+      body: { wheelbase: 103, track: 102, clearance: 12, length: 210, width: 96, lightening: 'slots' },
+      tracks: { width: 20, pitch: 12.5, sprocketTeeth: 11, roadWheels: 2, roadWheelD: 19, linkThickness: 3.5 },
+      motor: must(getMotor('n20'), 'motor'),
+      battery: { ...must(getBattery('lipo-1s-600'), 'battery'), series: 1, parallel: 1 },
+      boards: boards('esp32-c3-supermini', 'tb6612'),
+    }),
+  },
+  {
+    type: 'tank', id: 'm130', title: 'На моторах 130',
+    hint: 'Два мотора 130 с шестернями, колея 160',
+    patch: () => ({ name: 'Танк на 130', body: { width: 120, track: 160 }, motor: must(getMotor('130'), 'motor') }),
+  },
+  {
+    type: 'skid', id: 'mini-n20', title: 'Мини на N20',
+    hint: 'Четыре N20, колёса Ø50, 1S LiPo, XIAO + TB6612',
+    patch: () => ({
+      name: 'Мини скид-стир N20',
+      body: { wheelbase: 115, track: 120, clearance: 10, length: 165, width: 74 },
+      wheels: { d: 50, w: 22, rim: 'mesh', tread: 'knobby', rimRatio: 0.66 },
+      motor: must(getMotor('n20'), 'motor'),
+      ...smallElectronics(),
+    }),
+  },
+];
+
+/** The type preset with one of its variants on top ('' or unknown = the type preset itself). */
+export function variantConfig(type: ChassisType, id: string, keep?: Partial<Pick<Config, 'print'>>): Config {
+  const base = presetConfig(type, keep);
+  const v = VARIANTS.find((x) => x.type === type && x.id === id);
+  if (!v) return base;
+  return normalizeConfig({ ...mergeDeep(base, v.patch(base)), variant: v.id }, base);
+}
 
 export function presetConfig(id: ChassisType, keep?: Partial<Pick<Config, 'print'>>): Config {
   const base = baseConfig();

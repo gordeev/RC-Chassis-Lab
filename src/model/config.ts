@@ -15,6 +15,8 @@ export type Make = 'print' | 'buy';
 export interface Config {
   v: 1;
   name: string;
+  /** preset inside the chassis type it started from (see VARIANTS); '' = the type's standard preset */
+  variant: string;
   type: ChassisType;
 
   body: {
@@ -226,6 +228,7 @@ function normalizeBearingCustom(v: unknown): CustomBearingSize {
 export function normalizeConfig(raw: unknown, base: Config): Config {
   const c = mergeDeep(structuredClone(base), raw);
   c.v = 1;
+  if (typeof c.variant !== 'string') c.variant = '';
 
   const b = c.body;
   b.wheelbase = clamp(b.wheelbase, 60, 600);

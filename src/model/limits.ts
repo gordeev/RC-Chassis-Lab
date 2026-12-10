@@ -75,11 +75,12 @@ export function paramLimits(c: Config): Record<string, Limit> {
     // a separate rear track is bounded by the same chassis width
     if (c.body.trackRear > 0) setMin('body.trackRear', c.body.width + rw.w + 6, 'Шасси не помещается между задними колёсами');
     if (c.wheels.wRear > 0 && rw.w !== c.wheels.w) setMax('wheels.wRear', trackOf(c, true) - c.body.width - 6, `Задняя шина шире места между шасси ${mm(c.body.width)} мм и задней колеёй ${mm(trackOf(c, true))} мм`);
-    // a coaxial gearmotor (N20) on a skid plate: its shaft must reach into the wheel hub
+    // a coaxial gearmotor (N20) on a skid plate: the wheel hub grows a boss to its short shaft, up to 25 mm
+    // (buildSkid: mount face at W/2 + 6, boss = wheel inner face − face − 0.5)
     if (c.type === 'skid' && c.motor.kind === 'n20' && c.motor.gearbox) {
-      const wall = c.drive.mountWall > 0 ? c.drive.mountWall : 3;
-      setMax('body.track', c.body.width + 2 * (2 - wall + c.motor.shaftLen) + c.wheels.w, `Вал ${c.motor.name} (${mm(c.motor.shaftLen)} мм) не достанет до колеса при шасси ${mm(c.body.width)} мм`);
-      setMin('body.width', c.body.track - c.wheels.w - 2 * (2 - wall + c.motor.shaftLen), `Вал ${c.motor.name} не достанет до колеса при колее ${mm(c.body.track)} мм`);
+      const reach = 2 * (6 + 0.5 + 25);
+      setMax('body.track', c.body.width + c.wheels.w + reach, `Ступица колеса не дотянется до вала ${c.motor.name} при шасси ${mm(c.body.width)} мм`);
+      setMin('body.width', c.body.track - c.wheels.w - reach, `Ступица колеса не дотянется до вала ${c.motor.name} при колее ${mm(c.body.track)} мм`);
     }
     // the same rule seen from the tyre: it grows inward from the track line
     setMax('wheels.w', c.body.track - c.body.width - 6, `Шина шире места между шасси ${mm(c.body.width)} мм и колеёй ${mm(c.body.track)} мм — расширьте колею или сузьте шасси`);

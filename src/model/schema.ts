@@ -4,6 +4,7 @@
  * touches the DOM.
  */
 import { BATTERIES, BOARDS, LINEARS, MOTORS, SERVOS, SPRINGS } from './catalog';
+import { VARIANTS } from './presets';
 import { BEARINGS, bearingBore, bearingForShaft, bearingLabel, wheelBearingFor } from './catalog/hardware';
 import type { Config } from './config';
 
@@ -45,6 +46,15 @@ export const SECTIONS: Section[] = [
     title: 'Габариты',
     icon: 'ruler',
     fields: [
+      // first row: another preset of the same chassis type (picking one applies it; see variantConfig)
+      ...(['buggy', 'truck', 'crawler', 'tank', 'skid'] as const).map((t) => ({
+        kind: 'select' as const,
+        path: 'variant',
+        label: 'Пресет',
+        options: [{ value: '', label: 'Стандарт' }, ...VARIANTS.filter((v) => v.type === t).map((v) => ({ value: v.id, label: v.title }))],
+        hint: 'Готовая сборка этого типа: выберите и меняйте параметры дальше. Печать и стол сохраняются',
+        show: (c: Config) => c.type === t,
+      })),
       { kind: 'number', path: 'body.wheelbase', label: 'Колёсная база', unit: 'мм', min: 60, max: 600, step: 1, hint: 'Между осями (танк: звезда–ленивец)' },
       { kind: 'number', path: 'body.track', label: 'Колея', unit: 'мм', min: 50, max: 500, step: 1, hint: 'Между центрами колёс/гусениц' },
       { kind: 'toggle', path: 'body.compact', label: 'Суперкомпакт', hint: 'Площадка электроники над аккумулятором и мотором с шестернями: шасси можно сделать короче', show: (c) => c.type === 'buggy' },

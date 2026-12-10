@@ -19,6 +19,7 @@ function makeConfig(): Config {
   return {
     v: 1,
     name: 'Test Buggy',
+    variant: '',
     type: 'buggy',
     body: { frame: 'plate', wheelbase: 250, track: 220, trackRear: 0, clearance: 25, length: 300, width: 160, thickness: 2, lightening: 'none', bumpers: false, compact: false },
     drive: { layout: 'rwd', axle: 'spool', transfer: 'direct', module: 0.5, pinion: 11, spur: 55, ring: 40, ringPinion: 12, axleD: 4, motorsPerSide: 1, mountWall: 0, gearWidth: 0, bevelModule: 0, bevelFace: 0 },

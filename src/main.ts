@@ -2,7 +2,7 @@ import './styles.css';
 import { cloneSpec, getBattery, getMotor, getServo, getSpring } from './model/catalog';
 import type { BoardSpec } from './model/catalog/types';
 import { normalizeConfig, type ChassisType, type Config } from './model/config';
-import { PRESETS, defaultConfig, presetConfig } from './model/presets';
+import { PRESETS, defaultConfig, presetConfig, variantConfig } from './model/presets';
 import { editPath, getPath, setPath } from './model/schema';
 import { decodeConfig, encodeConfig } from './model/share';
 import { download, h, svgEl, toast } from './ui/dom';
@@ -405,7 +405,17 @@ function apply(next: Config, commit: boolean) {
 }
 
 function change(path: string, value: unknown, commit: boolean) {
+  if (path === 'variant') return pickVariant(String(value));
   apply(normalizeConfig(editPath(cfg, path, value), cfg), commit);
+}
+
+/** Another preset of the current type: a whole new config (print settings kept), undoable. */
+function pickVariant(id: string) {
+  if (id === cfg.variant) return;
+  pushUndo(cfg);
+  restore(variantConfig(cfg.type, id, { print: cfg.print }));
+  viewer.requestFit();
+  select(null);
 }
 
 function pickCatalog(path: string, id: string) {
@@ -439,10 +449,10 @@ function pickType(id: ChassisType) {
   persist();
 }
 
-/** Return the current chassis type's preset values (print settings are kept). */
+/** Return the current preset's values (the type's, or the chosen preset inside it; print settings are kept). */
 function resetScene() {
   pushUndo(cfg);
-  restore(presetConfig(cfg.type, { print: cfg.print }));
+  restore(variantConfig(cfg.type, cfg.variant, { print: cfg.print }));
   viewer.requestFit();
   select(null);
 }

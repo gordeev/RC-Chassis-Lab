@@ -109,10 +109,11 @@ describe('paramLimits', () => {
     expect(l['wheels.d'].max).toBe(150 - 12);
   });
 
-  it('skid with N20 caps the track so the shaft reaches the hub, and gear drives cap the spur', () => {
+  it('skid with N20 caps the track where the hub boss (≤ 25 mm) still reaches the shaft, and gear drives cap the spur', () => {
     const c = presetConfig('skid');
     c.motor = { ...c.motor, kind: 'n20', d: 12, len: 15, shaftLen: 10, gearbox: { len: 9, w: 12, h: 10, outX: 0, ratio: 100 } };
-    expect(paramLimits(c)['body.track'].max).toBe(104 + 2 * (2 - 3 + 10) + 28);
+    // plate 104 + tyre 28 + on each side: mount face 6 mm past the plate edge, 0.5 gap, boss up to 25
+    expect(paramLimits(c)['body.track'].max).toBe(104 + 28 + 2 * (6 + 0.5 + 25));
     const g = presetConfig('skid');
     g.motor = { ...g.motor, kind: 'can', gearbox: undefined };
     expect(paramLimits(g)['drive.spur'].max).toBeGreaterThan(10);
