@@ -174,6 +174,15 @@ function axleDiameter(v: unknown): number {
 /** Fallback hand-typed hub bearing size (an MR105-sized bore). */
 export const DEFAULT_BEARING_CUSTOM: CustomBearingSize = { d: 5, D: 10, B: 4 };
 
+/**
+ * Deck rotation flag: `rot: 90` survives, anything else (0, junk) drops the key so a
+ * config saved before boards could be turned keeps serializing exactly as before.
+ */
+function boardRot(b: BoardSpec): BoardSpec {
+  const { rot, ...rest } = b ?? ({} as BoardSpec);
+  return rot === 90 ? { ...rest, rot: 90 } : rest;
+}
+
 /** Hand-typed hub bearing: the default when absent/not numbers, then clamped (D clears the bore). */
 function normalizeBearingCustom(v: unknown): CustomBearingSize {
   const s = isObj(v) ? v : {};
@@ -269,5 +278,8 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
     const maxW = b.track - w.w - 6;
     if (b.width > maxW) b.width = Math.max(30, maxW);
   }
+
+  // boards carry no ranges to clamp; only the deck rotation flag is sanitized
+  c.boards = Array.isArray(c.boards) ? c.boards.map(boardRot) : [];
   return c;
 }

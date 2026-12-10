@@ -319,7 +319,8 @@ export interface DeckSlot { board: BoardSpec; x: number; y: number }
 
 /** Pack boards onto a deck: simple shelf packing along X in rows. */
 export function packBoards(boards: BoardSpec[], maxW: number, gap = 4): { slots: DeckSlot[]; l: number; w: number } {
-  const sorted = boards.map((b) => (b.w > b.l ? { ...b, l: b.w, w: b.l, holes: b.holes.map((h) => ({ x: h.y, y: h.x })) } : b)).sort((a, b) => b.w - a.w);
+  // the automatic layout is long side along X; rot: 90 asks for the opposite, so the swap is xor-ed with the flag
+  const sorted = boards.map((b) => ((b.w > b.l) !== (b.rot === 90) ? { ...b, l: b.w, w: b.l, holes: b.holes.map((h) => ({ x: h.y, y: h.x })) } : b)).sort((a, b) => b.w - a.w);
   const rows: { items: BoardSpec[]; w: number; l: number }[] = [];
   for (const b of sorted) {
     const row = rows.find((r) => r.w + gap + b.w <= maxW && r.items.length < 3);

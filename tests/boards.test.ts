@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { BOARDS, getBoard } from '../src/model/catalog';
+import type { BoardSpec } from '../src/model/catalog/types';
+import { normalizeConfig } from '../src/model/config';
+import { defaultConfig } from '../src/model/presets';
+import { decodeConfig, encodeConfig } from '../src/model/share';
+import { packBoards } from '../src/parts/components';
 
 /** Boards added for "more boards in the catalog": ESP32 / XIAO / Pico / Raspberry Pi. */
 const NEW_BOARD_IDS = [
@@ -78,5 +83,55 @@ describe('board catalog', () => {
     for (const id of ['esc-brushed-30a', 'esc-brushed-micro', 'esc-bl-60a', 'rx-4ch', 'rx-micro', 'nano', 'uno', 'esp32-devkit', 'l298n', 'tb6612', 'buck-lm2596']) {
       expect(getBoard(id), `${id} is still in the catalog`).toBeDefined();
     }
+  });
+});
+
+describe('board rotation on the electronics deck', () => {
+  const nano = getBoard('nano')!; // 43.2 × 18 mm, non-square
+
+  const slotBoard = (boards: BoardSpec[]) => packBoards(boards, 100).slots[0].board;
+
+  it('packs the automatic orientation long side along X', () => {
+    const b = slotBoard([nano]);
+    expect(b.l >= b.w).toBe(true);
+    expect([b.l, b.w]).toEqual([43.2, 18]);
+  });
+
+  it('a rot: 90 board keeps the turned outline and its holes follow it', () => {
+    const b = slotBoard([{ ...nano, rot: 90 }]);
+    expect(b.l < b.w).toBe(true);
+    expect([b.l, b.w]).toEqual([18, 43.2]);
+    expect(b.holes).toEqual(nano.holes.map((h) => ({ x: h.y, y: h.x })));
+  });
+
+  it('rot: 90 asks for the turned shape even when the spec is stored wide-side-long', () => {
+    const wide: BoardSpec = { ...nano, l: 18, w: 43.2, holes: nano.holes.map((h) => ({ x: h.y, y: h.x })) };
+    expect(slotBoard([wide]).l, 'without rot the wide spec is swapped back').toBe(43.2);
+    expect(slotBoard([{ ...wide, rot: 90 }]).l, 'with rot: 90 it stays turned').toBe(18);
+  });
+
+  it('normalizeConfig keeps rot: 90 and drops rot: 0 and junk values', () => {
+    const base = defaultConfig();
+    expect(base.boards.length, 'the default model carries boards').toBeGreaterThan(0);
+
+    expect(normalizeConfig({ boards: [{ ...nano, rot: 90 }] }, base).boards[0].rot).toBe(90);
+    for (const rot of [0, 45, '90', null, undefined]) {
+      const b = normalizeConfig({ boards: [{ ...nano, rot }] }, base).boards[0];
+      expect('rot' in b, `rot: ${String(rot)} leaves no key behind`).toBe(false);
+      expect([b.l, b.w], `${nano.id} geometry survives`).toEqual([nano.l, nano.w]);
+    }
+  });
+
+  it('survives a share link and leaves a board without rot encoded as before', () => {
+    const base = defaultConfig();
+    const turned = normalizeConfig({ boards: [{ ...nano, rot: 90 }] }, base);
+    expect(decodeConfig(encodeConfig(turned), base)!.boards[0].rot).toBe(90);
+    expect(encodeConfig(normalizeConfig({}, base)), 'an untouched config encodes unchanged').toBe(encodeConfig(base));
+  });
+
+  it('normalizeConfig turns a non-array boards value into an empty list', () => {
+    const base = { ...defaultConfig(), boards: undefined as unknown as BoardSpec[] };
+    expect(normalizeConfig({}, base).boards).toEqual([]);
+    expect(normalizeConfig({ boards: 'nano' }, base).boards).toEqual([]);
   });
 });

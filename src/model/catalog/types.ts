@@ -103,6 +103,8 @@ export interface BoardSpec {
   /** mounting hole centres from the board's lower-left corner (x along l, y along w); empty = no holes */
   holes: { x: number; y: number }[];
   holeD: number;
+  /** turned 90° on the deck from the automatic orientation (long side along X) */
+  rot?: 0 | 90;
 }
 
 export interface SpringSpec {

@@ -260,7 +260,8 @@ export class ParamPanel {
         current = c.boards;
         list.replaceChildren(
           ...(c.boards.length ? c.boards.map((b, i) => h('div', { class: 'chip' },
-            h('span', { class: 'chip-name' }, b.name), h('span', { class: 'chip-dim' }, `${b.l}×${b.w}×${b.h}`),
+            h('span', { class: 'chip-name' }, b.name), h('span', { class: 'chip-dim' }, b.rot === 90 ? `${b.w}×${b.l}×${b.h}` : `${b.l}×${b.w}×${b.h}`),
+            h('button', { type: 'button', class: 'chip-x', title: 'Повернуть на 90°', 'aria-label': `Повернуть ${b.name}`, 'aria-pressed': String(b.rot === 90), onclick: () => this.h0.boards(c.boards.map((x, k) => (k === i ? { ...x, rot: x.rot === 90 ? 0 : 90 } : x))) }, svgEl(icon('rotate'))),
             h('button', { type: 'button', class: 'chip-x', 'aria-label': `Убрать ${b.name}`, onclick: () => this.h0.boards(c.boards.filter((_, k) => k !== i)) }, svgEl(icon('close'))))) : [h('p', { class: 'info-line' }, 'Плат нет — площадка не печатается')]),
         );
       },
