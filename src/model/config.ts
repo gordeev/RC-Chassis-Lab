@@ -23,6 +23,8 @@ export interface Config {
     wheelbase: number;
     /** wheel centre to wheel centre across; tank: track centre to track centre */
     track: number;
+    /** rear axle track, mm; 0 = same as `track` (skid and tank keep one track) */
+    trackRear: number;
     /** ground to the underside of the chassis plate / frame rails */
     clearance: number;
     /** chassis plate / frame length and width */
@@ -218,6 +220,8 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   const b = c.body;
   b.wheelbase = clamp(b.wheelbase, 60, 600);
   b.track = clamp(b.track, 50, 500);
+  // 0 = the rear axle keeps the front track (see trackOf); junk is that 0
+  b.trackRear = typeof b.trackRear === 'number' && b.trackRear > 0 ? clamp(b.trackRear, 50, 500) : 0;
   b.clearance = clamp(b.clearance, 3, 150);
   b.length = clamp(b.length, 60, 800);
   b.width = clamp(b.width, 30, 400);
@@ -309,4 +313,9 @@ export function gearSizes(c: Config): { spurW: number; bevelM: number; bevelFace
     bevelM,
     bevelFace: d.bevelFace > 0 ? d.bevelFace : Math.max(4, bevelM * 6),
   };
+}
+
+/** Track of the rear axle (x < 0) or the front one; skid and tank keep one track. */
+export function trackOf(c: Config, rear: boolean): number {
+  return rear && c.body.trackRear > 0 && c.type !== 'skid' && c.type !== 'tank' ? c.body.trackRear : c.body.track;
 }

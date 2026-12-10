@@ -8,7 +8,7 @@ import { box, cyl, cylY, diff, move, rotate, mirror, union } from '../cad/csg';
 import { gearCenterDistance, gearOuterR } from '../cad/profiles';
 import { Tf } from '../cad/transform';
 import { bearingForShaft, bearingLabel, screwSpec } from '../model/catalog/hardware';
-import { gearSizes, type Config } from '../model/config';
+import { gearSizes, trackOf, type Config } from '../model/config';
 import { Ctx } from './ctx';
 import type { Assembly, Finish, PartDef } from './types';
 import { bumper, chassisPlate, crossMember, frameRail, type Keepout, type MountHole } from '../parts/chassis';
@@ -80,7 +80,7 @@ function addWheels(ctx: Ctx, xs: number[], opts: { dBore?: ShaftBore; free?: boo
   let nCollar = 0;
   for (const x of xs) {
     for (const side of [1, -1] as const) {
-      const tf = wheelTf(x, side, c.body.track / 2, g.w, g.R);
+      const tf = wheelTf(x, side, trackOf(c, x < 0) / 2, g.w, g.R);
       const idx = [ctx.place(rimId, rp.toWheel.then(tf), [0, side * 1.6, 0]), ctx.place(tyreId, tf, [0, side * 1.9, 0])];
       if (hub) idx.push(ctx.place(hub, T().move(0, 0, g.hubInnerZ - 2).then(tf), [0, side * 1.2, 0]));
       if (beadId) idx.push(ctx.place(beadId, T().move(0, 0, g.w).then(tf), [0, side * 2.2, 0]));
@@ -441,6 +441,7 @@ function buildBuggy(ctx: Ctx): void {
   const frontX = wb / 2;
   const plateW = c.body.width;
   const wi = ht - g.w / 2; // wheel inner face
+  const htR = trackOf(c, true) / 2; const wiR = htR - g.w / 2; // rear axle
 
   // ---- rear drive: motor + spur stage in the middle of the axle (gears inboard),
   // bearing blocks near both wheels
@@ -449,7 +450,7 @@ function buildBuggy(ctx: Ctx): void {
   const bb = bearingBlock(b, { h: R - zTop, tol, screw: c.print.screw });
   const bbId = printPart(ctx, 'bearing-block', 'Опора подшипника', 'drive', bb.node, { note: 'Печать на боку (профилем на стол): нагрузка от оси вдоль слоёв, без поддержек' });
   const bbT = bb.t;
-  const bbY = Math.min(plateW / 2 - bbT / 2 - 1, wi - bbT / 2 - 2);
+  const bbY = Math.min(plateW / 2 - bbT / 2 - 1, wiR - bbT / 2 - 2);
   let blocks = 0;
   for (const sy of [1, -1] as const) {
     // the motor body sits on the right half: skip that block if it would land on the motor mount
@@ -463,7 +464,7 @@ function buildBuggy(ctx: Ctx): void {
   }
   ctx.screw(c.print.screw, t + 8, 2 * blocks);
   ctx.buy('hardware', 'Подшипник', bearingLabel(b), blocks, undefined, 'в опорах оси');
-  const axleLen = 2 * ht + g.w - 6;
+  const axleLen = 2 * htR + g.w - 6;
   addAxleRod(ctx, 'rear', rearX, R, axleLen, c.drive.axleD);
   if (c.drive.axle === 'diff') ctx.warn('info', 'Для багги на плите используется сплошная ось (spool); дифференциал доступен в мостах трака/краулера');
 
@@ -672,6 +673,7 @@ function buildSolidAxle(ctx: Ctx): void {
   const { bevelM, bevelFace } = gearSizes(c);
   const ringR = gearOuterR(bevelM, d.ring);
   const wi = ht - g.w / 2;
+  const htR = trackOf(c, true) / 2; const wiR = htR - g.w / 2; // rear axle
   const t = c.body.thickness;
   const railT = 3;
   const railH = Math.max(16, Math.min(26, wb * 0.08));
@@ -692,12 +694,13 @@ function buildSolidAxle(ctx: Ctx): void {
   const pinSpec = { m: bevelM, ring: d.ring, z: d.ringPinion, face: bevelFace, hubLen: 6, bore: d.axleD + tol };
   const geoms = {
     front: axleHousingGeom(d.axleD, b, ringR, wi - kpIn - kingOff, -1, pinSpec),
-    rear: axleHousingGeom(d.axleD, b, ringR, wi - 3, 1, pinSpec),
+    rear: axleHousingGeom(d.axleD, b, ringR, wiR - 3, 1, pinSpec),
   };
   const rt = geoms.rear.rt;
   // C-hub gap: the knuckle arm clears the tube end, the joint fits between the kingpin bosses
   const gapF = Math.max(2 * rt + 10, jointR ? 2 * (jointR + 0.8) + 10.6 : 0);
   const stubEnd = ht + g.w / 2 + (c.wheels.hub === 'bearing' ? 7 : -1);
+  const stubEndR = htR + g.w / 2 + (c.wheels.hub === 'bearing' ? 7 : -1);
   // the tie rod rides on the knuckle arms just above the tube: the rails and
   // the leaf packs have to pass over it
   const armZ = Math.max(gapF / 2 - 2.5, rt + 2.5);
@@ -800,7 +803,7 @@ function buildSolidAxle(ctx: Ctx): void {
     }
     // axle shafts: straight through a rigid axle; a steered one ends at the
     // joints (driven) or carries stub axles in the knuckles only
-    if (!steer) addAxleRod(ctx, which, ax, R, 2 * stubEnd, d.axleD);
+    if (!steer) addAxleRod(ctx, which, ax, R, 2 * stubEndR, d.axleD);
     else {
       const kp = geo.half + kingOff;
       const [kli, kri] = addSolidSteering(ctx, { ax, R, kp, rt, wi, gap: gapF, jointR, tol, railY, railT, frameBottom, railH, railHoles, ...(driven && journal ? { journal } : {}) });
@@ -1423,7 +1426,7 @@ export function buildAssembly(cfg: Config): Assembly {
   const wheelRpm = cfg.motor.gearbox ? rpm : rpm / Math.max(ctx.stats.gearRatio, 0.01);
   ctx.stats.topSpeedKmh = Math.round(((0.8 * wheelRpm) * 2 * Math.PI * R * 60) / 1e6 * 10) / 10;
   if (cfg.steering.kind === 'servo') ctx.stats.turnRadius = Math.round(cfg.body.wheelbase / Math.tan((cfg.steering.maxAngle * Math.PI) / 180) + cfg.body.track / 2);
-  const W = cfg.type === 'tank' ? cfg.body.track + cfg.tracks.width : cfg.body.track + cfg.wheels.w;
+  const W = cfg.type === 'tank' ? cfg.body.track + cfg.tracks.width : Math.max(trackOf(cfg, false), trackOf(cfg, true)) + cfg.wheels.w;
   const L = Math.max(cfg.body.length + (cfg.body.bumpers ? 30 : 0), cfg.body.wheelbase + (cfg.type === 'tank' ? 2 * R : cfg.wheels.d));
   // height needs the meshes: the worker replaces this with the measured box
   ctx.stats.overall = [Math.round(L), Math.round(W), 0];

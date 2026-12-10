@@ -1,5 +1,5 @@
 import { bearingForShaft } from './catalog/hardware';
-import { gearSizes, type Config } from './config';
+import { gearSizes, trackOf, type Config } from './config';
 
 /**
  * Allowed range of the parameters whose sensible range depends on other
@@ -63,9 +63,12 @@ export function paramLimits(c: Config): Record<string, Limit> {
 
     // 3. Chassis must fit between the wheels.
     const trackPlain = c.body.width + c.wheels.w + 6;
-    setMax('body.width', c.body.track - c.wheels.w - 6, `Шире пространства между колёсами (колея ${mm(c.body.track)}, шина ${mm(c.wheels.w)})`);
+    const trackIn = Math.min(trackOf(c, false), trackOf(c, true));
+    setMax('body.width', trackIn - c.wheels.w - 6, `Шире пространства между колёсами (колея ${mm(trackIn)}, шина ${mm(c.wheels.w)})`);
     const whyTrack = `Шасси ${mm(c.body.width)} мм не помещается между колёсами`;
     setMin('body.track', trackPlain, whyTrack);
+    // a separate rear track is bounded by the same chassis width
+    if (c.body.trackRear > 0) setMin('body.trackRear', c.body.width + c.wheels.w + 6, 'Шасси не помещается между задними колёсами');
     // a coaxial gearmotor (N20) on a skid plate: its shaft must reach into the wheel hub
     if (c.type === 'skid' && c.motor.kind === 'n20' && c.motor.gearbox) {
       const wall = c.drive.mountWall > 0 ? c.drive.mountWall : 3;

@@ -13,6 +13,7 @@ function makeBaseConfig(): Config {
       frame: 'plate',
       wheelbase: 250,
       track: 220,
+      trackRear: 0,
       clearance: 25,
       length: 300,
       width: 160,
