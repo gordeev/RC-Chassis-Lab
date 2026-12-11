@@ -1,0 +1,306 @@
+import { mul, rotZ, translation, type Mat4 } from '../cad/transform';
+
+/**
+ * Steering linkage kinematics: the real closures of the arms, tie rod, links, horn and slider in the
+ * vehicle's XY plane (every joint is a vertical pin or a loose ball). Build records the linkage it made
+ * (`Assembly.kin`), sizes the slots from `sweepSteer`, and the steer preview / sweep pose the parts
+ * with `solveSteer` instead of assuming ideal Ackermann angles.
+ */
+
+export type P2 = [number, number];
+
+export interface SteerKin {
+  /** kingpins and arm vectors (arm tip − kingpin) at rest: left (+Y) and right */
+  kL: P2;
+  aL: P2;
+  kR: P2;
+  aR: P2;
+  /** one-piece tie rod between the arm tips; `inst` = instances that move with it */
+  tie?: { inst: number[] };
+  /** servo horn turning about `pivot`; `pin` = its link / rod pin at rest */
+  horn?: { inst: number[]; pivot: P2; pin: P2 };
+  /** the horn pin rides in a slot along the tie rod (servo over the beam) */
+  hornOnRod?: boolean;
+  /**
+   * links from the horn pin to an arm tip (`to` = side): two on a plate servo, one drag link on a solid
+   * axle; `arm` = the knuckle's own steering arm for it (kingpin to tip, at rest) instead of the tie-rod arm
+   */
+  links?: { inst: number; to: 1 | -1; arm?: P2; soft?: boolean }[];
+  /** linear actuator: a pin at fixed `x` slides along Y and rides in a slot across the rod, `at` mm from its right eye */
+  slider?: { inst: number[]; x: number; y0: number; at: number };
+}
+
+export interface SteerState {
+  /** the linkage closes all the way to the asked angle */
+  ok: boolean;
+  /** inner-wheel angle reached (deg, + = left turn) */
+  reached: number;
+  /** wheel angles (deg, + = turned to the left) */
+  left: number;
+  right: number;
+  /** horn turn (deg) and slider travel (mm) */
+  horn: number;
+  slide: number;
+  /** the horn pin's slide along the rod slot / the slider pin's offset across the rod (mm, from rest) */
+  along: number;
+  across: number;
+  /**
+   * a `soft` drag link's dead point: the inner-wheel angle (deg, signed) past which its servo no longer
+   * drives the knuckle (the tie rod still closes; the horn stays at its last angle)
+   */
+  driverJam?: number;
+  /** largest |horn|, |slide|, |along|, |across| on the way from straight ahead */
+  ext: { horn: number; slide: number; along: number; across: number };
+  /** linkage instance → extra transform for this pose */
+  poses: Map<number, Mat4>;
+}
+
+const D = Math.PI / 180;
+const rot = (v: P2, a: number): P2 => [v[0] * Math.cos(a) - v[1] * Math.sin(a), v[0] * Math.sin(a) + v[1] * Math.cos(a)];
+const add = (a: P2, b: P2): P2 => [a[0] + b[0], a[1] + b[1]];
+const sub = (a: P2, b: P2): P2 => [a[0] - b[0], a[1] - b[1]];
+const len = (a: P2) => Math.hypot(a[0], a[1]);
+const dot = (a: P2, b: P2) => a[0] * b[0] + a[1] * b[1];
+
+/** Root of `f` nearest to `x0` within ±`span` (scan, then bisection); null when the closure has none. */
+function near(f: (x: number) => number, x0: number, span: number, n = 40): number | null {
+  const f0 = f(x0);
+  if (Math.abs(f0) < 1e-12) return x0;
+  for (let k = 1; k <= n; k++) {
+    for (const s of [1, -1]) {
+      let a = x0 + (s * (k - 1) * span) / n;
+      const b = x0 + (s * k * span) / n;
+      let fa = f(a);
+      const fb = f(b);
+      if (fa * fb > 0) continue;
+      let hi = b;
+      for (let i = 0; i < 60; i++) {
+        const m = (a + hi) / 2;
+        const fm = f(m);
+        if (fa * fm <= 0) hi = m;
+        else {
+          a = m;
+          fa = fm;
+        }
+      }
+      return (a + hi) / 2;
+    }
+  }
+  return null;
+}
+
+/** Transform that carries segment a0→b0 onto a→b (same length): a turn about Z plus a shift. */
+function segMove(a0: P2, b0: P2, a: P2, b: P2): Mat4 {
+  const d = Math.atan2(b[1] - a[1], b[0] - a[0]) - Math.atan2(b0[1] - a0[1], b0[0] - a0[0]);
+  return mul(translation(a[0], a[1], 0), mul(rotZ(d / D), translation(-a0[0], -a0[1], 0)));
+}
+
+const turnAbout = (p: P2, a: number): Mat4 => mul(translation(p[0], p[1], 0), mul(rotZ(a / D), translation(-p[0], -p[1], 0)));
+
+/**
+ * Pose of the linkage when the inner wheel turns `deg` (+ = left): followed from straight ahead in steps
+ * of ≤ `step`° so every closure stays on its branch. Stops (ok = false) where a closure has no solution:
+ * a rod or link through dead centre, a horn that cannot reach.
+ */
+export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: LinkagePoints) => void): SteerState {
+  const tipL0 = add(k.kL, k.aL);
+  const tipR0 = add(k.kR, k.aR);
+  const A = (side: 1 | -1, phi: number): P2 => (side > 0 ? add(k.kL, rot(k.aL, phi)) : add(k.kR, rot(k.aR, phi)));
+  const tip0 = (side: 1 | -1) => (side > 0 ? tipL0 : tipR0);
+  const rodLen = len(sub(tipL0, tipR0));
+  const horn = k.horn;
+  const hornR = horn ? len(sub(horn.pin, horn.pivot)) : 0;
+  const horn0 = horn ? Math.atan2(horn.pin[1] - horn.pivot[1], horn.pin[0] - horn.pivot[0]) : 0;
+  const H = (t: number): P2 => (horn ? add(horn.pivot, rot([hornR, 0], horn0 + t)) : [0, 0]);
+  const linkLen = (to: 1 | -1) => len(sub(tip0(to), horn ? horn.pin : [0, 0]));
+  // the drag link's own steering arm (solid axle), else the tie-rod arm
+  const dragArm = k.links?.length === 1 ? k.links[0].arm : undefined;
+  const Ad = (side: 1 | -1, phi: number): P2 => (dragArm ? add(side > 0 ? k.kL : k.kR, rot(dragArm, phi)) : A(side, phi));
+  const dragLen = (to: 1 | -1) => len(sub(Ad(to, 0), horn ? horn.pin : [0, 0]));
+  const rodFrame = (pl: number, pr: number) => {
+    const L = A(1, pl);
+    const R = A(-1, pr);
+    const u: P2 = [(L[0] - R[0]) / rodLen, (L[1] - R[1]) / rodLen];
+    return { L, R, u, n: [-u[1], u[0]] as P2 };
+  };
+  const rest = rodFrame(0, 0);
+  const along0 = horn ? dot(sub(horn.pin, rest.R), rest.u) : 0;
+
+  let phiL = 0;
+  let phiR = 0;
+  let th = 0;
+  let slide = 0;
+  let along = 0;
+  let across = 0;
+  let reached = 0;
+  let ok = true;
+  const ext = { horn: 0, slide: 0, along: 0, across: 0 };
+  // the driver (horn or slider) must keep moving one way: where it would have to turn back, the servo
+  // or actuator pushes the linkage through its dead point and cannot steer further
+  let drv = 0;
+  let drvDir = 0;
+  const soft = k.links?.length === 1 && !!k.links[0].soft;
+  let driverJam: number | undefined;
+  const steps = Math.max(1, Math.ceil(Math.abs(deg) / step));
+  for (let i = 1; i <= steps && Math.abs(deg) > 1e-9; i++) {
+    const a = (deg * i) / steps;
+    const inner: 1 | -1 = a > 0 ? 1 : -1;
+    const outer = (-inner) as 1 | -1;
+    const pi = a * D;
+    let pl = inner > 0 ? pi : phiL;
+    let pr = inner > 0 ? phiR : pi;
+    let t = th;
+    if (k.tie) {
+      const o = near((x) => len(sub(A(inner, pi), A(outer, x))) - rodLen, inner > 0 ? phiR : phiL, 8 * D);
+      if (o === null) {
+        ok = false;
+        break;
+      }
+      if (inner > 0) pr = o;
+      else pl = o;
+    } else if (horn && k.links?.length === 2) {
+      // both links on one horn pin: the inner link sets the horn, the horn sets the outer wheel
+      const tt = near((x) => len(sub(A(inner, pi), H(x))) - linkLen(inner), th, 12 * D);
+      if (tt === null) {
+        ok = false;
+        break;
+      }
+      const o = near((x) => len(sub(A(outer, x), H(tt))) - linkLen(outer), inner > 0 ? phiR : phiL, 12 * D);
+      if (o === null) {
+        ok = false;
+        break;
+      }
+      t = tt;
+      if (inner > 0) pr = o;
+      else pl = o;
+    }
+    // the driver of a tie rod
+    let al = 0;
+    let ac = 0;
+    let sl = slide;
+    if (k.tie) {
+      const f = rodFrame(pl, pr);
+      if (horn && k.hornOnRod) {
+        const tt = near((x) => dot(sub(H(x), f.R), f.n), th, 12 * D);
+        if (tt === null) {
+          ok = false;
+          break;
+        }
+        t = tt;
+        al = dot(sub(H(tt), f.R), f.u) - along0;
+      } else if (horn && k.links?.length === 1) {
+        const to = k.links[0].to;
+        const tt = driverJam === undefined ? near((x) => len(sub(Ad(to, to > 0 ? pl : pr), H(x))) - dragLen(to), th, 12 * D) : null;
+        if (tt === null) {
+          if (!soft) {
+            ok = false;
+            break;
+          }
+          driverJam ??= reached;
+        } else t = tt;
+      }
+      if (k.slider) {
+        const s = k.slider;
+        if (Math.abs(f.u[1]) < 1e-6) {
+          ok = false;
+          break;
+        }
+        const y = f.R[1] + (s.at - (s.x - f.R[0]) * f.u[0]) / f.u[1];
+        sl = y - s.y0;
+        ac = dot(sub([s.x, y], f.R), f.n);
+      }
+    }
+    const d = k.slider ? sl : t;
+    const dd = d - drv;
+    if (Math.abs(dd) > 1e-7 && driverJam === undefined) {
+      if (drvDir !== 0 && Math.sign(dd) !== drvDir) {
+        if (!soft) {
+          ok = false;
+          break;
+        }
+        driverJam = reached;
+        t = th;
+      } else drvDir = Math.sign(dd);
+    }
+    drv = driverJam === undefined ? d : drv;
+    phiL = pl;
+    phiR = pr;
+    th = t;
+    slide = sl;
+    along = al;
+    across = ac;
+    reached = a;
+    ext.horn = Math.max(ext.horn, Math.abs(th / D));
+    ext.slide = Math.max(ext.slide, Math.abs(slide));
+    ext.along = Math.max(ext.along, Math.abs(along));
+    ext.across = Math.max(ext.across, Math.abs(across));
+    if (visit) {
+      const pinS: P2 | undefined = k.slider ? [k.slider.x, k.slider.y0 + slide] : undefined;
+      visit({ L: A(1, phiL), R: A(-1, phiR), ...(horn ? { H: H(th) } : {}), ...(pinS ? { S: pinS } : {}) });
+    }
+  }
+
+  const poses = new Map<number, Mat4>();
+  const L = A(1, phiL);
+  const R = A(-1, phiR);
+  if (k.tie) for (const i of k.tie.inst) poses.set(i, segMove(tipR0, tipL0, R, L));
+  if (horn) {
+    for (const i of horn.inst) poses.set(i, turnAbout(horn.pivot, th));
+    for (const l of k.links ?? []) {
+      if (l.arm) poses.set(l.inst, segMove(horn.pin, Ad(l.to, 0), H(th), Ad(l.to, l.to > 0 ? phiL : phiR)));
+      else poses.set(l.inst, segMove(horn.pin, tip0(l.to), H(th), l.to > 0 ? L : R));
+    }
+  }
+  if (k.slider) for (const i of k.slider.inst) poses.set(i, translation(0, slide, 0));
+  return { ok, reached, left: phiL / D, right: phiR / D, horn: th / D, slide, along, across, ...(driverJam !== undefined ? { driverJam } : {}), ext, poses };
+}
+
+/** Joint positions of one pose: arm tips, horn pin, slider pin. */
+export interface LinkagePoints {
+  L: P2;
+  R: P2;
+  H?: P2;
+  S?: P2;
+}
+
+/**
+ * Forward-most x the linkage pieces reach over ±`maxDeg` where |y| ≤ `yMax`: the tie rod (tip to tip)
+ * and the links (horn pin to tip) as flat bars of half width `r` seen from above.
+ */
+export function linkageFrontX(k: SteerKin, maxDeg: number, yMax: number, r: number): number {
+  let best = -Infinity;
+  const seg = (a: P2, b: P2) => {
+    for (let i = 0; i <= 32; i++) {
+      const x = a[0] + ((b[0] - a[0]) * i) / 32;
+      const y = a[1] + ((b[1] - a[1]) * i) / 32;
+      if (Math.abs(y) <= yMax + r) best = Math.max(best, x + r);
+    }
+  };
+  const look = (p: LinkagePoints) => {
+    if (k.tie) seg(p.R, p.L);
+    if (p.H) for (const l of k.links ?? []) seg(p.H, l.to > 0 ? p.L : p.R);
+  };
+  look({ L: add(k.kL, k.aL), R: add(k.kR, k.aR), ...(k.horn ? { H: k.horn.pin } : {}) });
+  solveSteer(k, maxDeg, 1, look);
+  solveSteer(k, -maxDeg, 1, look);
+  return best;
+}
+
+/** Largest horn turn, slider travel and slot offsets over ±`maxDeg`, and how far the linkage closes each way. */
+export function sweepSteer(k: SteerKin, maxDeg: number): { ok: boolean; left: number; right: number; jamLeft?: number; jamRight?: number; ext: SteerState['ext'] } {
+  const l = solveSteer(k, maxDeg);
+  const r = solveSteer(k, -maxDeg);
+  return {
+    ok: l.ok && r.ok,
+    left: l.reached,
+    right: -r.reached,
+    ...(l.driverJam !== undefined ? { jamLeft: l.driverJam } : {}),
+    ...(r.driverJam !== undefined ? { jamRight: -r.driverJam } : {}),
+    ext: {
+      horn: Math.max(l.ext.horn, r.ext.horn),
+      slide: Math.max(l.ext.slide, r.ext.slide),
+      along: Math.max(l.ext.along, r.ext.along),
+      across: Math.max(l.ext.across, r.ext.across),
+    },
+  };
+}

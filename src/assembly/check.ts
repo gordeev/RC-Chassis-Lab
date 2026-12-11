@@ -7,6 +7,7 @@
  * the tests back with the manifold evaluator.
  */
 import { apply, mul, translation, type Mat4 } from '../cad/transform';
+import { solveSteer } from './linkage';
 import { partParams } from './params';
 import type { Assembly, Explain, Warning } from './types';
 
@@ -98,10 +99,30 @@ export function wheelAngle(deg: number, side: 1 | -1, kp: number, o: { wheelbase
 
 /**
  * Steering preview pose: the extra transform of every instance that moves when the inner wheel locks
- * `deg` (+ = left). Knuckles, stubs and wheels turn about their kingpins; the linkage (tie rod, links,
- * horn) moves with the mean displacement of the arm tips (an approximation: enough to see it follow).
+ * `deg` (+ = left). Knuckles, stubs and wheels turn about their kingpins. With the linkage recorded
+ * (`asm.kin`) the outer wheel, rod, links, horn and slider take their solved positions; past the point
+ * where the linkage jams (or without it) the outer wheel follows ideal Ackermann and the linkage the
+ * mean displacement of the arm tips.
  */
 export function steerPose(asm: Assembly, deg: number, o: { wheelbase: number; ackermann: boolean }): Map<number, Mat4> {
+  if (asm.kin) {
+    const st = solveSteer(asm.kin, deg);
+    if (st.ok) {
+      const out = new Map<number, Mat4>(st.poses);
+      for (const g of asm.steer) {
+        const rot = rotationAbout(g.pivot, g.axis, g.pivot[1] >= 0 ? st.left : st.right);
+        for (const k of g.members) out.set(k, rot);
+      }
+      // linkage the solver does not drive (drive-joint blocks at the kingpins) turns half its wheel's angle
+      const linkage = new Set(asm.linkage);
+      asm.instances.forEach((inst, k) => {
+        if (!linkage.has(inst.part) || out.has(k) || !asm.steer.length) return;
+        const g = asm.steer.reduce((a, b) => (Math.hypot(b.pivot[0] - inst.m[12], b.pivot[1] - inst.m[13]) < Math.hypot(a.pivot[0] - inst.m[12], a.pivot[1] - inst.m[13]) ? b : a));
+        out.set(k, rotationAbout(g.pivot, g.axis, (g.pivot[1] >= 0 ? st.left : st.right) / 2));
+      });
+      return out;
+    }
+  }
   const out = new Map<number, Mat4>();
   const disp: V3[] = [];
   for (const g of asm.steer) {
@@ -133,7 +154,8 @@ export function poseClashes(asm: Assembly, ops: CheckOps, pose: Map<number, Mat4
   const statics = asm.instances.map((_, k) => k).filter((k) => !pose.has(k) && infos[k] && !linkage.has(asm.instances[k].part));
   const staticBox = new Map(statics.map((k) => [k, worldBox(infos[k]!, asm.instances[k].m)]));
   const out: Clash[] = [];
-  for (const k of moving) {
+  const posedLinkage = [...pose.keys()].filter((k) => linkage.has(asm.instances[k].part));
+  for (const k of [...moving, ...posedLinkage]) {
     const info = infos[k];
     const rot = pose.get(k);
     if (!info || !rot) continue;
@@ -210,6 +232,55 @@ export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: n
     const statics = asm.instances.map((_, k) => k).filter((k) => !moving.has(k) && boxes[k] && !linkage.has(asm.instances[k].part));
     const wanted = opts.maxAngle;
     const limit = { left: wanted, right: wanted, blockLeft: undefined as string | undefined, blockRight: undefined as string | undefined };
+    const kin = asm.kin;
+    if (kin) {
+      // the real linkage: both wheels, the rod, links and horn move together; a closure that fails is a jam
+      const JAM = '\u0000jam';
+      const posedLink = [...solveSteer(kin, 1).poses.keys()];
+      const hitAt = (deg: number): string | null => {
+        const st = solveSteer(kin, deg);
+        if (!st.ok) return JAM;
+        const moved: [number, Mat4][] = [];
+        for (const g of asm.steer) {
+          const rot = rotationAbout(g.pivot, g.axis, g.pivot[1] >= 0 ? st.left : st.right);
+          for (const k of g.members) moved.push([k, mul(rot, asm.instances[k].m)]);
+        }
+        for (const k of posedLink) moved.push([k, mul(st.poses.get(k)!, asm.instances[k].m)]);
+        for (const [k, m] of moved) {
+          const info = infos[k];
+          if (!info) continue;
+          const bk = worldBox(info, m);
+          for (const s of statics) {
+            if (!overlaps(bk, boxes[s]!)) continue;
+            const a = asm.instances[k].part;
+            const b = asm.instances[s].part;
+            if (isAllowed(a, b)) continue;
+            if (ops.intersect(a, m, b, asm.instances[s].m, false).volume >= CLASH_MIN_VOLUME) return b;
+          }
+        }
+        return null;
+      };
+      for (const dir of [1, -1] as const) {
+        const key = dir > 0 ? 'left' : 'right';
+        const hit = hitAt(dir * wanted);
+        if (!hit) continue;
+        let lo = 0;
+        let hi = wanted;
+        let blocker = hit;
+        while (hi - lo > 0.5) {
+          const mid = (lo + hi) / 2;
+          const h = hitAt(dir * mid);
+          if (h) {
+            hi = mid;
+            blocker = h;
+          } else lo = mid;
+        }
+        limit[key] = Math.floor(lo * 2) / 2;
+        const name = blocker === JAM ? 'мёртвую точку рулевых тяг' : names.get(blocker);
+        if (dir > 0) limit.blockLeft = name;
+        else limit.blockRight = name;
+      }
+    } else
     for (const g of asm.steer) {
       // obstacles: anything inside the sphere the wheel end sweeps
       let rad = 0;

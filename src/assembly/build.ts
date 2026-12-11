@@ -11,6 +11,7 @@ import { bearingForShaftKit, bearingLabel, screwSpec } from '../model/catalog/ha
 import { gearSizes, trackOf, wheelsOf, type Config } from '../model/config';
 import { Ctx } from './ctx';
 import type { Assembly, Finish, PartDef } from './types';
+import { linkageFrontX, sweepSteer, type SteerKin } from './linkage';
 import { bumper, chassisPlate, crossMember, frameRail, type BumperLugs, type Keepout, type MountHole } from '../parts/chassis';
 import { KEY, buttSplit, cutPlan, dovetailSpan, dovetailSplit, maxPieceLen, railSplice, spliceScrews } from '../parts/split';
 import {
@@ -604,25 +605,86 @@ function buildBuggy(ctx: Ctx): void {
   const lin = c.steering.kind === 'linear' ? c.linear : null;
   const linHalfW = lin ? (lin.frameW + 4.8) / 2 : 0; // the pedestal's half width toward the beam
   const thMax = (c.steering.maxAngle * Math.PI) / 180;
-  const travel = (th: number) => Math.max(Math.sin(alpha + th) - Math.sin(alpha), Math.sin(alpha) - Math.sin(alpha - th));
   const laLinMin = lin ? Math.max(11, (FRONT_BEAM_W / 2 + 0.5 + linHalfW) / Math.cos(alpha)) : 0;
-  const la = lin ? Math.min(26, Math.max(laLinMin, (lin.stroke / 2 - 0.3) / travel(thMax))) : Math.max(14, Math.min(22, wb * 0.09));
+  const bridge = !lin && c.steering.servoMount === 'bridge';
+  // plate servo: the horn swings just above the arm plane, as long as the arm (longer for locks past a servo's ±50°)
+  const servoThrow = 50;
+  const gainP = Math.max(1, Math.sin((Math.min(c.steering.maxAngle, 80) * Math.PI) / 180) / Math.sin((servoThrow * Math.PI) / 180));
+  const hornLenOf = (l: number) => Math.max(10, l * Math.cos(alpha) * gainP);
+  const swingOf = (l: number) => Math.min(kp - 6, knuckleReach(knuckleRadius(c.drive.axleD), l, alpha, c.steering.maxAngle) + 2.5);
+  // the linkage as built for arm length l (linkage.ts solves it: arm length, slots, spacers, preview, sweep)
+  const kinOf = (l: number): SteerKin => {
+    const a: [number, number] = [-l * Math.cos(alpha), -l * Math.sin(alpha)];
+    const base: SteerKin = { kL: [frontX, kp], aL: a, kR: [frontX, -kp], aR: [a[0], -a[1]] };
+    const tx = frontX + a[0];
+    if (lin) {
+      const py = linearMid(lin); // the slider pin sits off the rod centre by the actuator's mid-stroke offset
+      return { ...base, tie: { inst: [] }, slider: { inst: [], x: tx, y0: py, at: kp + a[1] + py } };
+    }
+    if (bridge) return { ...base, tie: { inst: [] }, horn: { inst: [], pivot: [frontX, 0], pin: [tx, 0] }, hornOnRod: true };
+    return { ...base, horn: { inst: [], pivot: [tx - hornLenOf(l), 0], pin: [tx, 0] }, links: [{ inst: -1, to: 1 }, { inst: -1, to: -1 }] };
+  };
+  // linear actuator: the longest arm whose solved slider travel fits the stroke (0.3 mm short of its ends)
+  let la = Math.max(14, Math.min(22, wb * 0.09));
+  let linAngle = c.steering.maxAngle;
+  if (lin) {
+    const slideOf = (l: number, deg = c.steering.maxAngle) => sweepSteer(kinOf(l), deg).ext.slide;
+    const room = lin.stroke / 2 - 0.3;
+    if (slideOf(laLinMin) > room) {
+      la = laLinMin;
+      let lo = 0;
+      let hi = c.steering.maxAngle;
+      for (let i = 0; i < 24; i++) {
+        const mid = (lo + hi) / 2;
+        if (slideOf(la, mid) > room) hi = mid;
+        else lo = mid;
+      }
+      linAngle = lo;
+    } else {
+      let lo = laLinMin;
+      let hi = 26;
+      if (slideOf(hi) <= room) lo = hi;
+      else for (let i = 0; i < 24; i++) {
+        const mid = (lo + hi) / 2;
+        if (slideOf(mid) > room) hi = mid;
+        else lo = mid;
+      }
+      la = lo;
+    }
+  }
+  // The linkage lies on the arm tips. If the solved sweep carries the rod or a link into the beam bar
+  // (between the forks, |y| < kp − swing): a longer arm first (it keeps them further back); failing
+  // that, they ride over the bar on a spacer on each arm tip, the tip then clear of the upper fork.
+  const linkageR = lin || bridge ? 6.5 : 4;
+  const hitsBar = (l: number) => linkageFrontX(kinOf(l), c.steering.maxAngle, kp - swingOf(l), linkageR) > frontX - FRONT_BEAM_W / 2 - 0.5;
+  let spacer = 0;
+  if (hitsBar(la)) {
+    let longer = 0;
+    if (!lin) for (let l = la + 0.5; l <= 26 && !longer; l += 0.5) if (!hitsBar(l)) longer = l;
+    if (longer) la = longer;
+    else {
+      spacer = Math.ceil(gap / 2 + tab + 0.6 - 2);
+      const clearOfFork = (l: number) => alpha + thMax < Math.PI / 2 && l * Math.cos(alpha + thMax) >= FRONT_BEAM_W / 2 + 4.1;
+      if (!lin && !clearOfFork(la)) for (let l = la; l <= 26; l += 0.5) if (clearOfFork(l)) { la = l; break; }
+    }
+  }
   const arm: [number, number] = [-la * Math.cos(alpha), -la * Math.sin(alpha)];
+  const kinBase = (): SteerKin => ({ kL: [frontX, kp], aL: [arm[0], arm[1]], kR: [frontX, -kp], aR: [arm[0], -arm[1]] });
   const kg = { gap, stubLen, arm, armZ: 0 };
   const sv = c.servo;
-  const bridge = !lin && c.steering.servoMount === 'bridge';
   // wheel wells first: the beam pad must stay on the plate between them
   const wellIn = addSteerWells(ctx, s, frontX, kp, wi, g.w, R);
   const padDown = R - gap / 2 - tab - zTop;
   const padL = Math.max(14, Math.min(26, c.body.length / 2 - frontX + 5 - 3));
   const padW = Math.max(16, Math.min(2 * kp * 0.55, 2 * (wellIn - 3), plateW - 2 * plateW * 0.16));
-  // bridge servo: horn hub over the bar centre, bar lowered there; the bridge legs screw into the bar top
-  const tieZ = R + 2; // tie rod lies on the knuckle arms
+  // the fork clearance follows the knuckle arm through the whole steering sweep (big angles)
+  const swing = swingOf(la);
+  const hornLenP = hornLenOf(la);
+  const tieZ = R + 2 + spacer; // tie rod / links on the knuckle arms (on spacers over the bar)
   const hornBot = tieZ + 4 + 0.3;
   const splZb = hornBot + 4; // inverted stock horn: hub 4 mm, arm at its bottom
   const legY = sv.bodyW / 2 + 1 + 3;
   // the fork clearance follows the knuckle arm through the whole steering sweep (big angles)
-  const swing = Math.min(kp - 6, knuckleReach(knuckleRadius(c.drive.axleD), la, alpha, c.steering.maxAngle) + 2.5);
   const beam = frontBeam({
     kp, gap, tab, r: kingR, padDown, padL, padW, tol, m: c.print.screw, kingpinM: 3, swing,
     ...(bridge ? { notch: { halfW: Math.max(sv.splineD / 2 + 2.2, sv.bodyW * 0.42) + 1.5, top: hornBot - 0.5 - R }, topHoles: [-legY, legY], topM: c.print.screw } : {}),
@@ -647,8 +709,17 @@ function buildBuggy(ctx: Ctx): void {
   const stubId = buyPart(ctx, 'stub-axle', `Полуось Ø${c.drive.axleD}`, 'steering', rodMock(c.drive.axleD, stubL), 'steel');
   const sli = ctx.place(stubId, T().rot(-90, 0, 0).move(frontX, kp + stub0, R));
   const sri = ctx.place(stubId, T().rot(90, 0, 0).move(frontX, -kp - stub0, R));
-  ctx.steer.push({ label: 'левое', pivot: [frontX, kp, R], axis: [0, 0, 1], members: [kli, sli], wheelAt: { x: frontX, side: 1 }, tip: [frontX + arm[0], kp + arm[1], tieZ] });
-  ctx.steer.push({ label: 'правое', pivot: [frontX, -kp, R], axis: [0, 0, 1], members: [kri, sri], wheelAt: { x: frontX, side: -1 }, tip: [frontX + arm[0], -kp - arm[1], tieZ] });
+  // spacers on the arm tips lift the linkage over the beam bar (they turn with the knuckles)
+  const spL: number[] = [];
+  const spR: number[] = [];
+  if (spacer > 0) {
+    const spId = printPart(ctx, `link-spacer-${spacer}`, `Проставка тяги ${spacer} мм`, 'steering', diff(cyl(3.6, spacer), holeZ(3.4)), { finish: 'accent', note: 'Втулка на винт рычага кулака под тягой' });
+    spL.push(ctx.place(spId, T().move(frontX + arm[0], kp + arm[1], R + 2), [0, 0, 0.6]));
+    spR.push(ctx.place(spId, T().move(frontX + arm[0], -kp - arm[1], R + 2), [0, 0, 0.6]));
+    ctx.warn('info', `Рулевые тяги подняты над балкой на проставках ${spacer} мм: на полном повороте они иначе упираются в неё`);
+  }
+  ctx.steer.push({ label: 'левое', pivot: [frontX, kp, R], axis: [0, 0, 1], members: [kli, sli, ...spL], wheelAt: { x: frontX, side: 1 }, tip: [frontX + arm[0], kp + arm[1], tieZ] });
+  ctx.steer.push({ label: 'правое', pivot: [frontX, -kp, R], axis: [0, 0, 1], members: [kri, sri, ...spR], wheelAt: { x: frontX, side: -1 }, tip: [frontX + arm[0], -kp - arm[1], tieZ] });
   ctx.buy('drivetrain', 'Пруток стальной (полуоси)', `Ø${c.drive.axleD}×${Math.ceil(stubL)} мм`, 2);
   const tipX = frontX + arm[0];
   ctx.dim('Рычаг кулака', [frontX, kp, R + 12], [tipX, kp + arm[1], R + 12]);
@@ -657,26 +728,21 @@ function buildBuggy(ctx: Ctx): void {
   if (lin) {
     // One-piece tie rod on the arms; the actuator lies across the car, centred, on a pedestal under it
     // and a steel pin from its slider rides in a slot across the rod (the arms' arc moves the rod a
-    // little fore and aft). Arm length = stroke/2 over the travel at full lock.
-    const reach = la * travel(thMax);
-    if (reach > lin.stroke / 2 + 0.01) {
-      let lo = 0;
-      let hi = thMax;
-      for (let i = 0; i < 30; i++) {
-        const mid = (lo + hi) / 2;
-        if (la * travel(mid) > lin.stroke / 2 - 0.3) hi = mid;
-        else lo = mid;
-      }
-      ctx.warn('warn', `Ход ${lin.stroke} мм даёт только ±${Math.floor((lo * 180) / Math.PI)}° при рычаге кулака ${Math.round(la)} мм (короче — подставка привода упрётся в балку): возьмите привод с большим ходом или уменьшите угол`, 'steering.maxAngle', 'linear.stroke');
+    // little fore and aft). The arm is the longest whose solved slider travel fits the stroke.
+    if (linAngle < c.steering.maxAngle - 0.01) {
+      ctx.warn('warn', `Ход ${lin.stroke} мм даёт только ±${Math.floor(linAngle)}° при рычаге кулака ${Math.round(la)} мм (короче — подставка привода упрётся в балку): возьмите привод с большим ходом или уменьшите угол`, 'steering.maxAngle', 'linear.stroke');
     }
     const tie = alignX([tipX, -kp - arm[1], tieZ], [tipX, kp + arm[1], tieZ]);
     const TL = Math.round(tie.len);
-    const slot = la * (Math.cos(Math.max(0, alpha - thMax)) - Math.cos(alpha + thMax)) + 0.6;
+    const pinY = linearMid(lin); // slider at mid-stroke, the actuator centred on the car
+    const kin: SteerKin = { ...kinBase(), tie: { inst: [] }, slider: { inst: [], x: tipX, y0: pinY, at: tie.len / 2 + pinY } };
+    // the arms' arcs carry the rod fore and aft under the pin: the cross slot takes the solved offset, 0.3 mm play each way
+    const slot = 2 * sweepSteer(kin, c.steering.maxAngle).ext.across + 0.6;
     const pinD = lin.pinD;
     const midR = Math.max(5, slot / 2 + pinD / 2 + 2);
-    const pinY = linearMid(lin); // slider at mid-stroke, the actuator centred on the car
     const tieId = printPart(ctx, `tie-rod-${TL}-x`, `Рулевая тяга ${TL} мм (цельная)`, 'steering', link(tie.len, { eyeR: 4.5, hole: 3.4, t: 4, w: 7, mid: { r: midR, hole: pinD + 0.3, slot, across: true, at: tie.len / 2 + pinY } }), { finish: 'accent', note: 'Печать плашмя; поперечный паз под штифт ползуна' });
-    ctx.place(tieId, tie.tf, [0, 0, 1]);
+    kin.tie!.inst.push(ctx.place(tieId, tie.tf, [0, 0, 1]));
+    ctx.kin = kin;
     // the actuator lies along Y (rot Z 90: its X becomes vehicle Y, its +Y the vehicle -X), slider top 0.6 under the rod
     const seat = tieZ - 0.6 - lin.h;
     const cr = linearCradle(lin, { h: seat - zTop + 0.8, tol, screw: c.print.screw });
@@ -693,12 +759,12 @@ function buildBuggy(ctx: Ctx): void {
     ctx.place(actId, place.then(T().move(0, 0, seat)), [0, 0, 2]);
     const pinL = Math.ceil(tieZ + 4.5 - (seat + lin.h - 2.5));
     const pinId = buyPart(ctx, `slider-pin-${pinL}`, `Штифт ползуна Ø${pinD}`, 'steering', rodMock(pinD, pinL), 'steel');
-    ctx.place(pinId, T().move(tipX, pinY, seat + lin.h - 2.5), [0, 0, 1.4]);
+    kin.slider!.inst.push(ctx.place(pinId, T().move(tipX, pinY, seat + lin.h - 2.5), [0, 0, 1.4]));
     ctx.buy('electronics', 'Линейный шаговый привод', `${lin.name}: ${lin.len}×${lin.frameW} мм, ${lin.voltage} В, ${lin.ohm} Ом, 2 фазы${lin.approx ? ' (размеры примерные — сверьте)' : ''}`, 1);
     ctx.buy('electronics', 'Драйвер шагового двигателя', 'DRV8833 или TB6612 (2 фазы, 5 В)', 1, undefined, 'для линейного привода руля');
     ctx.buy('hardware', 'Штифт стальной', `Ø${pinD}×${pinL}`, 1, undefined, 'ползун → тяга');
     ctx.buy('hardware', 'Саморез', `M${lin.holeD}×4`, 2, undefined, 'актуатор к подставке');
-    ctx.screw(3, 10, 2, 'тяга к кулакам');
+    ctx.screw(3, 10 + spacer, 2, 'тяга к кулакам');
     ctx.nut(3, 2);
     ctx.linkage.push(tieId, pinId);
     s.keepouts.push({ x: tipX - (cr.back - linHalfW) / 2, y: 0, w: linHalfW + cr.back + 4, h: lin.len + 8 });
@@ -709,10 +775,15 @@ function buildBuggy(ctx: Ctx): void {
     // the tie rod centre and is pinned straight into it.
     const tie = alignX([tipX, -kp - arm[1], tieZ], [tipX, kp + arm[1], tieZ]);
     const TL = Math.round(tie.len);
+    const kin: SteerKin = { ...kinBase(), tie: { inst: [] }, horn: { inst: [], pivot: [frontX, 0], pin: [tipX, 0] }, hornOnRod: true };
+    // the horn pin's circle and the rod centre's path part with Ackermann: the slot along the rod takes the solved slide
+    const slotB = Math.round((2 * sweepSteer(kin, c.steering.maxAngle).ext.along + 0.6) * 10) / 10;
+    const slot = Math.max(1.2, slotB);
     const tieId = c.make.links === 'print'
-      ? printPart(ctx, `tie-rod-${TL}`, `Рулевая тяга ${TL} мм (цельная)`, 'steering', link(tie.len, { eyeR: 4.5, hole: 3.4, t: 4, w: 7, mid: { r: 5, hole: 2.4, slot: 1.2 } }), { finish: 'accent', note: 'Печать плашмя; в центре паз под штифт качалки' })
+      ? printPart(ctx, `tie-rod-${TL}${slot > 1.2 ? `-s${slot}` : ''}`, `Рулевая тяга ${TL} мм (цельная)`, 'steering', link(tie.len, { eyeR: 4.5, hole: 3.4, t: 4, w: 7, mid: { r: Math.max(5, slot / 2 + 1.2 + 2), hole: 2.4, slot } }), { finish: 'accent', note: 'Печать плашмя; в центре паз под штифт качалки' })
       : buyPart(ctx, `tie-rod-${TL}`, 'Рулевая тяга', 'steering', rodEndMock(tie.len), 'steel');
-    ctx.place(tieId, tie.tf, [0, 0, 1]);
+    kin.tie!.inst.push(ctx.place(tieId, tie.tf, [0, 0, 1]));
+    ctx.kin = kin;
     if (c.make.links === 'buy') ctx.buy('drivetrain', 'Тяга M3 с шаровыми наконечниками', `${TL} мм`, 1);
     const hornLen = la * Math.cos(alpha);
     const svX = frontX - (sv.bodyL / 2 - sv.shaftX); // body behind the spline
@@ -727,9 +798,9 @@ function buildBuggy(ctx: Ctx): void {
     ctx.place(svId, T().rot(0, 180, 0).move(svX, 0, splZb + sv.shaftTopZ), [0, 0, 2]);
     ctx.buy('electronics', 'Сервопривод', `${sv.name}, ${sv.torque} кг·см, ${sv.bodyL}×${sv.bodyW} мм`, 1);
     const hornId = buyPart(ctx, 'servo-horn', 'Качалка серво', 'steering', hornMock(sv, hornLen), 'dark');
-    ctx.place(hornId, T().rot(0, 180, 0).move(frontX, 0, splZb), [0, 0, 1.4]);
+    kin.horn!.inst.push(ctx.place(hornId, T().rot(0, 180, 0).move(frontX, 0, splZb), [0, 0, 1.4]));
     ctx.screw(2, 10, 1, 'штифт качалки в тягу');
-    ctx.screw(3, 10, 2, 'тяга к кулакам');
+    ctx.screw(3, 10 + spacer, 2, 'тяга к кулакам');
     ctx.nut(3, 2);
     ctx.linkage.push(tieId, hornId);
     if (hornLen > 28) ctx.warn('warn', `Качалка серво ${Math.round(hornLen)} мм — длиннее стандартных: укоротите рычаги кулаков (меньше база)`);
@@ -740,12 +811,11 @@ function buildBuggy(ctx: Ctx): void {
     // under the servo body; it is as long as the knuckle arm, longer when the wheels must turn further
     // than a servo's ±50° (it then gears the angle up).
     const linkT = 4;
-    const z0 = R + 2; // links lie on the knuckle arms
+    const z0 = tieZ; // links lie on the knuckle arms (or their spacers)
     const hornBotP = z0 + 2 * linkT + 0.8;
     const splZbP = hornBotP + 4; // inverted stock horn: hub 4 mm, arm at its bottom
-    const servoThrow = 50;
-    const gain = Math.max(1, Math.sin((Math.min(c.steering.maxAngle, 80) * Math.PI) / 180) / Math.sin((servoThrow * Math.PI) / 180));
-    const hornLen = Math.max(10, la * Math.cos(alpha) * gain);
+    const gain = gainP;
+    const hornLen = hornLenP;
     const splX = tipX - hornLen;
     const svXP = splX - (sv.bodyL / 2 - sv.shaftX); // body centre (inverted: spline at its front end)
     const earZP = splZbP + sv.shaftTopZ - sv.flangeZ;
@@ -760,7 +830,8 @@ function buildBuggy(ctx: Ctx): void {
     ctx.buy('electronics', 'Сервопривод', `${sv.name}, ${sv.torque} кг·см, ${sv.bodyL}×${sv.bodyW} мм`, 1);
     // horn arm along +X after the flip: turn it about Z
     const hornId = buyPart(ctx, 'servo-horn', 'Качалка серво', 'steering', hornMock(sv, hornLen), 'dark');
-    ctx.place(hornId, T().rot(0, 180, 0).rot(0, 0, 180).move(splX, 0, splZbP), [0, 0, 1.4]);
+    const kin: SteerKin = { ...kinBase(), horn: { inst: [ctx.place(hornId, T().rot(0, 180, 0).rot(0, 0, 180).move(splX, 0, splZbP), [0, 0, 1.4])], pivot: [splX, 0], pin: [tipX, 0] }, links: [] };
+    ctx.kin = kin;
     if (hornLen > 28) ctx.warn('warn', `Качалка серво ${Math.round(hornLen)} мм — длиннее стандартных: уменьшите угол поворота или возьмите удлинитель качалки`, 'steering.maxAngle');
     if (gain > 1.01) ctx.warn('info', `Качалка ${Math.round(hornLen)} мм длиннее рычага кулака ${Math.round(la)} мм: ±${c.steering.maxAngle}° колёс при ±${servoThrow}° серво`);
     const span2 = kp + arm[1];
@@ -773,18 +844,23 @@ function buildBuggy(ctx: Ctx): void {
       const linkId = c.make.links === 'print'
         ? printPart(ctx, `steer-link-${L}`, `Рулевая тяга ${L} мм`, 'steering', link(ln.len, { eyeR: 4, hole: 2.4, hole2: 3.4, t: linkT, w: 6 }), { finish: 'accent', note: 'Две тяги: от качалки к каждому кулаку' })
         : buyPart(ctx, `steer-link-${L}`, 'Рулевая тяга', 'steering', rodEndMock(ln.len), 'steel');
-      ctx.place(linkId, ln.tf, [0, sy * 0.4, 1]);
+      kin.links!.push({ inst: ctx.place(linkId, ln.tf, [0, sy * 0.4, 1]), to: sy });
       ctx.linkage.push(linkId);
     }
     if (c.make.links === 'buy') ctx.buy('drivetrain', 'Тяга M3 с шаровыми наконечниками', `${Math.round(span2)} мм`, 2);
     ctx.linkage.push(hornId);
     ctx.screw(2, 2 * linkT + 6, 1, 'тяги к качалке');
-    ctx.screw(3, 10, 2, 'тяги к кулакам');
+    ctx.screw(3, 10 + spacer, 2, 'тяги к кулакам');
     ctx.nut(2, 1);
     servoZone0 = svXP - br.L / 2 - 4;
     s.keepouts.push({ x: svXP, y: 0, w: 14, h: 2 * br.legY + 10 });
   }
   if (bridge && c.steering.maxAngle > 50) ctx.warn('warn', `Серво над балкой поворачивает колёса на свой угол (обычно ±50°), а задано ±${c.steering.maxAngle}°: поставьте серво на плиту — его качалка удлинится и даст больший угол`, 'steering.servoMount', 'steering.maxAngle');
+  // the linkage must close all the way to full lock (a link or rod through dead centre jams)
+  if (ctx.kin) {
+    const sw = sweepSteer(ctx.kin, c.steering.maxAngle);
+    if (!sw.ok) ctx.warn('error', `Рулевые тяги заклинивают на ${Math.floor(Math.min(sw.left, sw.right))}° из ±${c.steering.maxAngle}° (мёртвая точка рычагов): уменьшите угол поворота или выключите Аккерман`, 'steering.maxAngle', 'steering.ackermann');
+  }
   // links and tie rods pull the arms through dead centre past ~90° minus the Ackermann toe
   const deadMargin = 90 - (alpha * 180) / Math.PI - c.steering.maxAngle;
   if (deadMargin < 15) ctx.warn('warn', `Рычаг кулака близко к мёртвой точке на ${c.steering.maxAngle}° (запас ${Math.round(deadMargin)}°): уменьшите угол или выключите Аккерман`, 'steering.maxAngle', 'steering.ackermann');
@@ -939,7 +1015,8 @@ function buildSolidAxle(ctx: Ctx): void {
   // the tie rod rides on the knuckle arms just above the tube: the rails and
   // the leaf packs have to pass over it
   const armZ = Math.max(gapF / 2 - 2.5, rt + 2.5);
-  const tieTop = R + knuckleArm({ gap: gapF, stubLen: 0, arm: [0, 0], armZ }).top + 4;
+  const armTopS = knuckleArm({ gap: gapF, stubLen: 0, arm: [0, 0], armZ }).top;
+  const tieTop = R + armTopS + 4;
   // ---- frame height from the suspension
   let frameBottom = c.body.clearance + t; // underside of rails = tray top
   const L = c.body.length;
@@ -948,7 +1025,8 @@ function buildSolidAxle(ctx: Ctx): void {
   if (susp.kind === 'leaf' && leafL < 60) ctx.warn('error', `Рессоры не помещаются: свес рамы за мостом ${Math.round(L / 2 - wb / 2)} мм — нужна длина рамы от ${Math.round(wb + 80)} мм`);
   const eyeR = 3.4 / 2 + 1.6;
   const hangDrop = 9; // rail underside to the spring eye
-  const springBottom = tieTop + 1; // leaf pads raised over the tie rod
+  // leaf pads raised over the tie rod and the drag link stacked on it (its eye goes under them at full lock)
+  const springBottom = tieTop + 0.3 + 3 + 0.7;
   const packH = susp.leaves * susp.leafThickness; // leafSpring() eye height counts the whole pack
   let arch = 0;
   if (susp.kind === 'leaf') {
@@ -965,9 +1043,10 @@ function buildSolidAxle(ctx: Ctx): void {
       frameBottom -= arch - maxArch;
       arch = maxArch;
     }
-  } else if (frameBottom < tieTop + 1.5) {
-    ctx.warn('info', `Рама поднята на ${(tieTop + 1.5 - frameBottom).toFixed(0)} мм, чтобы пройти над мостами и рулевой тягой`);
-    frameBottom = tieTop + 1.5;
+  } else if (frameBottom < tieTop + t + 0.5) {
+    // the tray hangs under the rails: its underside clears the tie rod (which swings back under it at lock)
+    ctx.warn('info', `Рама поднята на ${(tieTop + t + 0.5 - frameBottom).toFixed(0)} мм, чтобы пройти над мостами и рулевой тягой`);
+    frameBottom = tieTop + t + 0.5;
   }
   const yWeb = railY + railT / 2;
   const F = 8;
@@ -1087,7 +1166,7 @@ function buildSolidAxle(ctx: Ctx): void {
     else {
       const kp = geo.half + kingOff;
       const keepX: [number, number][] = susp.kind === 'leaf' ? [-1, 1].map((k): [number, number] => [ax + (k * leafL) / 2 - 9, ax + (k * leafL) / 2 + 9]) : [];
-      const [kli, kri] = addSolidSteering(ctx, { ax, R, kp, rt, wi, gap: gapF, jointR, tol, railY, railT, frameBottom, railH, railHoles, webBusy, keepX, ...(driven && journal ? { journal } : {}) });
+      const [kli, kri] = addSolidSteering(ctx, { ax, R, kp, rt, rp: geo.rp, wi, gap: gapF, jointR, tol, railY, railT, frameBottom, railH, railHoles, webBusy, keepX, ...(driven && journal ? { journal } : {}) });
       const u = ujK;
       const start = driven && printJoint ? kp + u.off / 2 + u.e + 0.3 : kp + knuckleStubStart({ axleD: d.axleD, tol, kingpinM: 3, jointR });
       if (driven && printJoint) {
@@ -1181,7 +1260,7 @@ function buildSolidAxle(ctx: Ctx): void {
       let zf = zTray - 8.5; // upper frame pin: hanger plate under the tray, the eye clear of it
       if (steer) {
         // the upper link passes under the tie rod (behind the tube, la·cos α from its centre)
-        const { la, alpha } = solidSteerArm(c, geo.half + kingOff);
+        const { la, alpha } = solidSteerArm(c, geo.half + kingOff, geo.rp, armTopS);
         const dTie = la * Math.cos(alpha) - pinBack;
         const room = tieTop - 4 - 5 - zu; // eye/bar half height 4 + 1 clearance
         if (dTie > 0) zf = Math.min(zf, zu + (room * span) / dTie);
@@ -1461,18 +1540,30 @@ function buildSolidAxle(ctx: Ctx): void {
   if (c.make.axles === 'print') ctx.warn('warn', 'Печатные оси в ведущих мостах быстро изнашиваются — рекомендуется стальной пруток');
 }
 
-/** Steering arm length and Ackermann angle of a solid axle's knuckles (kingpin at |y| = kp). */
-function solidSteerArm(c: Config, kp: number): { la: number; alpha: number } {
-  return { la: Math.max(16, Math.min(24, c.body.wheelbase * 0.09)), alpha: c.steering.ackermann ? Math.atan2(kp, c.body.wheelbase) : 0 };
+/**
+ * Steering arm length and Ackermann angle of a solid axle's knuckles (kingpin at |y| = kp). The tie rod
+ * on the arm tops (`armTop` over the axle) swings toward the axle at lock: the arm is lengthened until
+ * the solved rod stays behind the diff housing (radius `rp`) all the way.
+ */
+function solidSteerArm(c: Config, kp: number, rp: number, armTop: number): { la: number; alpha: number } {
+  const alpha = c.steering.ackermann ? Math.atan2(kp, c.body.wheelbase) : 0;
+  const base = Math.max(16, Math.min(24, c.body.wheelbase * 0.09));
+  const back = Math.sqrt(Math.max(0, (rp + 1.5) ** 2 - armTop ** 2)) + 0.8;
+  for (let la = base; la <= 32; la += 0.5) {
+    const a: [number, number] = [-la * Math.cos(alpha), -la * Math.sin(alpha)];
+    const kin: SteerKin = { kL: [0, kp], aL: a, kR: [0, -kp], aR: [a[0], -a[1]], tie: { inst: [] } };
+    if (linkageFrontX(kin, c.steering.maxAngle, rp + 2, 4) <= -back) return { la, alpha };
+  }
+  return { la: base, alpha };
 }
 
-function addSolidSteering(ctx: Ctx, o: { ax: number; R: number; kp: number; rt: number; wi: number; gap: number; jointR: number; tol: number; railY: number; railT: number; frameBottom: number; railH: number; railHoles: { x: number; z: number; m: number }[]; webBusy: [number, number][]; keepX?: [number, number][]; journal?: { r: number; len: number } }): [number, number] {
+function addSolidSteering(ctx: Ctx, o: { ax: number; R: number; kp: number; rt: number; rp: number; wi: number; gap: number; jointR: number; tol: number; railY: number; railT: number; frameBottom: number; railH: number; railHoles: { x: number; z: number; m: number }[]; webBusy: [number, number][]; keepX?: [number, number][]; journal?: { r: number; len: number } }): [number, number] {
   const c = ctx.cfg;
   const { ax, R, kp, gap, tol } = o;
-  const { la, alpha } = solidSteerArm(c, kp);
-  const arm: [number, number] = [-la * Math.cos(alpha), -la * Math.sin(alpha)];
   // the arm rides over the tube end when the knuckle turns
   const armZ = Math.max(gap / 2 - 2.5, o.rt + 2.5);
+  const { la, alpha } = solidSteerArm(c, kp, o.rp, knuckleArm({ gap, stubLen: 0, arm: [0, 0], armZ }).top);
+  const arm: [number, number] = [-la * Math.cos(alpha), -la * Math.sin(alpha)];
   const kg = { gap, stubLen: Math.max(4, o.wi - kp - 1), arm, armZ };
   const kl = knuckle(kg, { axleD: c.drive.axleD, tol, kingpinM: 3, jointR: o.jointR, ...(o.journal ? { journal: o.journal } : {}) });
   const kpl = knucklePrint(kl, kg);
@@ -1498,7 +1589,7 @@ function addSolidSteering(ctx: Ctx, o: { ax: number; R: number; kp: number; rt: 
   const lid = c.make.links === 'print'
     ? printPart(ctx, `link-${Math.round(tie.len)}`, `Рулевая тяга ${Math.round(tie.len)} мм`, 'steering', link(tie.len, { eyeR: 4, hole: 3.4, t: 4 }), { finish: 'accent' })
     : buyPart(ctx, `link-${Math.round(tie.len)}`, 'Рулевая тяга', 'steering', rodEndMock(tie.len), 'steel');
-  ctx.place(lid, tie.tf, [0, 0, 0.6]);
+  const tieInst = ctx.place(lid, tie.tf, [0, 0, 0.6]);
   if (c.make.links === 'buy') ctx.buy('drivetrain', 'Тяга M3 с шаровыми наконечниками', `${Math.round(tie.len)} мм`, 1);
 
   // Chassis-mounted servo: hung upside down on a shelf outside the left rail,
@@ -1526,10 +1617,24 @@ function addSolidSteering(ctx: Ctx, o: { ax: number; R: number; kp: number; rt: 
   const splP: V3 = [xc + sv.bodyL / 2 - sv.shaftX, yWeb + sh.bodyY, zEar - (sv.shaftTopZ - sv.flangeZ)];
   const hornLen = Math.max(12, Math.min(25, Math.round((la * Math.sin((c.steering.maxAngle * Math.PI) / 180)) / Math.sin((50 * Math.PI) / 180))));
   // horn pointing outward, square to the drag link
-  ctx.place(printPart(ctx, 'horn-ext', 'Удлинитель качалки', 'steering', hornExtension(hornLen), { finish: 'accent' }), T().rot(0, 0, 90).move(splP[0], splP[1], splP[2] - hornT), [0, 0, -1.6]);
+  const hornInst = ctx.place(printPart(ctx, 'horn-ext', 'Удлинитель качалки', 'steering', hornExtension(hornLen), { finish: 'accent' }), T().rot(0, 0, 90).move(splP[0], splP[1], splP[2] - hornT), [0, 0, -1.6]);
   const dl = alignX([splP[0], splP[1] + hornLen, dlZ], [tipL[0], tipL[1], dlZ]);
   const dlId = printPart(ctx, `link-${Math.round(dl.len)}`, `Тяга серво ${Math.round(dl.len)} мм`, 'steering', link(Math.max(6, dl.len), { eyeR: 3.5, hole: 2.2, hole2: 3.4, t: 3 }), { finish: 'accent' });
-  ctx.place(dlId, T().move(0, 0, -1.5).then(dl.tf), [0, 0, 1]);
+  const dlInst = ctx.place(dlId, T().move(0, 0, -1.5).then(dl.tf), [0, 0, 1]);
+  // the tie rod closes exactly; the drag link along the car drives the rearward arm only until the two
+  // line up (dead point): past it the servo no longer holds the wheels
+  ctx.kin = {
+    kL: [ax, kp], aL: [arm[0], arm[1]], kR: [ax, -kp], aR: [arm[0], -arm[1]],
+    tie: { inst: [tieInst] },
+    horn: { inst: [hornInst], pivot: [splP[0], splP[1]], pin: [splP[0], splP[1] + hornLen] },
+    links: [{ inst: dlInst, to: 1, soft: true }],
+  };
+  const swS = sweepSteer(ctx.kin, c.steering.maxAngle);
+  const jam = Math.min(swS.jamLeft ?? Infinity, swS.jamRight ?? Infinity);
+  if (jam < c.steering.maxAngle) {
+    const side = (swS.jamRight ?? Infinity) <= (swS.jamLeft ?? Infinity) ? 'вправо' : 'влево';
+    ctx.warn('warn', `Серво через продольную тягу поворачивает колёса ${side} только до ${Math.floor(jam)}° из ${c.steering.maxAngle}°: дальше тяга ложится вдоль рычага кулака (мёртвая точка) — уменьшите угол поворота`, 'steering.maxAngle');
+  }
   ctx.linkage.push(lid, dlId, 'horn-ext');
   ctx.screw(2, 8, 2);
   return [kli, kri];
@@ -1887,6 +1992,6 @@ export function buildAssembly(cfg: Config): Assembly {
   // height needs the meshes: the worker replaces this with the measured box
   ctx.stats.overall = [Math.round(L), Math.round(W), 0];
   ctx.buy('material', `Филамент ${cfg.print.material}`, 'см. объём деталей', 1, 'катушка');
-  return { parts: [...ctx.parts.values()], instances: ctx.instances, allow: ctx.allowed, explain: ctx.explained, steer: ctx.steer, linkage: ctx.linkage, rolling: ctx.rolling, bom: ctx.bom, warnings: ctx.warnings, dims: ctx.dims, stats: ctx.stats };
+  return { parts: [...ctx.parts.values()], instances: ctx.instances, allow: ctx.allowed, explain: ctx.explained, steer: ctx.steer, linkage: ctx.linkage, ...(ctx.kin ? { kin: ctx.kin } : {}), rolling: ctx.rolling, bom: ctx.bom, warnings: ctx.warnings, dims: ctx.dims, stats: ctx.stats };
 }
 

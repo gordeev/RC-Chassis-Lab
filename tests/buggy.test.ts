@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BOARDS, cloneSpec, getBattery, getMotor, getServo } from '../src/model/catalog';
 import { normalizeConfig, type Config } from '../src/model/config';
 import { presetConfig } from '../src/model/presets';
+import { buildAssembly } from '../src/assembly/build';
 import { wheelGeom } from '../src/parts/wheels';
 import { describe as report, runChecks } from './helpers/checkRun';
 
@@ -45,14 +46,19 @@ describe('buggy: small builds, plate servo, big steering angles, rear bearings',
   }, 60000);
 
   for (const mount of ['plate', 'bridge'] as const) {
-    it(`steering reaches 50°+ (${mount} servo): wells, beam forks and bumper make room`, async () => {
-      const angle = mount === 'plate' ? 60 : 50;
-      const r = await runChecks(normalizeConfig({ steering: { servoMount: mount, maxAngle: angle } }, presetConfig('buggy')));
+    it(`steering reaches 50° (${mount} servo): wells, beam forks, bumper and the solved linkage make room`, async () => {
+      const r = await runChecks(normalizeConfig({ steering: { servoMount: mount, maxAngle: 50 } }, presetConfig('buggy')));
       const notes = report(r.asm, r.res);
       expect(r.res.clashes, notes).toEqual([]);
       expect([...r.asm.warnings, ...r.res.warnings].find((w) => w.key === 'steer'), notes).toBeUndefined();
     }, 60000);
   }
+
+  it('60° with Ackermann on a plate servo: the links reach dead centre first, and the build says so', () => {
+    const asm = buildAssembly(normalizeConfig({ steering: { servoMount: 'plate', maxAngle: 60 } }, presetConfig('buggy')));
+    const jam = asm.warnings.find((w) => w.level === 'error' && w.msg.includes('мёртвая точка'));
+    expect(jam?.paths).toContain('steering.maxAngle');
+  });
 
   it('the schema and config accept 60°', () => {
     expect(normalizeConfig({ steering: { maxAngle: 70 } }, presetConfig('buggy')).steering.maxAngle).toBe(60);

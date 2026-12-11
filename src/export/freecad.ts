@@ -122,17 +122,22 @@ def rev(s2, deg=360.0):
 
 
 def box(x, y, z):
+    # a zero-size primitive is empty in manifold; OCC would make a degenerate solid that spoils every boolean
+    if min(x, y, z) <= 1e-9:
+        return None
     return Part.makeBox(x, y, z)
 
 
 def cyl(h, r, r2=None):
+    if h <= 1e-9 or max(r, r2 or 0) <= 1e-9:
+        return None
     if r2 is None or abs(r2 - r) < 1e-9:
         return Part.makeCylinder(r, h)
     return Part.makeCone(r, r2, h)
 
 
 def sphere(r):
-    return Part.makeSphere(r)
+    return None if r <= 1e-9 else Part.makeSphere(r)
 
 
 def u(*s):

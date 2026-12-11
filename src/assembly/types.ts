@@ -1,5 +1,6 @@
 import type { S3 } from '../cad/csg';
 import type { Mat4 } from '../cad/transform';
+import type { SteerKin } from './linkage';
 
 /** print: generated, exported as STL; buy: purchased item shown as a mock-up; ref: context only (never exported) */
 export type PartRole = 'print' | 'buy';
@@ -95,6 +96,8 @@ export interface Assembly {
   steer: SteerGroup[];
   /** part ids moved by the steering linkage (tie rod, drag link, horn): not obstacles for the sweep */
   linkage: string[];
+  /** the front steering linkage as built: the preview and the sweep solve it (see linkage.ts) */
+  kin?: SteerKin;
   /** part ids that roll on the ground (tyres, tracks): ignored by the belly-clearance check */
   rolling: string[];
   bom: BomItem[];

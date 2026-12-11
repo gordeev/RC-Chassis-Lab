@@ -138,7 +138,7 @@ const miniBuggy = (): ConfigPatch => ({
   body: { wheelbase: 129, track: 113, clearance: 8, length: 166, width: 63, lightening: 'none', bumpers: true },
   wheels: { d: 55, w: 28, rim: 'spoke5', tread: 'knobby', rimRatio: 0.62, hub: 'hex12' },
   drive: { module: 0.4, pinion: 9, spur: 23, axleD: 2 },
-  steering: { kind: 'servo', maxAngle: 35, servoMount: 'plate' },
+  steering: { kind: 'servo', maxAngle: 30, servoMount: 'plate' },
   motor: must(getMotor('n20'), 'motor'),
   servo: must(getServo('sg90'), 'servo'),
   ...smallElectronics(),

@@ -1,6 +1,7 @@
 import type { V3 } from '../cad/csg';
 import { Tf } from '../cad/transform';
 import type { Config } from '../model/config';
+import type { SteerKin } from './linkage';
 import type { Assembly, BomItem, Dimension, Explain, Instance, PartDef, SteerGroup, Warning } from './types';
 
 /** Mutable collector used while building one assembly. */
@@ -16,6 +17,7 @@ export class Ctx {
   readonly steer: SteerGroup[] = [];
   readonly linkage: string[] = [];
   readonly rolling: string[] = [];
+  kin?: SteerKin;
 
   constructor(readonly cfg: Config) {}
 

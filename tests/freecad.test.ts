@@ -183,6 +183,9 @@ describe('emitFreecadMacro', () => {
     expect(out).toContain('grp_buy = doc.addObject("App::DocumentObjectGroup", "Purchased")');
     expect(out).toContain('grp_asm = doc.addObject("App::DocumentObjectGroup", "Assembly")');
 
+    // zero-size primitives are empty (manifold) instead of degenerate OCC solids
+    expect(out).toContain('    if min(x, y, z) <= 1e-9:\n        return None\n    return Part.makeBox(x, y, z)');
+    expect(out).toContain('    if h <= 1e-9 or max(r, r2 or 0) <= 1e-9:\n        return None');
     // a part's own Placement (a top-level tr/rot) goes into its geometry: App::Link would drop it
     expect(out).toContain('shape = _bake(make_wheel_hub())');
     expect(out).toContain('    s.transformShape(m, True)');
