@@ -81,6 +81,18 @@ function addWheels(ctx: Ctx, xs: number[], opts: { dBore?: ShaftBore; free?: boo
   addWheelSet(ctx, rc, rear, opts, '-r');
 }
 
+/** Wheel-frame z of the shaft collar's inner face: in a recess in a hex hub's show face, else past the face. */
+function collarZ(c: Config): number {
+  const g = wheelGeom(c);
+  const hexed = c.wheels.hub === 'hex12' || c.wheels.hub === 'hex7';
+  return hexed ? g.w - collarSeatDepth(c) : g.w + (c.wheels.rim === 'beadlock' ? 2.2 : 0) + 0.5;
+}
+
+/** How far past the wheel's outer face its axle runs: through the collar, 0.5 mm short of the collar's face. */
+function axleReach(c: Config): number {
+  return collarZ(c) + collarSize(c.drive.axleD).w - 0.5 - wheelGeom(c).w;
+}
+
 function addWheelSet(ctx: Ctx, base: Config, xs: number[], opts: { dBore?: ShaftBore; free?: boolean; boss?: number }, sfx: string): void {
   const c: Config = opts.free ? { ...base, wheels: { ...base.wheels, hub: 'bearing' } } : base;
   const g = wheelGeom(c);
@@ -109,7 +121,7 @@ function addWheelSet(ctx: Ctx, base: Config, xs: number[], opts: { dBore?: Shaft
   const d = c.drive.axleD;
   const collarId = opts.dBore ? null : buyPart(ctx, `collar-${d}`, `Стопорное кольцо Ø${d}`, 'wheels', collarMock(d), 'steel', `Ø${d} мм, наружн. Ø${collarSize(d).od} мм`);
   // hex hubs take the collar in a recess in the show face; bearing hubs get it past the face
-  const zc = hub ? g.w - collarSeatDepth(c) : g.w + (bead ? 2.2 : 0) + 0.5;
+  const zc = collarZ(c);
   // the tyre is stretched over the rim bead seat; the hex sits in the rim pocket
   ctx.allow(rimId, tyreId);
   if (hub) ctx.allow(hub, rimId);
@@ -592,7 +604,7 @@ function buildBuggy(ctx: Ctx): void {
   }
   ctx.screw(c.print.screw, t + 8, 2 * blocks);
   ctx.buy('hardware', 'Подшипник', bearingLabel(b), blocks, undefined, 'в опорах оси');
-  const axleLen = 2 * htR + gR.w - 6;
+  const axleLen = 2 * (htR + gR.w / 2 + axleReach(wheelsOf(c, true)));
   addAxleRod(ctx, 'rear', rearX, RR, axleLen, c.drive.axleD);
   if (c.drive.axle === 'diff') ctx.warn('info', 'Для багги на плите используется сплошная ось (spool); дифференциал доступен в мостах трака/краулера');
 
@@ -712,7 +724,7 @@ function buildBuggy(ctx: Ctx): void {
   ctx.nut(3, 2);
   // stub axles: the stub starts past the kingpin hole (blind bore), so the kingpin screw goes straight through
   const stub0 = knuckleStubStart({ axleD: c.drive.axleD, tol, kingpinM: 3 });
-  const stubL = stubLen + g.w + 8 - stub0;
+  const stubL = stubLen + 1 + g.w + axleReach(c) - stub0; // to the collar on the wheel's outer face
   const stubId = buyPart(ctx, 'stub-axle', `Полуось Ø${c.drive.axleD}`, 'steering', rodMock(c.drive.axleD, stubL), 'steel');
   const sli = ctx.place(stubId, T().rot(-90, 0, 0).move(frontX, kp + stub0, R));
   const sri = ctx.place(stubId, T().rot(90, 0, 0).move(frontX, -kp - stub0, R));
@@ -1021,8 +1033,8 @@ function buildSolidAxle(ctx: Ctx): void {
   const rt = geoms.rear.rt;
   // C-hub gap: the knuckle arm clears the tube end, the joint fits between the kingpin bosses
   const gapF = Math.max(2 * rt + 10, jointR ? 2 * (jointR + 0.8) + 10.6 : 0);
-  const stubEnd = ht + g.w / 2 + (c.wheels.hub === 'bearing' ? 7 : -1);
-  const stubEndR = htR + gwR / 2 + (c.wheels.hub === 'bearing' ? 7 : -1);
+  const stubEnd = ht + g.w / 2 + axleReach(c);
+  const stubEndR = htR + gwR / 2 + axleReach(wheelsOf(c, true));
   // the tie rod rides on the knuckle arms just above the tube: the rails and
   // the leaf packs have to pass over it
   const armZ = Math.max(gapF / 2 - 2.5, rt + 2.5);
@@ -1915,7 +1927,8 @@ function buildSkid(ctx: Ctx): void {
         const z = addSideDrive(ctx, s, { ax: x, az: R, baseZ: zTop, side: sy, yFace: sy * Math.min(W / 2 - 2, wi - 10), tag: `${x > 0 ? 'П' : 'З'}${sy > 0 ? 'Л' : 'П'}`, forward: x > 0 ? -1 : 1 });
         innerY = Math.min(innerY, sy > 0 ? z.yMin : -z.yMax);
         if (x > 0) zone1 = Math.min(zone1, z.x0); else zone0 = Math.max(zone0, z.x1);
-        addAxleRod(ctx, `stub-${x > 0 ? 'f' : 'r'}${sy > 0 ? 'l' : 'r'}`, x, R, ht - W / 2 + g.w, ad, sy * (W / 2 + (ht - W / 2 + g.w) / 2 - 8));
+        const end = ht + g.w / 2 + axleReach(c);
+        addAxleRod(ctx, `stub-${x > 0 ? 'f' : 'r'}${sy > 0 ? 'l' : 'r'}`, x, R, end - (W / 2 - 8), ad, sy * (W / 2 - 8 + end) / 2);
       }
     }
   }
@@ -1934,7 +1947,6 @@ function buildSkid(ctx: Ctx): void {
     const blk = bearingBlock({ id: 'clamp', d: ad, D: ad + 4, B: 4 }, { h: R - zTop, tol, screw: c.print.screw, clamp: ad });
     const bid = printPart(ctx, 'axle-clamp', 'Опора общей оси', 'drive', blk.node, { note: 'Печать на боку; ось зажимается установочным винтом M3' });
     const by = W / 2 - blk.t / 2 - 2;
-    const cs = collarSize(ad);
     // spacer from the block to the wheel's inner bearing, so the wheel cannot slide inward
     const spL = wi + g.hubInnerZ - (by + blk.t / 2) - 0.3;
     const spOd = Math.min(ad + 3, wheelBearing({ ...c, wheels: { ...c.wheels, hub: 'bearing' } }).D - 1.5);
@@ -1945,7 +1957,7 @@ function buildSkid(ctx: Ctx): void {
       if (spId) ctx.place(spId, (sy > 0 ? T().rot(-90, 0, 0) : T().rot(90, 0, 0)).move(freeX, sy * (by + blk.t / 2 + 0.15), R), [0, sy * 1.2, 0]);
     }
     ctx.buy('hardware', 'Установочный винт (без головки)', 'M3×4', 2, undefined, 'фиксирует общую ось');
-    addAxleRod(ctx, 'front', freeX, R, 2 * (ht + g.w / 2 + cs.w + 3), ad);
+    addAxleRod(ctx, 'front', freeX, R, 2 * (ht + g.w / 2 + axleReach({ ...c, wheels: { ...c.wheels, hub: 'bearing' } })), ad);
     innerY = Math.min(innerY, by - blk.t / 2 - 2);
     addWheels(ctx, [-wb / 2], { dBore, boss: shaftBoss });
     addWheels(ctx, [freeX], { free: true });
