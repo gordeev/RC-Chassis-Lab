@@ -75,7 +75,8 @@ describe('custom hub bearing size', () => {
   it('is bought by that size', () => {
     const asm = buildAssembly(wheelCfg({ hub: 'bearing', bearing: 'custom', bearingCustom: size }));
     expect(asm.warnings.filter((w) => w.level === 'error')).toEqual([]);
-    expect(bomQty(asm, 'Подшипник', 'custom 2×6×3')).toBe(8);
+    // the two free (front) wheels: the driven rear ones are locked to their axle
+    expect(bomQty(asm, 'Подшипник', 'custom 2×6×3')).toBe(4);
   });
 
   it('survives a share round trip', () => {
@@ -160,8 +161,8 @@ describe('any axle diameter', () => {
     const c = wheelCfg({ hub: 'bearing', axleD: 1.7 });
     const asm = buildAssembly(c);
     expect(asm.warnings.filter((w) => w.level === 'error')).toEqual([]);
-    // 8 in the wheel hubs + 3 on the rear axle (mount face plate and a block next to each wheel)
-    expect(bomQty(asm, 'Подшипник', bearingLabel(bearing('MR52')!))).toBe(11);
+    // 4 in the free (front) wheel hubs + 3 on the rear axle (mount face plate and a block next to each wheel)
+    expect(bomQty(asm, 'Подшипник', bearingLabel(bearing('MR52')!))).toBe(7);
     expect(bomQty(asm, 'Стопорное кольцо с винтом', 'Ø1.7, наружн. Ø5×4')).toBe(4);
     expect(asm.instances.filter((i) => i.part === 'collar-1.7')).toHaveLength(4);
   });
@@ -221,7 +222,7 @@ describe('wheel retention', () => {
 });
 
 describe('bearing hub build', () => {
-  it('buys the chosen bearing for every wheel and changes the rim', () => {
+  it('buys the chosen bearing for every free wheel and changes the rim', () => {
     const auto = wheelCfg({ hub: 'bearing' });
     const picked = wheelCfg({ hub: 'bearing', bearing: '685' });
     const asm = buildAssembly(picked);
@@ -229,11 +230,11 @@ describe('bearing hub build', () => {
     const spec = bearingLabel(bearing('685')!);
     const wheelLines = (a: Assembly) => a.bom.filter((b) => b.note === 'в ступицы колёс');
     expect(wheelLines(asm).map((b) => `${b.name} ${b.spec}`)).toEqual([`Подшипник ${spec}`]);
-    expect(bomQty(asm, 'Подшипник', spec)).toBe(8);
-    expect(bomQty(asm, 'Шайба', `M${picked.drive.axleD}`)).toBe(4);
+    expect(bomQty(asm, 'Подшипник', spec)).toBe(4); // free front wheels only
+    expect(bomQty(asm, 'Шайба', `M${picked.drive.axleD}`)).toBe(2);
     expect(hashNode(rim(picked))).not.toBe(hashNode(rim(auto)));
-    // automatic choice: the same 8 wheel bearings, merged into the buggy's MR105 line (3 more on the rear axle)
-    expect(bomQty(buildAssembly(auto), 'Подшипник', bearingLabel(bearingForShaft(5)))).toBe(11);
+    // automatic choice: the same 4 wheel bearings, merged into the buggy's MR105 line (3 more on the rear axle)
+    expect(bomQty(buildAssembly(auto), 'Подшипник', bearingLabel(bearingForShaft(5)))).toBe(7);
   });
 });
 

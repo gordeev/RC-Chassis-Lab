@@ -294,11 +294,23 @@ function arc(cx: number, cy: number, r: number, a0: number, a1: number, n = 6): 
 }
 
 /** 12 mm (or 7 mm) hex hub adapter that clamps on the axle with a pin / flat. Axis Z, base z=0. */
+/** A hex hub drives its wheel by a Ø1.8 cross pin through an axle of Ø4 and up; a thinner axle gets a flat. */
+export const hubPinned = (c: Config): boolean => c.drive.axleD >= 4;
+
+/** Flat filed on a thin axle for the hex hub's D bore: across from the flat to the far side. */
+export const hubFlat = (c: Config): number => c.drive.axleD - Math.max(0.3, 0.2 * c.drive.axleD);
+
 export function hexHub(c: Config): S3 {
   const af = c.wheels.hub === 'hex7' ? 7 : 12;
   const depth = c.wheels.hub === 'hex7' ? 3.5 : 5;
   const d = c.drive.axleD;
+  const tol = c.print.tol;
   const body = union(hexPrism(af, depth), move(cyl(af * 0.55, 2), 0, 0, -2));
+  if (!hubPinned(c)) {
+    // D bore on the axle's flat: the hub turns with the axle without a pin through it
+    const bore = move(extrude(poly(dShape(d + tol, hubFlat(c) + tol, true)), 40), 0, 0, -20);
+    return move(diff(body, bore), 0, 0, 2);
+  }
   const pin = move(rotate(cyl(0.9, af * 2, { center: true }), 90, 0, 0), 0, 0, depth / 2);
-  return move(diff(body, holeZ(d + c.print.tol), pin), 0, 0, 2);
+  return move(diff(body, holeZ(d + tol), pin), 0, 0, 2);
 }
