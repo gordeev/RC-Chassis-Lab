@@ -149,6 +149,27 @@ export function earHoles(s: ServoSpec): [number, number][] {
 /** Spline position in servo-local coordinates. */
 export const servoSpline = (s: ServoSpec): V3 => [-s.bodyL / 2 + s.shaftX, 0, s.shaftTopZ];
 
+/**
+ * How far to each side of its spline a `hornMock` reaches over a strip `stripW` wide across its arm root
+ * (the front beam under a bridge servo) when it turns up to `deg` either way.
+ */
+export function hornSweepHalfW(s: ServoSpec, armLen: number, deg: number, stripW: number): number {
+  const r0 = s.splineD / 2 + 1.5;
+  let m = s.splineD / 2 + 2.2; // the hub
+  for (let j = 0; j <= 8; j++) {
+    const th = (((deg * j) / 8) * Math.PI) / 180;
+    for (let i = 0; i <= 40; i++) {
+      const d = (armLen * i) / 40;
+      const w = r0 + ((1.8 - r0) * i) / 40;
+      for (const sw of [1, -1]) {
+        const x = d * Math.cos(th) - sw * w * Math.sin(th);
+        if (Math.abs(x) <= stripW / 2) m = Math.max(m, Math.abs(d * Math.sin(th) + sw * w * Math.cos(th)));
+      }
+    }
+  }
+  return m;
+}
+
 /** Single-arm horn, hub at origin, arm along +X, base at z=0. */
 export function hornMock(s: ServoSpec, armLen: number): S3 {
   const t = 2;
@@ -276,8 +297,27 @@ export function linearMock(l: LinearSpec): S3 {
   const base = diff(move(box(fL, l.frameW, 1, 'xy'), fc, 0, 0), ...[-1, 1].map((s) => move(holeZ(l.holeD, 4), fc + (s * l.holeSpacing) / 2, 0, -1)));
   const walls = [fx0 + 0.5, l.len / 2 - 0.5].map((x) => move(box(1, l.frameW, l.h - 0.8, 'xy'), x, 0, 0));
   const screw = move(cylX(0.6, fL - 1), fx0 + 0.5, 0, za);
-  const slider = diff(move(box(l.sliderL, l.frameW - 1.2, l.h - 1.2, 'xy'), fc, 0, 1.2), move(holeZ(l.pinD, 3), fc, 0, l.h - 2.5));
-  return union(motor, base, ...walls, screw, slider);
+  return union(motor, base, ...walls, screw);
+}
+
+/** How far the slider can go each way from mid-stroke: the stroke, or less if the frame is too short for it. */
+export function linearTravel(l: LinearSpec): number {
+  const free = (l.len - l.motorL - 2 - l.sliderL) / 2; // between the frame's 1 mm end walls
+  return Math.max(0, Math.min(l.stroke / 2, free));
+}
+
+/**
+ * The actuator's slider (same frame as `linearMock`, at mid-stroke): a separate part because it travels
+ * along the lead screw with the pin while the frame stays put.
+ */
+export function linearSliderMock(l: LinearSpec): S3 {
+  const fc = linearMid(l);
+  const za = Math.max(l.motorD / 2, l.h / 2);
+  return diff(
+    move(box(l.sliderL, l.frameW - 1.2, l.h - 1.2, 'xy'), fc, 0, 1.2),
+    move(holeZ(l.pinD, 3), fc, 0, l.h - 2.5),
+    move(cylX(0.7, l.sliderL + 2), fc - l.sliderL / 2 - 1, 0, za),
+  );
 }
 
 /**

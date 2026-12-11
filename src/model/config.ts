@@ -76,6 +76,8 @@ export interface Config {
     ackermann: boolean;
     /** plate chassis: servo hung over the front beam driving a one-piece tie rod, or on the plate with two links */
     servoMount: 'bridge' | 'plate';
+    /** knuckle steering arm, kingpin to tie-rod pin (mm); 0 = auto */
+    armLen: number;
   };
 
   suspension: {
@@ -286,6 +288,7 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
 
   c.steering.maxAngle = clamp(c.steering.maxAngle, 10, 60);
   if (c.steering.servoMount !== 'plate') c.steering.servoMount = 'bridge';
+  c.steering.armLen = typeof c.steering.armLen === 'number' && c.steering.armLen > 0 ? Math.round(clamp(c.steering.armLen, 8, 40) * 2) / 2 : 0;
   c.battery.series = Math.round(clamp(c.battery.series, 1, 6));
   c.battery.parallel = Math.round(clamp(c.battery.parallel, 1, 4));
   c.print.tol = clamp(c.print.tol, 0, 0.8);

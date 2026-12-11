@@ -74,6 +74,26 @@ const overlaps = (a: Box, b: Box, shrink = 0.15) =>
   a.min[0] + shrink < b.max[0] && b.min[0] + shrink < a.max[0] && a.min[1] + shrink < b.max[1] && b.min[1] + shrink < a.max[1] && a.min[2] + shrink < b.max[2] && b.min[2] + shrink < a.max[2];
 
 /** Rotation by `deg` about the line through `p` along unit `axis`. */
+
+/**
+ * First touch along a steering sweep 0…`max`: parts can pass through each other on the way and be clear
+ * again at full lock, so the sweep is sampled every ≤5° before the caller narrows the angle down.
+ */
+/** steering limit at the linear actuator's end stop */
+const STROKE_NAME = 'конец хода ползуна';
+
+function firstHit(max: number, hitAt: (deg: number) => string | null): { lo: number; hi: number; hit: string } | null {
+  const n = Math.max(1, Math.ceil(max / 5));
+  let lo = 0;
+  for (let i = 1; i <= n; i++) {
+    const a = (max * i) / n;
+    const hit = hitAt(a);
+    if (hit) return { lo, hi: a, hit };
+    lo = a;
+  }
+  return null;
+}
+
 export function rotationAbout(p: V3, axis: V3, deg: number): Mat4 {
   const a = (deg * Math.PI) / 180;
   const [x, y, z] = axis;
@@ -236,10 +256,12 @@ export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: n
     if (kin) {
       // the real linkage: both wheels, the rod, links and horn move together; a closure that fails is a jam
       const JAM = '\u0000jam';
+      const STROKE = '\u0000stroke';
       const posedLink = [...solveSteer(kin, 1).poses.keys()];
       const hitAt = (deg: number): string | null => {
         const st = solveSteer(kin, deg);
         if (!st.ok) return JAM;
+        if (kin.slider?.travel !== undefined && Math.abs(st.slide) > kin.slider.travel + 1e-6) return STROKE;
         const moved: [number, Mat4][] = [];
         for (const g of asm.steer) {
           const rot = rotationAbout(g.pivot, g.axis, g.pivot[1] >= 0 ? st.left : st.right);
@@ -262,11 +284,9 @@ export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: n
       };
       for (const dir of [1, -1] as const) {
         const key = dir > 0 ? 'left' : 'right';
-        const hit = hitAt(dir * wanted);
-        if (!hit) continue;
-        let lo = 0;
-        let hi = wanted;
-        let blocker = hit;
+        const first = firstHit(wanted, (a) => hitAt(dir * a));
+        if (!first) continue;
+        let { lo, hi, hit: blocker } = first;
         while (hi - lo > 0.5) {
           const mid = (lo + hi) / 2;
           const h = hitAt(dir * mid);
@@ -276,7 +296,7 @@ export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: n
           } else lo = mid;
         }
         limit[key] = Math.floor(lo * 2) / 2;
-        const name = blocker === JAM ? 'мёртвую точку рулевых тяг' : names.get(blocker);
+        const name = blocker === JAM ? 'мёртвую точку рулевых тяг' : blocker === STROKE ? STROKE_NAME : names.get(blocker);
         if (dir > 0) limit.blockLeft = name;
         else limit.blockRight = name;
       }
@@ -311,12 +331,10 @@ export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: n
       for (const dir of [1, -1] as const) {
         const key = dir > 0 ? 'left' : 'right';
         const cap = limit[key];
-        const hit = hitAt(dir * cap);
-        if (!hit) continue;
+        const first = firstHit(cap, (a) => hitAt(dir * a));
+        if (!first) continue;
         // binary search the free angle to 0.5°
-        let lo = 0;
-        let hi = cap;
-        let blocker = hit;
+        let { lo, hi, hit: blocker } = first;
         while (hi - lo > 0.5) {
           const mid = (lo + hi) / 2;
           const h = hitAt(dir * mid);
@@ -334,7 +352,10 @@ export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: n
     const worst = Math.min(steer.left, steer.right);
     if (worst < wanted - 0.5) {
       const parts = [steer.left < wanted ? `влево ${steer.left}° — упирается в «${steer.blockLeft}»` : null, steer.right < wanted ? `вправо ${steer.right}° — упирается в «${steer.blockRight}»` : null].filter(Boolean).join('; ');
-      warnings.push({ level: worst < wanted * 0.6 ? 'error' : 'warn', msg: `Колёса поворачиваются меньше заданных ${wanted}°: ${parts}`, paths: ['steering.maxAngle', 'body.track', 'wheels.w'], scope: ['steering', 'body.width', 'wheels.d', 'suspension'], key: 'steer' });
+      // at the actuator's end stop only its stroke, the arm and the angle matter; against a part, the layout too
+      const strokeOnly = [steer.left < wanted ? steer.blockLeft : null, steer.right < wanted ? steer.blockRight : null].every((b) => b === null || b === STROKE_NAME);
+      const paths = strokeOnly ? ['steering.maxAngle', 'linear.stroke', 'steering.armLen'] : ['steering.maxAngle', 'steering.armLen', 'body.track', 'wheels.w'];
+      warnings.push({ level: worst < wanted * 0.6 ? 'error' : 'warn', msg: `Колёса поворачиваются меньше заданных ${wanted}°: ${parts}`, paths, scope: strokeOnly ? ['steering', 'linear'] : ['steering', 'body.width', 'wheels.d', 'suspension'], key: 'steer' });
     } else passed.push(`Колёса поворачиваются на ±${wanted}° без касаний`);
   }
 

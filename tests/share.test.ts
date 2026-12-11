@@ -40,7 +40,7 @@ function makeBaseConfig(): Config {
       bevelModule: 0,
       bevelFace: 0,
     },
-    steering: { kind: 'servo', maxAngle: 35, ackermann: true, servoMount: 'bridge' },
+    steering: { kind: 'servo', maxAngle: 35, ackermann: true, servoMount: 'bridge', armLen: 0 },
     suspension: {
       kind: 'coil',
       travel: 30,

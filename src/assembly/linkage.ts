@@ -30,8 +30,11 @@ export interface SteerKin {
    * axle; `arm` = the knuckle's own steering arm for it (kingpin to tip, at rest) instead of the tie-rod arm
    */
   links?: { inst: number; to: 1 | -1; arm?: P2; soft?: boolean; z?: number; hx?: number }[];
-  /** linear actuator: a pin at fixed `x` slides along Y and rides in a slot across the rod, `at` mm from its right eye */
-  slider?: { inst: number[]; x: number; y0: number; at: number };
+  /**
+   * linear actuator: a pin at fixed `x` slides along Y and rides in a slot across the rod, `at` mm from its
+   * right eye; `travel`: how far it may slide each way from rest before the actuator's end stop
+   */
+  slider?: { inst: number[]; x: number; y0: number; at: number; travel?: number };
 }
 
 export interface SteerState {
@@ -66,12 +69,15 @@ const sub = (a: P2, b: P2): P2 => [a[0] - b[0], a[1] - b[1]];
 const len = (a: P2) => Math.hypot(a[0], a[1]);
 const dot = (a: P2, b: P2) => a[0] * b[0] + a[1] * b[1];
 
-/** Root of `f` nearest to `x0` within ±`span` (scan, then bisection); null when the closure has none. */
-function near(f: (x: number) => number, x0: number, span: number, n = 40): number | null {
+/**
+ * Root of `f` nearest to `x0` within ±`span` (scan, then bisection; of two equally near, the one on the
+ * `prefer` side); null when the closure has none.
+ */
+function near(f: (x: number) => number, x0: number, span: number, n = 40, prefer: 1 | -1 = 1): number | null {
   const f0 = f(x0);
   if (Math.abs(f0) < 1e-12) return x0;
   for (let k = 1; k <= n; k++) {
-    for (const s of [1, -1]) {
+    for (const s of [prefer, -prefer]) {
       let a = x0 + (s * (k - 1) * span) / n;
       const b = x0 + (s * k * span) / n;
       let fa = f(a);
@@ -232,7 +238,9 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
     if (k.tie) {
       const f = rodFrame(pl, pr);
       if (horn && k.hornOnRod) {
-        const tt = near((x) => dot(sub(H(x), f.R), f.n), th, 12 * D);
+        // the horn turns the way the wheels do; with parallel arms (no Ackermann) its pin circle is the rod
+        // centre's own path, so the rod line cuts it at ±t: the mirrored root lies just as near
+        const tt = near((x) => dot(sub(H(x), f.R), f.n), th, 12 * D, 40, inner);
         if (tt === null) {
           ok = false;
           break;
