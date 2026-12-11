@@ -172,6 +172,18 @@ def rot(s, ax, ay, az):
     return s
 
 
+def _bake(s):
+    # tr/rot only move a shape's Placement; a feature copies it and App::Link ignores it,
+    # so put the part's own Placement into its geometry (rigid: faces stay analytic)
+    if s is None or s.Placement.isIdentity():
+        return s
+    m = s.Placement.toMatrix()
+    s = s.copy()
+    s.Placement = App.Placement()
+    s.transformShape(m, True)
+    return s
+
+
 def mir(s, nx, ny, nz):
     return None if s is None else s.mirror(V(0, 0, 0), V(nx, ny, nz))
 
@@ -369,14 +381,14 @@ export function emitFreecadMacro(parts: PartDef[], instances: Instance[], opts: 
     const id = ident(p.id);
     const printed = p.role === 'print';
     const lane = printed ? 'x_print' : 'x_buy';
-    out.push(`shape = make_${id}()`);
+    out.push(`shape = _bake(make_${id}())`);
     out.push('if shape is not None:');
     out.push(`    o = doc.addObject("Part::Feature", ${pyStr(id)})`);
     out.push(`    o.Label = ${pyStr(p.name)}`);
     out.push('    o.Shape = shape');
     out.push(`    ${printed ? 'grp_print' : 'grp_buy'}.addObject(o)`);
-    out.push(`    o.Placement.Base = App.Vector(${lane}, ${printed ? 0 : -200}, 0)`);
-    out.push(`    ${lane} = ${lane} + o.Shape.BoundBox.XLength + 10`);
+    out.push(`    o.Placement.Base = App.Vector(${lane} - shape.BoundBox.XMin, ${printed ? 0 : -200}, 0)`);
+    out.push(`    ${lane} = ${lane} + shape.BoundBox.XLength + 10`);
     out.push('    if App.GuiUp:');
     out.push(`        o.ViewObject.ShapeColor = ${colorTuple(FINISH_HEX[p.finish])}`);
     out.push('');
