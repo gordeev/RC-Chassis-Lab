@@ -197,16 +197,22 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
   // super-compact (body.compact, `over` = the drive stage behind x0): the deck rides on four corner columns
   // of the battery holder, its bottom 3 mm over the pack and over the motor/gears it may overhang toward
   // over.x0 (cantilever); nothing else stands on the plate, so only the battery needs the span
-  let comp: { towersH: number; dx: number; dl: number; dw: number } | null = null;
-  if (c.body.compact && over && c.boards.length) {
-    const towersH = Math.ceil(Math.max(pl.h + bh.floor + 3, over.top + 3 - z));
+  // `overDrive` false: the same columns as a fallback, the deck kept within the span (just over the pack)
+  const onTowers = (overDrive: boolean): { towersH: number; dx: number; dl: number; dw: number } | null => {
     const dlC = Math.max(deck.l, lx + 2);
     const dwC = Math.max(deck.w, ly + 2);
     const bxC = (x0 + x1) / 2;
-    const dxC = Math.min(bxC, x1 + 2 - (dlC + 8) / 2);
-    const fits = lx + 9 <= span + 8 && dxC - (dlC + 8) / 2 >= over.x0 - 2 && dwC + 8 <= maxW + 10 && dxC + (dlC + 8) / 2 >= bxC + lx / 2 + 4.5;
-    if (fits) comp = { towersH, dx: dxC, dl: dlC, dw: dwC };
-  }
+    const half = overDrive ? (dlC + 8) / 2 : Math.max(dlC + 8, 40) / 2;
+    const dxC = Math.min(bxC, x1 + 2 - half);
+    const rear = overDrive && over ? over.x0 - 2 : x0 - 2;
+    const fits = lx + 9 <= span + 8 && dxC - half >= rear && dwC + 8 <= maxW + 10 && dxC + half >= bxC + lx / 2 + 4.5;
+    if (!fits) return null;
+    const towersH = Math.ceil(Math.max(pl.h + bh.floor + 3, overDrive && over ? over.top + 3 - z : 0));
+    return { towersH, dx: dxC, dl: dlC, dw: dwC };
+  };
+  let comp: { towersH: number; dx: number; dl: number; dw: number } | null = null;
+  let towersFallback = false;
+  if (c.body.compact && over && c.boards.length) comp = onTowers(true);
   const sideBySide = !comp && lx + deckL + 8 <= span;
   // stacked over the battery: the deck overhangs the holder so the posts stand clear of it
   let dl = deck.l;
@@ -220,6 +226,12 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
     const overflows = Math.max(dl, lx + 12) + 8 > span && Math.max(dl + 8, 40) <= span;
     if (maxW < ly + 20 || (growL <= growW && !overflows)) dl = Math.max(dl, lx + 12);
     else dw = Math.max(dw, ly + 12);
+    // a deck that long would stand its posts on the neighbours: carry it on the holder's corner columns
+    // instead (no posts around the holder, so only as long as the holder)
+    if (!comp && c.boards.length && Math.max(dl + 8, 40) > span + 8) {
+      comp = onTowers(false);
+      towersFallback = !!comp;
+    }
   }
   if (comp) {
     dl = comp.dl;
@@ -280,7 +292,9 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
     dx = comp.dx;
     postH = comp.towersH;
     const cant = Math.max(0, bx - lx / 2 - 1 - (dx - pL / 2));
-    ctx.warn('info', `Суперкомпакт: площадка электроники на колоннах держателя аккумулятора, ${postH} мм над плитой${cant > 1 ? `, ${Math.round(cant)} мм консолью над мотором` : ''}. Аккумулятор меняется после снятия площадки (4 винта)`);
+    ctx.warn('info', towersFallback
+      ? `Площадка электроники на колоннах держателя аккумулятора, ${postH} мм над плитой: на стойках вокруг держателя она не помещается между узлами (${Math.round(span)} мм). Аккумулятор меняется после снятия площадки (4 винта)`
+      : `Суперкомпакт: площадка электроники на колоннах держателя аккумулятора, ${postH} мм над плитой${cant > 1 ? `, ${Math.round(cant)} мм консолью над мотором` : ''}. Аккумулятор меняется после снятия площадки (4 винта)`);
   } else if (sideBySide) {
     dx = anchor === 'end' ? bx - lx / 2 - 8 - deckL / 2 : x0 + lx + 8 + deckL / 2;
     postH = 6;
