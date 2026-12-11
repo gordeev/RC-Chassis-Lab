@@ -1,4 +1,4 @@
-import { mul, rotZ, translation, type Mat4 } from '../cad/transform';
+import { mul, rotX, rotXYZ, rotZ, translation, type Mat4 } from '../cad/transform';
 
 /**
  * Steering linkage kinematics: the real closures of the arms, tie rod, links, horn and slider in the
@@ -17,15 +17,19 @@ export interface SteerKin {
   aR: P2;
   /** one-piece tie rod between the arm tips; `inst` = instances that move with it */
   tie?: { inst: number[] };
-  /** servo horn turning about `pivot`; `pin` = its link / rod pin at rest */
-  horn?: { inst: number[]; pivot: P2; pin: P2 };
+  /**
+   * servo horn turning about `pivot`; `pin` = its link / rod pin at rest. `aboutX`: a servo lying along
+   * the car, its horn turning across it about an axis along X at height `z0` through `pivot` (pivot and
+   * pin share x), the pin at `pinZ`: the links then follow it in 3D (ball ends)
+   */
+  horn?: { inst: number[]; pivot: P2; pin: P2; aboutX?: { z0: number; pinZ: number } };
   /** the horn pin rides in a slot along the tie rod (servo over the beam) */
   hornOnRod?: boolean;
   /**
    * links from the horn pin to an arm tip (`to` = side): two on a plate servo, one drag link on a solid
    * axle; `arm` = the knuckle's own steering arm for it (kingpin to tip, at rest) instead of the tie-rod arm
    */
-  links?: { inst: number; to: 1 | -1; arm?: P2; soft?: boolean }[];
+  links?: { inst: number; to: 1 | -1; arm?: P2; soft?: boolean; z?: number; hx?: number }[];
   /** linear actuator: a pin at fixed `x` slides along Y and rides in a slot across the rod, `at` mm from its right eye */
   slider?: { inst: number[]; x: number; y0: number; at: number };
 }
@@ -97,6 +101,29 @@ function segMove(a0: P2, b0: P2, a: P2, b: P2): Mat4 {
 
 const turnAbout = (p: P2, a: number): Mat4 => mul(translation(p[0], p[1], 0), mul(rotZ(a / D), translation(-p[0], -p[1], 0)));
 
+type V3 = [number, number, number];
+
+/** Frame of a bar from `a` to `b`: local +X along it, no roll (as `alignX` in parts/steering places it). */
+function barFrame(a: V3, b: V3): Mat4 {
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+  const l = Math.hypot(dx, dy, dz);
+  const yaw = Math.atan2(dy, dx) / D;
+  const pitch = -Math.asin(l > 0 ? dz / l : 0) / D;
+  return mul(translation(a[0], a[1], a[2]), rotXYZ(0, pitch, yaw));
+}
+
+/** Inverse of a rotation + translation. */
+function invRigid(m: Mat4): Mat4 {
+  const r = [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]];
+  const t = [m[12], m[13], m[14]];
+  // transpose of the 3×3 block, column-major
+  const out: Mat4 = [r[0], r[3], r[6], 0, r[1], r[4], r[7], 0, r[2], r[5], r[8], 0, 0, 0, 0, 1];
+  out[12] = -(out[0] * t[0] + out[4] * t[1] + out[8] * t[2]);
+  out[13] = -(out[1] * t[0] + out[5] * t[1] + out[9] * t[2]);
+  out[14] = -(out[2] * t[0] + out[6] * t[1] + out[10] * t[2]);
+  return out;
+}
+
 /**
  * Pose of the linkage when the inner wheel turns `deg` (+ = left): followed from straight ahead in steps
  * of ≤ `step`° so every closure stays on its branch. Stops (ok = false) where a closure has no solution:
@@ -111,12 +138,36 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
   const horn = k.horn;
   const hornR = horn ? len(sub(horn.pin, horn.pivot)) : 0;
   const horn0 = horn ? Math.atan2(horn.pin[1] - horn.pivot[1], horn.pin[0] - horn.pivot[0]) : 0;
-  const H = (t: number): P2 => (horn ? add(horn.pivot, rot([hornR, 0], horn0 + t)) : [0, 0]);
+  const hx3 = horn?.aboutX;
+  const dy0 = horn && hx3 ? horn.pin[1] - horn.pivot[1] : 0;
+  const dz0 = hx3 ? hx3.pinZ - hx3.z0 : 0;
+  /** the horn pin in 3D (z = 0 for a horn turning about Z) */
+  const H3 = (t: number): [number, number, number] => {
+    if (!horn) return [0, 0, 0];
+    if (!hx3) {
+      const p = add(horn.pivot, rot([hornR, 0], horn0 + t));
+      return [p[0], p[1], 0];
+    }
+    return [horn.pin[0], horn.pivot[1] + dy0 * Math.cos(t) - dz0 * Math.sin(t), hx3.z0 + dy0 * Math.sin(t) + dz0 * Math.cos(t)];
+  };
+  const H = (t: number): P2 => {
+    const p = H3(t);
+    return [p[0], p[1]];
+  };
   const linkLen = (to: 1 | -1) => len(sub(tip0(to), horn ? horn.pin : [0, 0]));
   // the drag link's own steering arm (solid axle), else the tie-rod arm
   const dragArm = k.links?.length === 1 ? k.links[0].arm : undefined;
   const Ad = (side: 1 | -1, phi: number): P2 => (dragArm ? add(side > 0 ? k.kL : k.kR, rot(dragArm, phi)) : A(side, phi));
-  const dragLen = (to: 1 | -1) => len(sub(Ad(to, 0), horn ? horn.pin : [0, 0]));
+  /** a link's length as it stands for arm turn `phi` and horn turn `t` (3D for a horn turning about X) */
+  const linkOf = (to: 1 | -1) => k.links?.find((l) => l.to === to);
+  const span = (to: 1 | -1, phi: number, t: number): number => {
+    const a = Ad(to, phi);
+    const h = H3(t);
+    const l = linkOf(to);
+    if (!hx3) return len(sub(a, [h[0], h[1]]));
+    return Math.hypot(a[0] - h[0] - (l?.hx ?? 0), a[1] - h[1], (l?.z ?? hx3.pinZ) - h[2]);
+  };
+  const dragLen = (to: 1 | -1) => span(to, 0, 0);
   const rodFrame = (pl: number, pr: number) => {
     const L = A(1, pl);
     const R = A(-1, pr);
@@ -160,12 +211,12 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
       else pl = o;
     } else if (horn && k.links?.length === 2) {
       // both links on one horn pin: the inner link sets the horn, the horn sets the outer wheel
-      const tt = near((x) => len(sub(A(inner, pi), H(x))) - linkLen(inner), th, 12 * D);
+      const tt = near((x) => (hx3 ? span(inner, pi, x) - span(inner, 0, 0) : len(sub(A(inner, pi), H(x))) - linkLen(inner)), th, 12 * D);
       if (tt === null) {
         ok = false;
         break;
       }
-      const o = near((x) => len(sub(A(outer, x), H(tt))) - linkLen(outer), inner > 0 ? phiR : phiL, 12 * D);
+      const o = near((x) => (hx3 ? span(outer, x, tt) - span(outer, 0, 0) : len(sub(A(outer, x), H(tt))) - linkLen(outer)), inner > 0 ? phiR : phiL, 12 * D);
       if (o === null) {
         ok = false;
         break;
@@ -190,7 +241,7 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
         al = dot(sub(H(tt), f.R), f.u) - along0;
       } else if (horn && k.links?.length === 1) {
         const to = k.links[0].to;
-        const tt = driverJam === undefined ? near((x) => len(sub(Ad(to, to > 0 ? pl : pr), H(x))) - dragLen(to), th, 12 * D) : null;
+        const tt = driverJam === undefined ? near((x) => span(to, to > 0 ? pl : pr, x) - dragLen(to), th, 12 * D) : null;
         if (tt === null) {
           if (!soft) {
             ok = false;
@@ -244,7 +295,20 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
   const L = A(1, phiL);
   const R = A(-1, phiR);
   if (k.tie) for (const i of k.tie.inst) poses.set(i, segMove(tipR0, tipL0, R, L));
-  if (horn) {
+  if (horn && hx3) {
+    const turn = mul(translation(0, horn.pivot[1], hx3.z0), mul(rotX(th / D), translation(0, -horn.pivot[1], -hx3.z0)));
+    for (const i of horn.inst) poses.set(i, turn);
+    for (const l of k.links ?? []) {
+      const end = (t: number, phi: number): [V3, V3] => {
+        const h = H3(t);
+        const a = Ad(l.to, phi);
+        return [[h[0] + (l.hx ?? 0), h[1], h[2]], [a[0], a[1], l.z ?? hx3.pinZ]];
+      };
+      const [a0, b0] = end(0, 0);
+      const [a, b] = end(th, l.to > 0 ? phiL : phiR);
+      poses.set(l.inst, mul(barFrame(a, b), invRigid(barFrame(a0, b0))));
+    }
+  } else if (horn) {
     for (const i of horn.inst) poses.set(i, turnAbout(horn.pivot, th));
     for (const l of k.links ?? []) {
       if (l.arm) poses.set(l.inst, segMove(horn.pin, Ad(l.to, 0), H(th), Ad(l.to, l.to > 0 ? phiL : phiR)));
@@ -278,7 +342,7 @@ export function linkageFrontX(k: SteerKin, maxDeg: number, yMax: number, r: numb
   };
   const look = (p: LinkagePoints) => {
     if (k.tie) seg(p.R, p.L);
-    if (p.H) for (const l of k.links ?? []) seg(p.H, l.to > 0 ? p.L : p.R);
+    if (p.H) for (const l of k.links ?? []) seg([p.H[0] + (l.hx ?? 0), p.H[1]], l.to > 0 ? p.L : p.R);
   };
   look({ L: add(k.kL, k.aL), R: add(k.kR, k.aR), ...(k.horn ? { H: k.horn.pin } : {}) });
   solveSteer(k, maxDeg, 1, look);

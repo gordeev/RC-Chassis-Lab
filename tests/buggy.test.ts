@@ -30,12 +30,15 @@ describe('buggy: small builds, plate servo, big steering angles, rear bearings',
     expect(errors(r), notes).toEqual([]);
   }, 60000);
 
-  it('plate servo hangs upside down on a stand, links nearly flat (≤ 10°)', async () => {
+  it('plate servo lies on the plate (spline forward, no taller than its width), links nearly flat (≤ 10°)', async () => {
     for (const cfg of [smallBuggy(), normalizeConfig({ steering: { servoMount: 'plate' } }, presetConfig('buggy'))]) {
       const r = await runChecks(cfg);
       expect(r.res.clashes, report(r.asm, r.res)).toEqual([]);
       const servo = r.asm.instances.find((i) => i.part === 'servo')!;
-      expect(servo.m[10]).toBeLessThan(-0.99); // local Z (spline up) points down
+      expect(servo.m[8]).toBeGreaterThan(0.99); // local Z (spline) points forward
+      // its width stands on the plate: centre half a width over the plate top
+      expect(servo.m[14]).toBeCloseTo(cfg.body.clearance + cfg.body.thickness + cfg.servo.bodyW / 2, 6);
+      expect(r.asm.parts.some((p) => p.id === 'servo-post')).toBe(true);
       const links = r.asm.instances.filter((i) => i.part.startsWith('steer-link'));
       expect(links.length).toBe(2);
       for (const l of links) {

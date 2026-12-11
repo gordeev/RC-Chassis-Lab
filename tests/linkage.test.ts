@@ -60,6 +60,34 @@ describe('steering linkage kinematics', () => {
     expect(far.reached).toBeLessThan(70);
   });
 
+  it('a horn swinging across the car (servo lying along it): 3D link lengths hold, poses carry horn and links onto the solution', () => {
+    const { tie: _tie, ...arms } = trapezoid(18, 14);
+    const k: SteerKin = { ...arms, horn: { inst: [1], pivot: [-28, 0], pin: [-28, 0], aboutX: { z0: 30, pinZ: 47 } }, links: [{ inst: 2, to: 1, z: 45, hx: 8 }, { inst: 3, to: -1, z: 45, hx: 16 }] };
+    for (const deg of [20, -30]) {
+      const st = solveSteer(k, deg);
+      expect(st.ok).toBe(true);
+      expect(deg > 0 ? st.left : st.right).toBeCloseTo(deg, 6);
+      const th = st.horn * D;
+      const pin: [number, number, number] = [-28, -17 * Math.sin(th), 30 + 17 * Math.cos(th)];
+      const hp = apply(st.poses.get(1)!, [-28, 0, 47]);
+      for (let i = 0; i < 3; i++) expect(hp[i]).toBeCloseTo(pin[i], 6);
+      for (const l of k.links!) {
+        const kk = l.to > 0 ? k.kL : k.kR;
+        const aa = l.to > 0 ? k.aL : k.aR;
+        const t0 = tip(kk, aa, 0);
+        const t1 = tip(kk, aa, l.to > 0 ? st.left : st.right);
+        const a0: [number, number, number] = [-28 + l.hx!, 0, 47];
+        const a1: [number, number, number] = [pin[0] + l.hx!, pin[1], pin[2]];
+        expect(Math.hypot(t1[0] - a1[0], t1[1] - a1[1], 45 - a1[2])).toBeCloseTo(Math.hypot(t0[0] - a0[0], t0[1] - a0[1], 45 - a0[2]), 6);
+        const m = st.poses.get(l.inst)!;
+        const pa = apply(m, a0);
+        const pb = apply(m, [t0[0], t0[1], 45]);
+        expect(Math.hypot(pa[0] - a1[0], pa[1] - a1[1], pa[2] - a1[2])).toBeLessThan(1e-6);
+        expect(Math.hypot(pb[0] - t1[0], pb[1] - t1[1], pb[2] - 45)).toBeLessThan(1e-6);
+      }
+    }
+  });
+
   it('a soft drag link along the car reports where it stops driving the rearward arm, the tie rod still closes', () => {
     // the link runs straight back from the tip: a right turn swings the rearward arm into its line
     const k: SteerKin = { ...trapezoid(25, 15, 60), horn: { inst: [1], pivot: [-80, 40], pin: [-80, 54] }, links: [{ inst: 2, to: 1, soft: true }] };

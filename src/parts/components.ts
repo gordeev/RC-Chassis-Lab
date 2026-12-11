@@ -208,6 +208,31 @@ export function servoShelf(s: ServoSpec, o: { tol: number; screw: number; drop: 
 }
 
 /**
+ * Post that holds a servo lying on the plate (spline along +X) by one ear: a block behind the ear with
+ * tapped holes along X for the ear screws, and a foot behind it with a tapped hole from below for a
+ * plate screw. Local frame: front face (against the ear) at x = 0, the post behind it (x < 0), the ear
+ * hole column at y = 0, plate top at z = 0; `holeZ` = the ear holes' centre height. Printed standing,
+ * foot down; two per servo (symmetric).
+ */
+export function servoPost(s: ServoSpec, o: { holeZ: number; screw: number }): { node: S3; halfW: number; back: number; footX: number } {
+  const T = 6;
+  const foot = 9;
+  const footH = 6;
+  // as wide as the gap between the body and the ear hole allows (the body lies right beside it)
+  const halfW = Math.max(2, Math.min(4, s.holeSpacing / 2 - s.bodyL / 2 - 0.4));
+  const h = o.holeZ + s.bodyW / 2;
+  const earM = s.holeD >= 2.4 ? 3 : 2;
+  const dzs = s.holeSpacingW > 0 ? [-s.holeSpacingW / 2, s.holeSpacingW / 2] : [0];
+  const footX = -T - foot / 2;
+  const node = diff(
+    union(move(box(T, 2 * halfW, h), -T, -halfW, 0), move(box(T + foot, 2 * halfW, footH), -T - foot, -halfW, 0)),
+    ...dzs.map((dz) => move(rotate(screwTap(earM, 2 * T + 2), 0, 90, 0), 0, 0, o.holeZ + dz)),
+    move(screwTap(o.screw, 2 * (footH - 1)), footX, 0, 0),
+  );
+  return { node, halfW, back: T + foot, footX };
+}
+
+/**
  * Bridge that hangs a servo upside down over a front beam: a roof at the ear
  * plane with a window for the body, two legs down to the beam bar beside the
  * body. Vehicle frame: servo body centred on x=0, y=0, ear plane z=0 (roof
