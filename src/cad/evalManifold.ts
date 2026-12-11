@@ -126,8 +126,17 @@ export class ManifoldEvaluator {
       }
       case 'circle':
         return this.keep(CrossSection.circle(s.r, segmentsFor(s.r, this.q, s.seg)));
-      case 'poly':
-        return this.keep(new CrossSection([s.pts.map((p) => [p[0], p[1]])]));
+      case 'poly': {
+        // manifold fills only counter-clockwise contours (FreeCAD and OpenSCAD fill either way)
+        const pts = s.pts.map((p): [number, number] => [p[0], p[1]]);
+        let a2 = 0;
+        for (let i = 0; i < pts.length; i++) {
+          const [x0, y0] = pts[i];
+          const [x1, y1] = pts[(i + 1) % pts.length];
+          a2 += x0 * y1 - x1 * y0;
+        }
+        return this.keep(new CrossSection([a2 < 0 ? pts.reverse() : pts]));
+      }
       case 'u2':
         return this.keep(CrossSection.union(s.ch.map((c) => this.cs(c))));
       case 'd2':

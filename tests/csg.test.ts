@@ -23,6 +23,14 @@ describe('csg + manifold', () => {
     expect(m.max[2]).toBeCloseTo(7);
   });
 
+  it('a polygon fills whichever way it winds (as in FreeCAD / OpenSCAD)', async () => {
+    const ev = new ManifoldEvaluator(await loadManifold());
+    const ccw: [number, number][] = [[0, 0], [10, 0], [0, 6]];
+    expect(ev.toMesh(extrude(poly([...ccw].reverse()), 2)).volume).toBeCloseTo(60, 3);
+    expect(ev.toMesh(extrude(poly(ccw), 2)).volume).toBeCloseTo(60, 3);
+    expect(ev.toMesh(revolve(poly([[5, 0], [5, 4], [8, 4], [8, 0]]))).volume).toBeGreaterThan(400);
+  });
+
   it('cylX / cylY point along +X / +Y', async () => {
     const ev = new ManifoldEvaluator(await loadManifold());
     const x = ev.toMesh(cylX(1, 10));

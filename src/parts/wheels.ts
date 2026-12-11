@@ -217,8 +217,8 @@ export function tire(c: Config): S3 {
   // groove for the rim bead lip, 45° roof so it prints without a ledge
   const carcass = diff(revolve(prof), revolve(poly([[g.Rr - 1, 2], [g.Rr + 0.6, 2], [g.Rr + 0.6, g.w - 2.6], [g.Rr - 1, g.w - 1]])));
   if (tread === 'slick') {
-    // V grooves (45° flanks) instead of square ones
-    const groove = (z: number) => revolve(poly([[g.R + 1, z - 1.6], [g.R - 0.8, z - 0.2], [g.R - 0.8, z + 0.2], [g.R + 1, z + 1.6]]));
+    // V grooves 1.8 deep, flanks a little steeper than 45° so the upper one prints without support
+    const groove = (z: number) => revolve(poly(ensureCCW([[g.R + 1, z - 2.2], [g.R - 0.8, z - 0.2], [g.R - 0.8, z + 0.2], [g.R + 1, z + 2.2]])));
     return diff(carcass, ...[0.33, 0.66].map((f) => groove(g.w * f)));
   }
   // block from z0 to z1, `d` deep, `bw` wide (tangential), centred on +X; its

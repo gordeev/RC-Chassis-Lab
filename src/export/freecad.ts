@@ -1,4 +1,4 @@
-import type { S2, S3 } from '../cad/csg';
+import type { S2, S3, V3 } from '../cad/csg';
 import type { Instance, PartDef } from '../assembly/types';
 import { FINISH_HEX, fmt, ident, mat4Rows } from './format';
 
@@ -314,6 +314,13 @@ function emit3(node: S3, prefix: string, st: Sink): string {
       return r;
     }
     case 'sc': {
+      const [x, y, z] = node.s;
+      // OCC turns a non-uniformly scaled boolean result into an invalid solid; scaling the pieces first
+      // and combining them afterwards stays valid
+      if (!(x === y && y === z)) {
+        const pushed = scaleDown(node.ch, node.s);
+        if (pushed) return emit3(pushed, prefix, st);
+      }
       const c = emit3(node.ch, prefix, st);
       const r = temp(st, prefix);
       st.code.push(`${r} = sc(${c}, ${nums(node.s)})`);
@@ -321,6 +328,35 @@ function emit3(node: S3, prefix: string, st: Sink): string {
     }
     case 'empty':
       return 'None';
+  }
+}
+
+/**
+ * `node` scaled by `k`, with the scale moved under booleans and moves onto the leaves (a box takes it
+ * into its size). `null` when the node is a leaf already (nothing to push), so the caller keeps its `sc`.
+ */
+function scaleDown(node: S3, k: V3): S3 | null {
+  const leaf = (n: S3): S3 => scaleDown(n, k) ?? (n.t === 'box' ? { t: 'box', s: [n.s[0] * k[0], n.s[1] * k[1], n.s[2] * k[2]] } : { t: 'sc', s: k, ch: n });
+  switch (node.t) {
+    case 'u':
+    case 'd':
+    case 'i':
+      return { t: node.t, ch: node.ch.map(leaf) };
+    case 'tr':
+      return { t: 'tr', v: [node.v[0] * k[0], node.v[1] * k[1], node.v[2] * k[2]], ch: leaf(node.ch) };
+    case 'sc': {
+      const s: V3 = [node.s[0] * k[0], node.s[1] * k[1], node.s[2] * k[2]];
+      return scaleDown(node.ch, s) ?? { t: 'sc', s, ch: node.ch };
+    }
+    case 'mir': {
+      // a mirror across an axis plane commutes with an axis scale
+      const axis = node.n.filter((v) => Math.abs(v) > 1e-12).length === 1;
+      return axis ? { t: 'mir', n: node.n, ch: leaf(node.ch) } : null;
+    }
+    case 'empty':
+      return node;
+    default:
+      return null;
   }
 }
 

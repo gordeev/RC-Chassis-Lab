@@ -80,11 +80,25 @@ describe('nodeToPython', () => {
         's3 = i(s1, s2)',
         's4 = tr(s3, 1, 2, 3)',
         's5 = rot(s4, 90, 0, 0)',
-        's6 = mir(s5, 0, 0, -1)',
-        's7 = sc(s6, 2, 1, 1)',
+        's6 = sc(s5, 2, 1, 1)',
+        's7 = mir(s6, 0, 0, -1)',
       ],
       result: 's7',
     });
+  });
+
+  it('a non-uniform scale goes under booleans and moves onto the leaves (OCC makes a scaled fuse invalid)', () => {
+    expect(nodeToPython(scale(union(sphere(5), move(cyl(2, 4), 0, 0, 3), box(1, 2, 3)), 0.5, 0.8, 1), 's').code).toEqual([
+      's1 = sphere(5)',
+      's2 = sc(s1, 0.5, 0.8, 1)',
+      's3 = cyl(4, 2)',
+      's4 = sc(s3, 0.5, 0.8, 1)',
+      's5 = tr(s4, 0, 0, 3)',
+      's6 = box(0.5, 1.6, 3)',
+      's7 = u(s2, s5, s6)',
+    ]);
+    // a uniform scale stays one transform
+    expect(nodeToPython(scale(union(sphere(5), box(1, 1, 1)), 2), 's').code.at(-1)).toBe('s4 = sc(s3, 2, 2, 2)');
   });
 
   it('hands empty children to the helpers as None', () => {
