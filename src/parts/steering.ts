@@ -129,7 +129,7 @@ export function knuckleReach(r: number, la: number, alpha: number, maxAngle: num
  * `notch` lowers the bar top between ±halfW (room for a servo horn above);
  * `topHoles` are tapped holes along Z into the bar top at those y.
  */
-export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; padDown: number; padL: number; padW: number; tol: number; m: number; kingpinM: number; notch?: { halfW: number; top: number }; topHoles?: number[]; topM?: number; swing?: number }): { node: S3; toVehicle: Tf; holes: [number, number][]; barW: number; top: number } {
+export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; padDown: number; padL: number; padW: number; tol: number; m: number; kingpinM: number; notch?: { halfW: number; top: number }; topHoles?: number[]; topM?: number; swing?: number }): { node: S3; toVehicle: Tf; holes: [number, number][]; tapped: boolean[]; barW: number; top: number } {
   const barW = FRONT_BEAM_W;
   const barH = o.gap + 2 * o.tab;
   const zb = -barH / 2;
@@ -147,11 +147,15 @@ export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; 
   parts.push(move(box(o.padL, o.padW, 4, 'y'), padX0, 0, zb - o.padDown));
   const hx = [padX0 + 5, padX0 + o.padL - 5];
   const holes: [number, number][] = hx.flatMap((x) => [[x, -o.padW / 2 + 5], [x, o.padW / 2 - 5]] as [number, number][]);
+  // a pad screw under the bar has no room for its head below the fork: it comes up from under the
+  // plate into a tapped hole in the pad
+  const sc = screwSpec(o.m);
+  const tapped = holes.map(([x]) => Math.abs(x) < barW / 2 + sc.headD / 2 + 0.5 && o.padDown - 4 < sc.headH + 1);
   const cuts: S3[] = [
     ...[-1, 1].map((s) => move(holeZ(screwSpec(o.kingpinM).clearance + o.tol, 200), 0, s * o.kp, 0)),
     // clearance for the knuckle between the forks
     ...[-1, 1].map((s) => move(box(barW + 2, 2 * swing, o.gap, true), 0, s * o.kp, 0)),
-    ...holes.map(([x, y]) => move(screwClear(o.m, o.tol), x, y, zb - o.padDown)),
+    ...holes.map(([x, y], i) => move(tapped[i] ? screwTap(o.m) : screwClear(o.m, o.tol), x, y, zb - o.padDown)),
   ];
   let top = barH / 2;
   if (o.notch) {
@@ -159,7 +163,7 @@ export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; 
   }
   for (const y of o.topHoles ?? []) cuts.push(move(screwTap(o.topM ?? 3, 16), 0, y, barH / 2 - 8));
   const node = diff(union(...parts), ...cuts);
-  return { node: move(rotate(node, 0, -90, 0), 0, 0, barW / 2), toVehicle: Tf.of().move(0, 0, -barW / 2).rot(0, 90, 0), holes, barW, top };
+  return { node: move(rotate(node, 0, -90, 0), 0, 0, barW / 2), toVehicle: Tf.of().move(0, 0, -barW / 2).rot(0, 90, 0), holes, tapped, barW, top };
 }
 
 /**

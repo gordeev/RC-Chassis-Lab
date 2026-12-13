@@ -15,5 +15,8 @@ export function makeCheckOps(ev: ManifoldEvaluator, asm: Assembly, meshes: Map<s
       const r = ev.intersection(nodes.get(a)!, ma, nodes.get(b)!, mb, withMesh);
       return { volume: r.volume, mesh: r.mesh ? { positions: r.mesh.positions, indices: r.mesh.indices } : null };
     },
+    probe(node, m, b, mb) {
+      return ev.intersection(node, m, nodes.get(b)!, mb, false).volume;
+    },
   };
 }

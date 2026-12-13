@@ -3,7 +3,7 @@ import type { BearingSpec, CustomBearingSize, ScrewSpec } from './types';
 /**
  * Bought hardware catalog: metric fasteners and miniature ball bearings.
  *
- * Screws are DIN 912 socket cap heads. Hole diameters are for printed plastic:
+ * Screws are DIN 912 socket cap heads (`cskD`/`cskH`: the DIN 7991 countersunk head). Hole diameters are for printed plastic:
  * `clearance` is a slide hole, `tap` is drilled to self-tap, `insertD` is the
  * hole for a heat-set insert. Bearings are open radial miniature ball bearings
  * (bore d x outer D x width B), the sizes RC chassis actually fit.
@@ -11,11 +11,11 @@ import type { BearingSpec, CustomBearingSize, ScrewSpec } from './types';
 
 /** M1.6 … M4, ascending by nominal diameter. */
 export const SCREWS: ScrewSpec[] = [
-  { m: 1.6, clearance: 1.9, tap: 1.3, headD: 3.0, headH: 1.6, nutAF: 3.2, nutH: 1.3, insertD: 2.5, insertL: 3 },
-  { m: 2, clearance: 2.4, tap: 1.7, headD: 3.8, headH: 2.0, nutAF: 4.0, nutH: 1.6, insertD: 3.2, insertL: 3 },
-  { m: 2.5, clearance: 2.9, tap: 2.1, headD: 4.5, headH: 2.5, nutAF: 5.0, nutH: 2.0, insertD: 3.6, insertL: 4 },
-  { m: 3, clearance: 3.4, tap: 2.6, headD: 5.5, headH: 3.0, nutAF: 5.5, nutH: 2.4, insertD: 4.0, insertL: 5 },
-  { m: 4, clearance: 4.5, tap: 3.5, headD: 7.0, headH: 4.0, nutAF: 7.0, nutH: 3.2, insertD: 5.6, insertL: 6 },
+  { m: 1.6, clearance: 1.9, tap: 1.3, headD: 3.0, headH: 1.6, cskD: 3.0, cskH: 0.96, nutAF: 3.2, nutH: 1.3, insertD: 2.5, insertL: 3 },
+  { m: 2, clearance: 2.4, tap: 1.7, headD: 3.8, headH: 2.0, cskD: 4.0, cskH: 1.2, nutAF: 4.0, nutH: 1.6, insertD: 3.2, insertL: 3 },
+  { m: 2.5, clearance: 2.9, tap: 2.1, headD: 4.5, headH: 2.5, cskD: 5.0, cskH: 1.5, nutAF: 5.0, nutH: 2.0, insertD: 3.6, insertL: 4 },
+  { m: 3, clearance: 3.4, tap: 2.6, headD: 5.5, headH: 3.0, cskD: 6.0, cskH: 1.7, nutAF: 5.5, nutH: 2.4, insertD: 4.0, insertL: 5 },
+  { m: 4, clearance: 4.5, tap: 3.5, headD: 7.0, headH: 4.0, cskD: 8.0, cskH: 2.3, nutAF: 7.0, nutH: 3.2, insertD: 5.6, insertL: 6 },
 ];
 
 /** Grouped by bore (1 … 7), light series first within a bore. Bores 1…2 take bicycle spokes as axles. */

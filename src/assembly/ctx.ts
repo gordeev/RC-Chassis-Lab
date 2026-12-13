@@ -1,8 +1,13 @@
 import type { V3 } from '../cad/csg';
 import { Tf } from '../cad/transform';
 import type { Config } from '../model/config';
+import { screwSpec } from '../model/catalog/hardware';
+import type { MountHole } from '../parts/chassis';
 import type { SteerKin } from './linkage';
-import type { Assembly, BomItem, Dimension, Explain, Instance, PartDef, SteerGroup, Warning } from './types';
+import type { Assembly, BomItem, Dimension, Explain, Fixing, Instance, PartDef, SteerGroup, Warning } from './types';
+
+/** A DIN 985 lock nut is this much taller than a plain one (DIN 934). */
+export const LOCK_NUT_EXTRA = 1.6;
 
 /** Mutable collector used while building one assembly. */
 export class Ctx {
@@ -17,6 +22,7 @@ export class Ctx {
   readonly steer: SteerGroup[] = [];
   readonly linkage: string[] = [];
   readonly rolling: string[] = [];
+  readonly fixings: Fixing[] = [];
   kin?: SteerKin;
 
   constructor(readonly cfg: Config) {}
@@ -35,6 +41,51 @@ export class Ctx {
     if (!this.parts.has(id)) throw new Error(`place: unknown part ${id}`);
     this.instances.push({ part: id, m: tf.m, ...(explode ? { explode: [explode[0], explode[1], explode[2]] } : {}) });
     return this.instances.length - 1;
+  }
+
+  /** Record a screw: tip `a`, head seat `b` (see `Fixing`). */
+  fix(a: V3, b: V3, m: number, what: string, o: { nut?: boolean; csk?: boolean } = {}): void {
+    this.fixings.push({ a: [a[0], a[1], a[2]], b: [b[0], b[1], b[2]], m, what, ...(o.nut ? { nut: true } : {}), ...(o.csk ? { csk: true } : {}) });
+  }
+
+  /**
+   * The screws through a plate (bottom at `z0`, `t` thick) into what stands on it (see `MountHole`):
+   * recorded, and bought here with their nuts, each as long as its stack.
+   */
+  fixPlate(holes: MountHole[], z0: number, t: number, what: string): void {
+    const nuts = new Map<number, number>();
+    const screws = new Map<string, { m: number; len: number; csk: boolean; note?: string; n: number }>();
+    for (const h of holes) {
+      const sp = screwSpec(h.m);
+      const below = h.below ?? 0;
+      const bot = z0 - below;
+      let len: number;
+      if (h.up) {
+        this.fix([h.x, h.y, z0 + t + 2], [h.x, h.y, bot], h.m, what);
+        len = below + t + Math.min(h.seat ?? 6, Math.max(4, 1.5 * h.m));
+      } else {
+        const seat = h.seat ?? 3;
+        const top: V3 = [h.x, h.y, z0 + t + seat];
+        const under: V3 = [h.x, h.y, bot];
+        if (h.flip) this.fix(top, under, h.m, what, { nut: true, csk: !!h.csk });
+        else this.fix(under, top, h.m, what, { nut: true, csk: !!h.csk });
+        nuts.set(h.m, (nuts.get(h.m) ?? 0) + 1);
+        len = below + t + seat + sp.nutH + LOCK_NUT_EXTRA + 0.5;
+      }
+      const key = `${h.m}|${!!h.csk}|${Math.ceil(len)}|${h.note ?? ''}`;
+      const cur = screws.get(key);
+      if (cur) cur.n++;
+      else screws.set(key, { m: h.m, len, csk: !!h.csk, ...(h.note ? { note: h.note } : {}), n: 1 });
+    }
+    for (const sc of screws.values()) (sc.csk ? this.screwCsk : this.screw).call(this, sc.m, sc.len, sc.n, sc.note);
+    for (const [m, n] of nuts) this.nut(m, n);
+  }
+
+  /** Countersunk socket screw (DIN 7991), length rounded up to a stock length. */
+  screwCsk(m: number, len: number, qty: number, note?: string): void {
+    const stock = [6, 8, 10, 12, 14, 16, 20, 25, 30];
+    const l = stock.find((s) => s >= len - 0.5) ?? Math.ceil(len / 5) * 5;
+    this.buy('hardware', 'Винт DIN 7991 (потайной, шестигранник)', `M${m}×${l}`, qty, undefined, note);
   }
 
   /** Declare that parts `a` and each of `others` touch by design (no clash report). */

@@ -174,6 +174,8 @@ export interface ScrewSpec {
   tap: number; // hole diameter to self-tap into plastic
   headD: number; // socket cap head diameter
   headH: number;
+  cskD: number; // countersunk (DIN 7991) head diameter
+  cskH: number; // and height
   nutAF: number; // nut across flats
   nutH: number;
   insertD: number; // heat-set insert hole diameter

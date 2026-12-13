@@ -86,6 +86,21 @@ export interface SteerGroup {
   tip?: [number, number, number];
 }
 
+/**
+ * One screw: its shank runs from the tip `a` to `b`, where the head's underside rests (the head
+ * sticks out beyond `b`, away from `a`). With `nut` a nut sits beyond `a`; without it the tip is
+ * threaded into the part there. `csk`: countersunk head, flush at `b`. Tests check that every part
+ * on the shank has a hole for it and that head and nut have room.
+ */
+export interface Fixing {
+  a: [number, number, number];
+  b: [number, number, number];
+  m: number;
+  what: string;
+  nut?: boolean;
+  csk?: boolean;
+}
+
 export interface Assembly {
   parts: PartDef[];
   instances: Instance[];
@@ -100,6 +115,8 @@ export interface Assembly {
   kin?: SteerKin;
   /** part ids that roll on the ground (tyres, tracks): ignored by the belly-clearance check */
   rolling: string[];
+  /** the screws that hold printed parts together (see `Fixing`) */
+  fixings?: Fixing[];
   bom: BomItem[];
   warnings: Warning[];
   dims: Dimension[];

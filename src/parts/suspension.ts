@@ -1,9 +1,9 @@
 /** Suspension: leaf springs + hangers, coil-over shocks, shock towers. */
 import type { S3, V2 } from '../cad/csg';
-import { box, cyl, cylY, diff, extrude, move, poly, rect, union } from '../cad/csg';
+import { box, cyl, cylY, diff, extrude, move, poly, rect, rotate, union } from '../cad/csg';
 import { ensureCCW } from '../cad/profiles';
 import type { SpringSpec } from '../model/catalog/types';
-import { holeZ, screwClear } from './common';
+import { countersink, holeZ, screwClear } from './common';
 
 /**
  * Leaf spring pack. Print orientation: arch profile in the XY plane (x along
@@ -73,7 +73,8 @@ export function linkHanger(o: { drops: number[]; linkT: number; earT: number; bo
   return diff(
     union(plate, ear),
     ...o.drops.map((d) => move(cylY(1.25, 40, { center: true }), 0, 0, -d)),
-    ...[-o.boltDX, o.boltDX].map((x) => move(screwClear(o.m, o.tol, 20), x, 0, 0)),
+    // countersunk from below: nothing sticks out under the plate, where the upper link swings
+    ...[-o.boltDX, o.boltDX].map((x) => move(rotate(countersink(o.m, o.tol, 0), 180, 0, 0), x, 0, -3)),
   );
 }
 

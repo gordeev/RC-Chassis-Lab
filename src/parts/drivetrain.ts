@@ -60,13 +60,14 @@ export function bevelGear(o: { m: number; z: number; face: number; bore: number;
  * Pillow block printed on its side. With `clamp` it holds a dead axle of
  * diameter `clamp` instead of a bearing: a snug bore and an M3 set screw from the top.
  */
-export function bearingBlock(b: BearingSpec, o: { h: number; tol: number; screw: number; span?: number; clamp?: number }): { node: S3; toBlock: Tf; holes: [number, number][]; t: number } {
+export function bearingBlock(b: BearingSpec, o: { h: number; tol: number; screw: number; span?: number; clamp?: number }): { node: S3; toBlock: Tf; holes: [number, number][]; t: number; baseT: number } {
   const sc = screwSpec(o.screw);
   const t = o.clamp ? Math.max(8, sc.headD + 3) : Math.max(b.B + 3, sc.headD + 3);
   const ro = o.clamp ? o.clamp / 2 + 5 : b.D / 2 + 3;
-  const span = o.span ?? Math.max(ro * 2 + sc.headD + 4, 24);
+  const span = o.span ?? Math.max(2 * (ro + 2) + sc.headD + 1, 24);
   const baseT = 4;
-  const g = Math.min(6, Math.max(2, o.h - ro - baseT)); // gusset size
+  // gusset size: it stops short of the base screws' heads
+  const g = Math.max(0, Math.min(6, Math.max(2, o.h - ro - baseT), span / 2 - sc.headD / 2 - 0.5 - ro));
   const half = span / 2 + sc.headD / 2 + 2.5;
   const profile = poly([
     [-half, 0], [half, 0], [half, baseT], [ro + g, baseT], [ro, baseT + g], [ro, o.h],
@@ -82,7 +83,7 @@ export function bearingBlock(b: BearingSpec, o: { h: number; tol: number; screw:
     ...seat,
     ...holes.map(([x]) => move(cylY((sc.clearance + o.tol) / 2, 40, { center: true }), x, 0, t / 2)),
   );
-  return { node, toBlock: Tf.of().rot(90, 0, 0).move(0, t / 2, 0), holes, t };
+  return { node, toBlock: Tf.of().rot(90, 0, 0).move(0, t / 2, 0), holes, t, baseT };
 }
 
 export function bearingMock(b: BearingSpec): S3 {
@@ -337,7 +338,7 @@ export function transmissionLayout(o: { m: number; pinion: number; spur: number;
  * forward through the rear wall. Base flange at z = -baseDrop. With `idler`
  * both walls also carry its shaft bearings.
  */
-export function transmissionCase(o: { cd: number; spurR: number; gearW: number; bearing: BearingSpec; motorFace: MotorFace; tol: number; screw: number; baseDrop: number; w?: number; idler?: TransIdler | null }): { node: S3; holes: [number, number][]; len: number; w: number; wall: number; motorScrews: [number, number][]; access: number } {
+export function transmissionCase(o: { cd: number; spurR: number; gearW: number; bearing: BearingSpec; motorFace: MotorFace; tol: number; screw: number; baseDrop: number; w?: number; idler?: TransIdler | null; yokeR?: number }): { node: S3; holes: [number, number][]; len: number; w: number; wall: number; motorScrews: [number, number][]; access: number } {
   const wall = Math.max(o.bearing.B + 2, o.idler ? o.idler.bearing.B + 2 : 0, 5);
   const inner = o.gearW + 8;
   const len = inner + 2 * wall;
@@ -347,7 +348,8 @@ export function transmissionCase(o: { cd: number; spurR: number; gearW: number; 
   const shell = move(extrude(rect(len, w, 3), top - bot), 0, 0, bot);
   const cavity = move(box(inner, w - 5, top - bot + 10, true), 0, 0, (top + bot) / 2 + 2.5);
   const flange = move(extrude(rect(len + 22, w, 3), 3), 0, 0, bot);
-  const holes: [number, number][] = [[-(len / 2 + 6), 0], [len / 2 + 6, 0]];
+  // four flange screws, off the shaft line: a driveshaft yoke spins right over the ends of the case
+  const holes: [number, number][] = [-1, 1].flatMap((sx) => [-1, 1].map((sy): [number, number] => [sx * (len / 2 + 6), sy * (w / 2 - 4.5)]));
   const cuts: S3[] = [cavity];
   // bearing seats from the outside of both walls and the shaft hole through: output shaft, idler shaft
   const seats: { b: BearingSpec; y: number; z: number }[] = [{ b: o.bearing, y: 0, z: 0 }];
@@ -372,6 +374,8 @@ export function transmissionCase(o: { cd: number; spurR: number; gearW: number; 
     if (seats.every((st) => Math.hypot(y - st.y, z - st.z) > (st.b.D + o.tol) / 2 + 1 + access)) cuts.push(move(cylX(access, wall * 3, { center: true }), len / 2, y, z));
   }
   cuts.push(...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, bot)));
+  // the flange ears clear a driveshaft yoke spinning over them
+  if (o.yokeR) for (const s of [-1, 1]) cuts.push(move(cylX(o.yokeR + 0.8, 20), s > 0 ? len / 2 + 0.01 : -len / 2 - 20.01, 0, 0));
   return { node: diff(union(shell, flange), ...cuts), holes, len, w, wall, motorScrews, access };
 }
 
@@ -384,14 +388,14 @@ export function transmissionCase(o: { cd: number; spurR: number; gearW: number; 
 /** Half length (X) of the gear guard's screw flange under the tray, for a transmission case `len` long. */
 export const sumpHalfLen = (len: number): number => len / 2 + 11;
 
-export function transmissionSump(o: { len: number; inner: number; w: number; depth: number; screw: number; tol: number }): { node: S3; toVehicle: Tf } {
+export function transmissionSump(o: { len: number; inner: number; w: number; depth: number; screw: number; tol: number; holes: [number, number][] }): { node: S3; toVehicle: Tf } {
   const H = o.depth + 2;
   const cup = move(box(o.inner + 6, o.w, H, 'xy'), 0, 0, -H);
   const flange = move(box(2 * sumpHalfLen(o.len), o.w, 3, 'xy'), 0, 0, -3);
   const node = diff(
     union(cup, flange),
     move(box(o.inner, o.w - 5, o.depth + 1, 'xy'), 0, 0, -o.depth),
-    ...[-1, 1].map((s) => move(screwClear(o.screw, o.tol, 20), s * (o.len / 2 + 6), 0, -10)),
+    ...o.holes.map(([x, y]) => move(screwClear(o.screw, o.tol, 20), x, y, -10)),
   );
   return { node: rotate(node, 180, 0, 0), toVehicle: Tf.of().rot(180, 0, 0) };
 }

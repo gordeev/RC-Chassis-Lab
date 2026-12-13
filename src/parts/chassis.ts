@@ -3,9 +3,18 @@ import type { S3 } from '../cad/csg';
 import { box, cyl, diff, extrude, move, poly, rect, rotate, union } from '../cad/csg';
 import { regularPolygon } from '../cad/profiles';
 import { screwClear, slotZ } from './common';
+import { screwSpec } from '../model/catalog/hardware';
 
 export interface Keepout { x: number; y: number; w: number; h: number }
-export interface MountHole { x: number; y: number; m: number }
+/**
+ * A screw through a plate. How it holds (for the screw check and the nut count): the head rests
+ * `seat` mm over the plate top, on the foot of the part it holds (default 3); `below` mm of other
+ * parts are clamped under the plate (default 0) and the nut sits under them. `up`: screwed in from
+ * under the plate into a tapped hole of the part, `seat` deep (no nut). `flip`: a through bolt the
+ * other way round, head under the stack, nut on top. `csk`: countersunk head, flush in the part it
+ * rests on. `note`: the BOM note of its screw.
+ */
+export interface MountHole { x: number; y: number; m: number; seat?: number; below?: number; up?: boolean; flip?: boolean; csk?: boolean; note?: string }
 
 /**
  * Flat chassis plate centred on the origin, base z=0. Lightening cut-outs avoid
@@ -89,12 +98,12 @@ function roundedTaper(L: number, W: number, taper: number, r: number): [number, 
  * the bed (z=0), flanges up; `holes` are x positions along the web at height
  * h along the channel. Vehicle placement rotates it so the web is vertical.
  */
-export function frameRail(o: { L: number; H: number; F: number; t: number; holes: { x: number; z: number; m: number }[]; flangeHoles?: { x: number; m: number }[]; tol: number; pattern: boolean }): S3 {
+export function frameRail(o: { L: number; H: number; F: number; t: number; holes: { x: number; z: number; m: number }[]; flangeHoles?: { x: number; m: number }[]; flangeOff?: number; flangePad?: number; tol: number; pattern: boolean }): S3 {
   const web = extrude(rect(o.L, o.H, 2), o.t);
   const fl = (s: number) => move(box(o.L - 2, o.t, o.F, 'x'), 0, s > 0 ? o.H / 2 - o.t : -o.H / 2, 0);
   const cuts: S3[] = o.holes.map((h) => move(screwClear(h.m, o.tol, 30), h.x, h.z - o.H / 2, 0));
-  // vertical (in the vehicle) holes through both flanges, centred on the free flange width
-  for (const h of o.flangeHoles ?? []) cuts.push(move(rotate(screwClear(h.m, o.tol, o.H + 4), 90, 0, 0), h.x, 0, (o.F + o.t) / 2));
+  // vertical (in the vehicle) holes through both flanges, `flangeOff` off the web (default: centred on the free width)
+  for (const h of o.flangeHoles ?? []) cuts.push(move(rotate(screwClear(h.m, o.tol, o.H + 4), 90, 0, 0), h.x, 0, o.t + (o.flangeOff ?? (o.F - o.t) / 2)));
   if (o.pattern) {
     const n = Math.floor((o.L - 30) / 22);
     for (let i = 0; i < n; i++) {
@@ -103,15 +112,25 @@ export function frameRail(o: { L: number; H: number; F: number; t: number; holes
       cuts.push(move(rotate(extrude(regularPolygon(3, o.H * 0.42), 20), 0, 0, i % 2 ? 90 : -90), x, 0, -5));
     }
   }
-  return diff(union(web, fl(1), fl(-1)), ...cuts);
+  // local flange pads (`flangePad` wide from the outer face) under a nut or head beside each flange hole
+  const pads = o.flangePad && o.flangePad > o.F
+    ? (o.flangeHoles ?? []).flatMap((h) => [1, -1].map((s) => move(box(screwSpec(h.m).nutAF * 1.2 + 3, o.t, o.flangePad! - o.F + 0.01, 'x'), h.x, s > 0 ? o.H / 2 - o.t : -o.H / 2, o.F - 0.01)))
+    : [];
+  return diff(union(web, fl(1), fl(-1), ...pads), ...cuts);
 }
 
 /** Cross member between rails: flat bar with end flanges bolting to the rail webs. Base z=0, along Y. */
-export function crossMember(o: { span: number; w: number; h: number; t: number; tol: number; m: number; extra?: S3[]; extraCuts?: S3[] }): S3 {
+export function crossMember(o: { span: number; w: number; h: number; t: number; tol: number; m: number; holeZ?: number; extra?: S3[]; extraCuts?: S3[] }): S3 {
   const bar = box(o.w, o.span, o.t, 'xy');
   const flange = (s: number) => move(box(o.w, o.t, o.h, 'x'), 0, s > 0 ? o.span / 2 - o.t : -o.span / 2, 0);
-  const holes = [-1, 1].flatMap((s) => [move(rotate(screwClear(o.m, o.tol, 20), 90, 0, 0), 0, s * (o.span / 2 - o.t / 2), o.h * 0.6)]);
-  return diff(union(bar, flange(1), flange(-1), ...(o.extra ?? [])), ...holes, ...(o.extraCuts ?? []));
+  const hz = o.holeZ ?? o.h * 0.6;
+  const holes = [-1, 1].flatMap((s) => [move(rotate(screwClear(o.m, o.tol, 20), 90, 0, 0), 0, s * (o.span / 2 - o.t / 2), hz)]);
+  // a low screw's nut (inside, on the end flange) would sit on the bar: the bar is notched for it
+  const sp = screwSpec(o.m);
+  const nutR = sp.nutAF / Math.sqrt(3) + 0.5;
+  const nutL = sp.nutH + 1.6 + 1;
+  const notches = hz - nutR < o.t ? [-1, 1].map((s) => move(box(2 * nutR, nutL, o.t + 1, 'x'), 0, s > 0 ? o.span / 2 - o.t - nutL : -o.span / 2 + o.t, -0.5)) : [];
+  return diff(union(bar, flange(1), flange(-1), ...(o.extra ?? [])), ...holes, ...notches, ...(o.extraCuts ?? []));
 }
 
 /** Upright lugs of a ladder-frame bumper: they slide into the rail channels and bolt through the webs. */
@@ -133,7 +152,11 @@ export interface BumperLugs {
  * tabs that bolt under a plate (vertical holes), or by two upright lugs that slide into the frame
  * rail channels and bolt through the webs (holes along Y).
  */
-export function bumper(o: { W: number; depth: number; h: number; tabSpan: number; m: number; tol: number; lugs?: BumperLugs }): S3 {
+/**
+ * Bumper bar (local X out of the vehicle from its back face at x = 0) with screw tabs under the
+ * plate end: at (x, ±y) for each of `holes` (x < 0), by default at (1 − depth, ±tabSpan/2).
+ */
+export function bumper(o: { W: number; depth: number; h: number; tabSpan: number; m: number; tol: number; lugs?: BumperLugs; holes?: [number, number][] }): S3 {
   const back = (y: number) => o.depth * (1 - Math.pow((2 * y) / o.W, 2)) * 0.5;
   const pts: [number, number][] = [];
   const n = 12;
@@ -157,6 +180,8 @@ export function bumper(o: { W: number; depth: number; h: number; tabSpan: number
     }
     return diff(union(bar, ...lugs), ...cuts);
   }
-  const tabs = [-1, 1].map((s) => move(box(o.depth + 10, 12, 3, 'y'), -o.depth - 4, (s * o.tabSpan) / 2, 0));
-  return diff(union(bar, ...tabs), ...[-1, 1].map((s) => move(screwClear(o.m, o.tol), -o.depth + 1, (s * o.tabSpan) / 2, 0)));
+  const holes: [number, number][] = (o.holes ?? [[1 - o.depth, o.tabSpan / 2]]).flatMap(([x, y]) => [[x, -y], [x, y]] as [number, number][]);
+  // each tab runs from 5 mm past its hole into the bar
+  const tabs = holes.map(([x, y]) => move(box(back(y) + 3 - (x - 5), 12, 3, 'y'), x - 5, y, 0));
+  return diff(union(bar, ...tabs), ...holes.map(([x, y]) => move(screwClear(o.m, o.tol), x, y, 0)));
 }

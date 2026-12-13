@@ -11,7 +11,7 @@ import { flattedCircle } from '../cad/profiles';
 import { Tf } from '../cad/transform';
 import type { BatterySpec, BoardSpec, LinearSpec, MotorSpec, ServoSpec } from '../model/catalog/types';
 import { screwSpec } from '../model/catalog/hardware';
-import { holeZ, screwClear, screwTap, slotZ, zipTieSlots } from './common';
+import { countersink, holeZ, screwClear, screwTap, slotZ, zipTieSlots } from './common';
 
 // ------------------------------------------------------------------ motor
 
@@ -66,7 +66,7 @@ export function motorOutput(m: MotorSpec): { p: V3; axis: 'z' | 'x'; tip: number
  * along +Y, motor face against the plate at y=0, motor axis height `axisZ`
  * above the base bottom; base spans x ∈ [-baseL/2, baseL/2], y ∈ [-depth, wall].
  */
-export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: number; screw: number; bearingD?: number; bearingB?: number; bearingAt?: [number, number] }): { node: S3; toMount: Tf; baseHoles: [number, number][] } {
+export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: number; screw: number; bearingD?: number; bearingB?: number; bearingAt?: [number, number] }): { node: S3; toMount: Tf; baseHoles: [number, number][]; baseT: number; foot: [number, number, number, number] } {
   const w = o.wall;
   const r = m.d / 2;
   const depth = Math.min(m.len * 0.75, 40);
@@ -122,7 +122,7 @@ export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: 
   node = diff(node, canCut, canCutTop, ...gbCut, ...cuts, ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)), move(zipTieSlots(m.d + 2 * w + 3), 0, -depth / 2, 0));
   // printed face plate down: motor and axle loads stay in the plane of the layers,
   // cradle and base rise from the plate without supports
-  return { node: move(rotate(node, -90, 0, 0), 0, 0, w), toMount: Tf.of().move(0, 0, -w).rot(90, 0, 0), baseHoles: holes };
+  return { node: move(rotate(node, -90, 0, 0), 0, 0, w), toMount: Tf.of().move(0, 0, -w).rot(90, 0, 0), baseHoles: holes, baseT, foot: [pcx - plateL / 2, -depth - 8, pcx + plateL / 2, w] };
 }
 
 // ------------------------------------------------------------------ servo
@@ -400,6 +400,8 @@ export const batteryHolderSize = (b: BatterySpec & { series: number; parallel: n
 
 function batteryHolderInner(b: BatterySpec & { series: number; parallel: number }, o: { tol: number; screw: number }): { node: S3; baseHoles: [number, number][]; floor: number } {
   const p = packLayout(b);
+  // walls and floor; the pack lies on the floor right over the screws: countersunk heads
+  // (DIN 7991, at most 2.3 mm tall up to M4) sit flush in it
   const t = 2.4;
   const L = p.l + 2 * o.tol + 2 * t;
   const W = p.w + 2 * o.tol + 2 * t;
@@ -412,7 +414,7 @@ function batteryHolderInner(b: BatterySpec & { series: number; parallel: number 
       move(extrude(rect(p.l + 2 * o.tol, p.w + 2 * o.tol, 1.5), 50), 0, 0, t),
       move(box(p.l * 0.55, W + 2, 50, 'xy'), 0, 0, t + 3),
     );
-    node = diff(node, ...[-strapX, strapX].map((x) => move(box(3, W - 2 * t - 2, 20, true), x, 0, 0)), ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)));
+    node = diff(node, ...[-strapX, strapX].map((x) => move(box(3, W - 2 * t - 2, 20, true), x, 0, 0)), ...holes.map(([x, y]) => move(countersink(o.screw, o.tol, t), x, y, 0)));
     return { node, baseHoles: holes, floor: t };
   }
   const d = (b.d ?? 18.4) + 2 * o.tol;
@@ -436,7 +438,7 @@ function batteryHolderInner(b: BatterySpec & { series: number; parallel: number 
       move(box(1.2, 6, d, 'xy'), -L / 2 + t + 0.4, y, t),
       move(box(1.2, 6, d, 'xy'), L / 2 - t - 0.4, y, t),
     ]),
-    ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)),
+    ...holes.map(([x, y]) => move(countersink(o.screw, o.tol, t), x, y, 0)),
   );
   return { node, baseHoles: holes, floor: t };
 }

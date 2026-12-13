@@ -25,6 +25,14 @@ export function counterbore(m: number, tol: number, top: number, depth: number):
   return move(cyl((s.headD + tol + 0.4) / 2, depth + 50), 0, 0, top - depth);
 }
 
+/** Countersink for a DIN 7991 head flush with z = top (axis Z), with the clearance hole through. */
+export function countersink(m: number, tol: number, top: number): S3 {
+  const s = screwSpec(m);
+  const r0 = (s.clearance + tol) / 2;
+  const r1 = (s.cskD + tol) / 2 + 0.1;
+  return union(holeZ(s.clearance + tol), move(cyl(r0, s.cskH, { r2: r1 }), 0, 0, top - s.cskH), move(cyl(r1, 50), 0, 0, top - 0.01));
+}
+
 /** Hex nut trap pocket (axis Z) from z = z0 upward by nutH + tol. */
 export function nutTrap(m: number, tol: number, z0: number, extra = 0): S3 {
   const s = screwSpec(m);
