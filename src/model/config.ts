@@ -1,5 +1,5 @@
-import { BEARING_KITS, bearing, bearingBore } from './catalog/hardware';
-import type { BatterySpec, BoardSpec, CustomBearingSize, LinearSpec, MotorSpec, ServoSpec, SpringSpec } from './catalog/types';
+import { BEARING_KITS, bearing, bearingBore, wheelBearingFor } from './catalog/hardware';
+import type { BatterySpec, BearingSpec, BoardSpec, CustomBearingSize, LinearSpec, MotorSpec, ServoSpec, SpringSpec } from './catalog/types';
 
 /**
  * The whole design. JSON-serialisable; persisted in share links and project
@@ -56,6 +56,13 @@ export interface Config {
     ringPinion: number;
     /** axle / stub shaft diameter, mm: steel rod or a bicycle spoke (1.5 … 8, step 0.1) */
     axleD: number;
+    /**
+     * bearing the axles run in (axle blocks, motor mount, axle housings, gearbox output): an id from BEARINGS
+     * for the axle's bore; '' = automatic (from the bearing kit), 'custom' = `bearingCustom`
+     */
+    bearing: string;
+    /** hand-typed axle bearing (bore / outer / width) used when `bearing === 'custom'` */
+    bearingCustom: CustomBearingSize;
     /** dual layout: motors per side (2 = one per wheel) */
     motorsPerSide: 1 | 2;
     /** motor mount wall (face plate) thickness, mm; 0 = automatic (from the bearing it carries) */
@@ -289,6 +296,9 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   t.kind = t.kind === 'belt' ? 'belt' : 'links';
   t.beltT = typeof t.beltT === 'number' ? clamp(t.beltT, 1.2, 4) : 2;
 
+  // the same for the axles' own bearing
+  d.bearingCustom = normalizeBearingCustom(d.bearingCustom);
+  if (d.bearing !== 'custom' && (typeof d.bearing !== 'string' || bearing(d.bearing)?.d !== bearingBore(d.axleD))) d.bearing = '';
   // a hand-picked hub bearing must exist and fit the bore the axle runs in, else it is automatic; 'custom' is a typed size
   if (w.bearing !== 'custom' && (typeof w.bearing !== 'string' || bearing(w.bearing)?.d !== bearingBore(d.axleD))) w.bearing = '';
 
@@ -348,6 +358,11 @@ export function gearSizes(c: Config): { spurW: number; bevelM: number; bevelFace
  * A bigger rear diameter only on the buggy (trucks and crawlers keep one wheel height for their
  * suspension, 4×4 and skid drives would scrub); a different rear width everywhere but skid and tank.
  */
+/** The bearing the axles run in: the chosen one (`drive.bearing`) or the automatic one for the axle. */
+export function axleBearing(c: Config): BearingSpec {
+  return wheelBearingFor(c.drive.bearing, c.drive.axleD, c.drive.bearingCustom, c.print.bearingKit);
+}
+
 export function wheelsOf(c: Config, rear: boolean): Config {
   if (!rear || c.type === 'skid' || c.type === 'tank') return c;
   const d = c.wheels.dRear > 0 && c.type === 'buggy' ? c.wheels.dRear : c.wheels.d;

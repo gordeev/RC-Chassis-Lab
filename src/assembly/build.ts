@@ -7,8 +7,8 @@ import type { S3, V2 } from '../cad/csg';
 import { box, cyl, cylY, diff, move, rotate, mirror, union } from '../cad/csg';
 import { gearCenterDistance, gearOuterR } from '../cad/profiles';
 import { Tf } from '../cad/transform';
-import { bearingForShaftKit, bearingLabel, screwSpec } from '../model/catalog/hardware';
-import { gearSizes, trackOf, wheelsOf, type Config } from '../model/config';
+import { bearingLabel, screwSpec } from '../model/catalog/hardware';
+import { axleBearing, gearSizes, trackOf, wheelsOf, type Config } from '../model/config';
 import { Ctx } from './ctx';
 import type { Assembly, Finish, PartDef } from './types';
 import { linkageFrontX, sweepSteer, type SteerKin } from './linkage';
@@ -450,7 +450,7 @@ function freeIntervals(lo: number, hi: number, busy: [number, number][]): [numbe
 /** Width along the axle of an `addSideDrive` stage: motor tail (or mount cradle) to the spur hub. */
 function sideDriveWidth(c: Config): number {
   const m = c.motor;
-  const b = bearingForShaftKit(c.drive.axleD, c.print.bearingKit);
+  const b = axleBearing(c);
   const wall = c.drive.mountWall > 0 ? Math.max(c.drive.mountWall, b.B + 0.8) : Math.max(4, b.B + 1.5);
   const back = wall + Math.max(motorOutput(m).p[2] - m.bossH + 4, Math.max(m.len + 4, Math.min(m.len * 0.75, 40) + 8));
   return back + 1.2 + gearSizes(c).spurW + 6 + 1;
@@ -466,7 +466,7 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
   const m = c.motor;
   const d = c.drive;
   const tol = c.print.tol;
-  const b = bearingForShaftKit(d.axleD, c.print.bearingKit);
+  const b = axleBearing(c);
   const C = gearCenterDistance(d.module, d.pinion, d.spur);
   const r = m.d / 2;
   const gw = gearSizes(c).spurW;
@@ -506,7 +506,7 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
     s.holes.push({ x: p[0], y: p[1], m: c.print.screw });
   }
   ctx.screw(c.print.screw, c.body.thickness + 3 + 4, mm.baseHoles.length);
-  ctx.buy('hardware', 'Подшипник', bearingLabel(b), 1, undefined, 'в моторамe');
+  ctx.buy('hardware', 'Подшипник', bearingLabel(b), 1, undefined, 'в мотораме');
   // motor: local +Z (shaft) -> vehicle side*Y; face at the mount face plane
   const out = motorOutput(m);
   const yMotorFace = o.yFace - o.side * wall;
@@ -648,7 +648,7 @@ function buildBuggy(ctx: Ctx): void {
   const wb = c.body.wheelbase;
   const ht = c.body.track / 2;
   const t = c.body.thickness;
-  const b = bearingForShaftKit(c.drive.axleD, c.print.bearingKit);
+  const b = axleBearing(c);
   const kingR = Math.max(5, c.drive.axleD / 2 + 3.5);
   const gap = Math.max(14, 2 * kingR + 4);
   const tab = 4;
@@ -1253,7 +1253,7 @@ function buildSolidAxle(ctx: Ctx): void {
   const wb = c.body.wheelbase;
   const ht = c.body.track / 2;
   const d = c.drive;
-  const b = bearingForShaftKit(d.axleD, c.print.bearingKit);
+  const b = axleBearing(c);
   const { bevelM, bevelFace } = gearSizes(c);
   const ringR = gearOuterR(bevelM, d.ring);
   const wi = ht - g.w / 2;
@@ -2223,7 +2223,7 @@ function buildSkid(ctx: Ctx): void {
   const limits: [number, string][] = [];
   if (tt) limits.push([R - m.gearbox!.w / 2 - 1 - t, 'мотор-редуктор TT стоит на плите соосно колесу']);
   else if (coax) limits.push([R - m.d / 2 - 2 - t, `мотор ${m.name} лежит в мотораме соосно колесу`]);
-  else limits.push([R - t - bearingForShaftKit(ad, c.print.bearingKit).D / 2 - 5, 'оси должны быть выше плиты']);
+  else limits.push([R - t - axleBearing(c).D / 2 - 5, 'оси должны быть выше плиты']);
   if (freeX !== null) limits.push([R - t - ad / 2 - 6, 'опоры общей оси передних колёс стоят на плите']);
   for (const [maxClear, why] of limits) {
     if (clear > maxClear) {

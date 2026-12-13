@@ -34,6 +34,8 @@ function makeBaseConfig(): Config {
       ring: 40,
       ringPinion: 12,
       axleD: 4,
+      bearing: 'MR84',
+      bearingCustom: { d: 4, D: 9, B: 4 },
       motorsPerSide: 1,
       mountWall: 0,
       gearWidth: 0,

@@ -6,9 +6,12 @@
 import { BATTERIES, BOARDS, LINEARS, MOTORS, SERVOS, SPRINGS } from './catalog';
 import { VARIANTS } from './presets';
 import { BEARINGS, bearingBore, bearingForShaft, bearingLabel, wheelBearingFor } from './catalog/hardware';
-import type { Config } from './config';
+import { axleBearing, type Config } from './config';
 
 type Show = (c: Config) => boolean;
+
+/** The axles run in bearings: not on a tank or skid driven straight by TT / N20 gearmotors. */
+const axleBearings: Show = (c) => !((c.type === 'tank' || c.type === 'skid') && (c.motor.kind === 'tt' || c.motor.kind === 'n20') && !!c.motor.gearbox);
 export interface Opt { value: string | number; label: string }
 
 export type Field =
@@ -156,6 +159,44 @@ export const SECTIONS: Section[] = [
       { kind: 'number', path: 'drive.bevelModule', label: 'Модуль конической пары', min: 0, max: 3, step: 0.05, hint: '0 — как у редуктора', show: (c) => c.make.gears === 'buy' && solidAxle(c) },
       { kind: 'number', path: 'drive.bevelFace', label: 'Ширина зуба конической', unit: 'мм', min: 0, max: 20, step: 0.5, hint: '0 — авто', show: (c) => c.make.gears === 'buy' && solidAxle(c) },
       { kind: 'number', path: 'drive.axleD', label: 'Диаметр осей', unit: 'мм', min: 1.5, max: 8, step: 0.1, hint: 'Стальной пруток или спица; подшипники и стопорные кольца подбираются под него' },
+      // the bearings the axles run in: one selector per bore, as for the wheel hubs
+      ...BORES.map((D) => ({
+        kind: 'select' as const,
+        path: 'drive.bearing',
+        label: 'Подшипники осей',
+        options: [
+          { value: '', label: `Авто (${bearingLabel(bearingForShaft(D))})` },
+          ...BEARINGS.filter((b) => b.d === D).map((b) => ({ value: b.id, label: bearingLabel(b) })),
+          { value: 'custom', label: 'Свой размер…' },
+        ],
+        hint: 'Подшипники, в которых вращаются оси: опоры оси и моторама у багги, мосты и редуктор у трака и краулера',
+        show: (c: Config) => axleBearings(c) && bearingBore(c.drive.axleD) === D,
+      })),
+      ...([
+        { path: 'drive.bearingCustom.d', label: 'Внутр. Ø', min: 1, max: 20 },
+        { path: 'drive.bearingCustom.D', label: 'Наружн. Ø', min: 3, max: 60 },
+        { path: 'drive.bearingCustom.B', label: 'Ширина', min: 1, max: 20 },
+      ] as const).map((f) => ({
+        kind: 'number' as const,
+        path: f.path,
+        label: f.label,
+        unit: 'мм' as const,
+        min: f.min,
+        max: f.max,
+        step: 0.1,
+        show: (c: Config) => axleBearings(c) && c.drive.bearing === 'custom',
+      })),
+      {
+        kind: 'info',
+        text: (c) => {
+          const b = axleBearing(c);
+          const name = b.id === 'custom' ? `свой ${b.d}×${b.D}×${b.B}` : bearingLabel(b);
+          const where = solidAxle(c) ? 'в мостах и редукторе' : c.type === 'buggy' ? 'в опорах задней оси и мотораме' : 'в моторамах';
+          const smallBore = b.d < c.drive.axleD ? ' — внутренний Ø меньше оси!' : '';
+          return `Оси вращаются в подшипниках ${name} (внутр. Ø${b.d}, наружн. Ø${b.D}, ширина ${b.B} мм) ${where}.${smallBore}`;
+        },
+        show: axleBearings,
+      },
     ],
   },
   {
