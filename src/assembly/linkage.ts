@@ -32,9 +32,11 @@ export interface SteerKin {
   links?: { inst: number; to: 1 | -1; arm?: P2; soft?: boolean; z?: number; hx?: number }[];
   /**
    * linear actuator: a pin at fixed `x` slides along Y and rides in a slot across the rod, `at` mm from its
-   * right eye; `travel`: how far it may slide each way from rest before the actuator's end stop
+   * right eye; `travel`: how far it may slide each way from rest before the actuator's end stop.
+   * `lever`: a stroke amplifier between them — a lever about `pivot` (along +X at rest) takes the slider pin
+   * in a slot along it (at x − pivot.x) and drives the rod by its own pin `r2` from the pivot instead
    */
-  slider?: { inst: number[]; x: number; y0: number; at: number; travel?: number };
+  slider?: { inst: number[]; x: number; y0: number; at: number; travel?: number; lever?: { inst: number[]; pivot: P2; r2: number } };
 }
 
 export interface SteerState {
@@ -48,7 +50,10 @@ export interface SteerState {
   /** horn turn (deg) and slider travel (mm) */
   horn: number;
   slide: number;
-  /** the horn pin's slide along the rod slot / the slider pin's offset across the rod (mm, from rest) */
+  /**
+   * the horn pin's slide along the rod slot (or the slider pin's along a lever's slot) / the slider (or lever)
+   * pin's offset across the rod (mm, from rest)
+   */
   along: number;
   across: number;
   /**
@@ -189,6 +194,7 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
   let slide = 0;
   let along = 0;
   let across = 0;
+  let lev = 0;
   let reached = 0;
   let ok = true;
   const ext = { horn: 0, slide: 0, along: 0, across: 0 };
@@ -233,6 +239,7 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
     }
     // the driver of a tie rod
     let al = 0;
+    let lvNew = lev;
     let ac = 0;
     let sl = slide;
     if (k.tie) {
@@ -258,7 +265,24 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
           driverJam ??= reached;
         } else t = tt;
       }
-      if (k.slider) {
+      if (k.slider?.lever) {
+        // the lever pin on the rod's slot line sets the lever; the lever line through the slider pin's x
+        // sets the slider (its pin slides along the lever slot)
+        const s = k.slider;
+        const P = s.lever!.pivot;
+        const r2 = s.lever!.r2;
+        const r1 = s.x - P[0];
+        const pinV = (x: number): P2 => add(P, [r2 * Math.cos(x), r2 * Math.sin(x)]);
+        const lv = near((x) => dot(sub(pinV(x), f.R), f.u) - s.at, lev, 12 * D);
+        if (lv === null || Math.abs(Math.cos(lv)) < 0.05) {
+          ok = false;
+          break;
+        }
+        lvNew = lv;
+        sl = P[1] + r1 * Math.tan(lv) - s.y0;
+        ac = dot(sub(pinV(lv), f.R), f.n);
+        al = r1 / Math.cos(lv) - r1;
+      } else if (k.slider) {
         const s = k.slider;
         if (Math.abs(f.u[1]) < 1e-6) {
           ok = false;
@@ -285,6 +309,7 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
     phiL = pl;
     phiR = pr;
     th = t;
+    lev = lvNew;
     slide = sl;
     along = al;
     across = ac;
@@ -324,6 +349,7 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
     }
   }
   if (k.slider) for (const i of k.slider.inst) poses.set(i, translation(0, slide, 0));
+  if (k.slider?.lever) for (const i of k.slider.lever.inst) poses.set(i, turnAbout(k.slider.lever.pivot, lev));
   return { ok, reached, left: phiL / D, right: phiR / D, horn: th / D, slide, along, across, ...(driverJam !== undefined ? { driverJam } : {}), ext, poses };
 }
 

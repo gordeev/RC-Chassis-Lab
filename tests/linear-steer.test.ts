@@ -40,7 +40,7 @@ describe('linear micro-stepper steering', () => {
       expect(all.find((w) => w.key === 'steer'), notes).toBeUndefined();
       const ids = r.asm.parts.map((p) => p.id);
       for (const id of ['linear-cradle', 'linear-actuator']) expect(ids).toContain(id);
-      expect(ids.some((id) => /^tie-rod-\d+-x$/.test(id))).toBe(true);
+      expect(ids.some((id) => /^tie-rod-\d+-x(-s[\d.]+)?$/.test(id))).toBe(true);
       expect(ids.some((id) => id.startsWith('slider-pin-'))).toBe(true);
       expect(ids.some((id) => id.startsWith('servo'))).toBe(false);
       expect(r.asm.bom.some((b) => b.name === 'Линейный шаговый привод')).toBe(true);
@@ -50,7 +50,8 @@ describe('linear micro-stepper steering', () => {
   }
 
   it('a stroke too short for the angle warns with the fix paths; a longer stroke reaches it', async () => {
-    const short = buildAssembly(linearBuggy({ steering: { kind: 'linear', maxAngle: 45 } }));
+    // 60°: past what even the stroke-amplifying lever and the beam allow
+    const short = buildAssembly(linearBuggy({ steering: { kind: 'linear', maxAngle: 60 } }));
     expect(short.warnings.find((w) => /Линейный привод поворачивает колёса только/.test(w.msg))?.paths).toEqual(['steering.maxAngle', 'steering.kind', 'linear.stroke', 'steering.armLen']);
     // a longer actuator: its 24 mm stroke has to fit its frame
     const r = await runChecks(linearBuggy({ steering: { kind: 'linear', maxAngle: 45 }, linear: { stroke: 24, len: 46 } }));

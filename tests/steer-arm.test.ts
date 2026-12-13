@@ -5,6 +5,7 @@ import { solveSteer, sweepSteer } from '../src/assembly/linkage';
 import { makeCheckOps } from '../src/cad/checkOps';
 import { normalizeConfig, type Config } from '../src/model/config';
 import { presetConfig, variantConfig } from '../src/model/presets';
+import { getLinear } from '../src/model/catalog';
 import { decodeConfig, encodeConfig } from '../src/model/share';
 import { evalForTests, runChecks } from './helpers/checkRun';
 
@@ -73,14 +74,30 @@ describe('steering sweep is clear up to the lock it reports', () => {
     }, 60000);
   }
 
-  it('the user micro buggy: the best arm leaves the 12 mm stroke as the limit, the spacer clear of the beam', async () => {
-    const r = await runChecks(user);
-    expect(r.res.steer!.blockLeft).toBe('конец хода ползуна');
-    expect(Math.min(r.res.steer!.left, r.res.steer!.right)).toBeGreaterThanOrEqual(29.5);
-    expect(r.asm.warnings.some((w) => /Линейный привод поворачивает колёса только на ±30°/.test(w.msg))).toBe(true);
-    // the actuator's slider moves with its pin
-    const slider = r.asm.instances.findIndex((i) => i.part === 'linear-slider');
-    expect(r.asm.kin!.slider!.inst).toContain(slider);
+  it('the user micro buggy: the lever would reach 36° but crowds out the battery: told how much wheelbase it needs', () => {
+    const w = buildAssembly(user).warnings.find((x) => x.key === 'linear-lock')!;
+    const m = /Рычаг-усилитель дал бы ±36°, но с ним не помещается аккумулятор: нужно ещё (\d+) мм базы/.exec(w.msg);
+    expect(m, w.msg).not.toBeNull();
+    expect(w.paths).toContain('body.wheelbase');
+    // with that much more wheelbase the lever goes in
+    const longer = buildAssembly(at(user, { body: { wheelbase: user.body.wheelbase + Number(m![1]), length: user.body.length + Number(m![1]) } }));
+    expect(longer.parts.some((p) => p.id.startsWith('steer-lever'))).toBe(true);
+    expect(longer.warnings.some((x) => x.key === 'linear-lock')).toBe(false);
+    expect(longer.warnings.filter((x) => x.level === 'error').map((x) => x.msg)).toEqual([]);
+  });
+
+  it('the user micro buggy, longer: past the direct ~30° a stroke-amplifying lever takes it to the asked 36°', async () => {
+    const r = await runChecks(at(user, { body: { wheelbase: 128, length: 177 } }));
+    expect(Math.min(r.res.steer!.left, r.res.steer!.right)).toBe(36);
+    expect(r.asm.warnings.some((w) => w.key === 'linear-lock')).toBe(false);
+    expect(r.asm.warnings.some((w) => /усилен рычагом/.test(w.msg))).toBe(true);
+    // the slider moves with its pin; the lever and its rod pin turn about the post
+    const idx = (p: string) => r.asm.instances.findIndex((i) => i.part.startsWith(p));
+    expect(r.asm.kin!.slider!.inst).toContain(idx('linear-slider'));
+    expect(r.asm.kin!.slider!.lever!.inst).toEqual([idx('steer-lever'), idx('lever-pin')]);
+    expect(r.asm.parts.some((p) => p.id.startsWith('lever-post'))).toBe(true);
+    // the slider stays within the stroke over the whole lock
+    expect(sweepSteer(r.asm.kin!, 36).ext.slide).toBeLessThanOrEqual(r.asm.kin!.slider!.travel! + 1e-6);
   }, 60000);
 });
 
@@ -92,11 +109,18 @@ describe('±45° on a micro buggy', () => {
     steering,
   }, variantConfig('buggy', 'linear-micro'));
 
-  it('the linear actuator stops near 30° and says how to get further: the servo over the beam', async () => {
-    const lin = buildAssembly(micro({ kind: 'linear', maxAngle: 45 }));
-    const w = lin.warnings.find((x) => x.key === 'linear-lock')!;
-    expect(w.msg).toMatch(/серво над балкой/);
-    expect(w.paths).toContain('steering.kind');
+  it('the 12 mm linear actuators (Ø5 and Ø4.4) reach it through the lever; the servo over the beam too', async () => {
+    for (const id of ['ls5-12', 'ls44-12']) {
+      const lr = await runChecks(normalizeConfig({ linear: structuredClone(getLinear(id)!) }, micro({ kind: 'linear', maxAngle: 45 })));
+      const ln = [...lr.asm.warnings, ...lr.res.warnings].filter((x) => x.level !== 'info').map((x) => x.msg);
+      expect(ln, id).toEqual([]);
+      expect(Math.min(lr.res.steer!.left, lr.res.steer!.right), id).toBe(45);
+      expect(lr.res.clashes, id).toEqual([]);
+    }
+    // past what even the lever and the beam allow, the warning still points to the servo
+    const far = buildAssembly(micro({ kind: 'linear', maxAngle: 60 })).warnings.find((x) => x.key === 'linear-lock')!;
+    expect(far.msg).toMatch(/серво над балкой/);
+    expect(far.paths).toContain('steering.kind');
     const r = await runChecks(micro({ kind: 'servo', servoMount: 'bridge', maxAngle: 45 }));
     const notes = [...r.asm.warnings, ...r.res.warnings].filter((x) => x.level !== 'info').map((x) => x.msg);
     expect(notes).toEqual([]);
