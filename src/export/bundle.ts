@@ -70,6 +70,7 @@ function readme(cfg: Config, asm: Assembly, qty: Map<string, number>, meshes: Ma
   if (st.topSpeedKmh !== undefined) out.push(`- Макс. скорость: ${fmt(st.topSpeedKmh)} км/ч`);
   if (st.turnRadius !== undefined) out.push(`- Радиус разворота: ${fmt(st.turnRadius)} мм`);
   if (st.trackLinks !== undefined) out.push(`- Звеньев гусеницы: ${st.trackLinks}`);
+  if (st.beltTeeth !== undefined) out.push(`- Зубьев ремня гусеницы: ${st.beltTeeth}`);
 
   out.push('', 'Сгенерировано RC Chassis Lab');
   return out.join('\n') + '\n';

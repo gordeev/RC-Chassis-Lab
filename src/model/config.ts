@@ -109,14 +109,18 @@ export interface Config {
   };
 
   tracks: {
+    /** links: printed links on pins; belt: one printed TPU belt (in pieces on hinges if longer than the bed) */
+    kind: 'links' | 'belt';
     width: number;
     pitch: number;
     sprocketTeeth: number;
     roadWheels: number;
     roadWheelD: number;
     linkThickness: number;
-    /** pin diameter (filament or steel wire) */
+    /** pin diameter (filament or steel wire); the belt's hinges use it too */
     pinD: number;
+    /** TPU belt band thickness (without teeth and grousers) */
+    beltT: number;
   };
 
   motor: MotorSpec;
@@ -282,6 +286,8 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   t.roadWheelD = clamp(t.roadWheelD, 10, 100);
   t.linkThickness = clamp(t.linkThickness, 2, 8);
   t.pinD = clamp(t.pinD, 1, 4);
+  t.kind = t.kind === 'belt' ? 'belt' : 'links';
+  t.beltT = typeof t.beltT === 'number' ? clamp(t.beltT, 1.2, 4) : 2;
 
   // a hand-picked hub bearing must exist and fit the bore the axle runs in, else it is automatic; 'custom' is a typed size
   if (w.bearing !== 'custom' && (typeof w.bearing !== 'string' || bearing(w.bearing)?.d !== bearingBore(d.axleD))) w.bearing = '';

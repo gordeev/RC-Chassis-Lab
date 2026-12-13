@@ -109,5 +109,7 @@ export interface Assembly {
     topSpeedKmh?: number;
     turnRadius?: number; // mm, for servo steering
     trackLinks?: number;
+    /** TPU belt teeth per side */
+    beltTeeth?: number;
   };
 }

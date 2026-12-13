@@ -62,6 +62,7 @@ function makeBaseConfig(): Config {
       bearingCustom: { d: 4, D: 9, B: 4 },
     },
     tracks: {
+      kind: 'links',
       width: 60,
       pitch: 12,
       sprocketTeeth: 12,
@@ -69,6 +70,7 @@ function makeBaseConfig(): Config {
       roadWheelD: 40,
       linkThickness: 4,
       pinD: 2,
+      beltT: 2,
     },
     motor: {
       id: 'n20-6v',

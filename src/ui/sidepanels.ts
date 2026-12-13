@@ -10,7 +10,7 @@ export interface BuildView {
   counts: Map<string, number>;
   bom: BomItem[];
   warnings: Warning[];
-  stats: { overall: [number, number, number]; gearRatio: number; topSpeedKmh?: number; turnRadius?: number; trackLinks?: number };
+  stats: { overall: [number, number, number]; gearRatio: number; topSpeedKmh?: number; turnRadius?: number; trackLinks?: number; beltTeeth?: number };
   /** functional checks of this build; null while they run */
   checks: ChecksPayload | null;
 }
@@ -246,6 +246,7 @@ export function statsStrip(host: HTMLElement, v: BuildView, cfg: Config) {
   if (v.stats.turnRadius) items.push(['Разворот', `R ${Math.round(v.stats.turnRadius)} мм`]);
   else if (cfg.steering.kind === 'skid') items.push(['Разворот', 'на месте']);
   if (v.stats.trackLinks) items.push(['Траки', `${v.stats.trackLinks} на борт`]);
+  if (v.stats.beltTeeth) items.push(['Ремень', `${v.stats.beltTeeth} зубьев`]);
   items.push(['Пластик', `≈ ${Math.round(filamentGrams(v.parts, v.counts))} г`]);
   host.replaceChildren(...items.map(([k, val]) => h('div', { class: 'stat' }, h('span', { class: 'stat-k' }, k), h('span', { class: 'stat-v' }, val))));
 }
