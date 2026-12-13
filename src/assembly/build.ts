@@ -373,9 +373,48 @@ function motorSpecLine(c: Config): string {
 
 /** Effective motor rpm at the battery voltage. */
 function motorRpm(c: Config): number {
-  const v = c.battery.kind === 'cyl' ? c.battery.series * c.battery.voltage : c.battery.voltage;
+  const v = batteryVolts(c);
   if (c.motor.kv) return c.motor.kv * v;
   return c.motor.rpm ?? 10000;
+}
+
+/** Pack voltage (nominal), V. */
+const batteryVolts = (c: Config): number => (c.battery.kind === 'cyl' ? c.battery.series * c.battery.voltage : c.battery.voltage);
+
+/** Highest rated voltage of a motor's spec line ("3–6 V" → 6, "2–3S" → 11.1); null if it gives none. */
+export function motorMaxVolts(v: string): number | null {
+  const n = (v.match(/\d+(?:[.,]\d+)?/g) ?? []).map((x) => Number(x.replace(',', '.')));
+  if (!n.length) return null;
+  return /s\b/i.test(v) ? Math.max(...n) * 3.7 : Math.max(...n);
+}
+
+/**
+ * Do motor, battery and boards go together: a brushed motor needs a brushed driver (and the other way round),
+ * a pack well over the motor's rating burns it, a receiver-driver has its own supply range.
+ */
+function checkElectrics(ctx: Ctx): void {
+  const c = ctx.cfg;
+  const m = c.motor;
+  const v = batteryVolts(c);
+  const vs = (x: number) => `${Math.round(x * 10) / 10}`.replace('.', ',');
+  const max = motorMaxVolts(m.voltage);
+  if (max !== null && v > max * 1.25) {
+    ctx.warnKeyed('motor-volts', 'warn', `${m.name} рассчитан на ${m.voltage}, аккумулятор даёт ${vs(v)} В: мотор перегреется и быстро сгорит щётками — возьмите аккумулятор на ${vs(max)} В (1S — 3,7 В) или ограничьте газ в регуляторе до ≈${Math.floor((max / v) * 100)} %`, 'battery', 'motor');
+  }
+  const bl = (id: string) => id.startsWith('esc-bl');
+  const drives = c.boards.filter((b) => b.role === 'driver' || b.role === 'esc' || (b.motorOut ?? 0) > 0);
+  if (drives.length) {
+    if (m.kind === 'brushless' && !drives.some((b) => bl(b.id))) {
+      ctx.warnKeyed('motor-driver', 'warn', `${m.name} бесколлекторный: ${drives.map((b) => b.name).join(', ')} его не крутит — нужен бесколлекторный регулятор`, 'boards', 'motor');
+    } else if (m.kind !== 'brushless' && drives.every((b) => bl(b.id))) {
+      ctx.warnKeyed('motor-driver', 'warn', `${drives.map((b) => b.name).join(', ')} — для бесколлекторных моторов, ${m.name} коллекторный: нужен коллекторный регулятор, драйвер (TB6612, DRV8833) или приёмник-драйвер`, 'boards', 'motor');
+    }
+  }
+  for (const b of c.boards) {
+    if (!b.vin) continue;
+    if (v > b.vin[1] + 0.05) ctx.warnKeyed(`board-vin-${b.id}`, 'warn', `${b.name} питается от ${vs(b.vin[0])}–${vs(b.vin[1])} В, аккумулятор даёт ${vs(v)} В: плата сгорит — возьмите аккумулятор поменьше или плату на это напряжение`, 'battery', 'boards');
+    else if (v < b.vin[0] - 0.05) ctx.warnKeyed(`board-vin-${b.id}`, 'warn', `${b.name} питается от ${vs(b.vin[0])}–${vs(b.vin[1])} В, аккумулятора ${vs(v)} В ей мало`, 'battery', 'boards');
+  }
 }
 
 /** Skid/tank steering needs a two-channel driver with throttle/steer mixing. */
@@ -2306,6 +2345,7 @@ export function buildAssembly(cfg: Config): Assembly {
       case 'tank': buildTank(ctx); break;
       case 'skid': buildSkid(ctx); break;
     }
+    checkElectrics(ctx);
   } catch (e) {
     ctx.warn('error', `Ошибка построения: ${(e as Error).message}`);
   }

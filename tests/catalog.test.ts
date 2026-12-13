@@ -13,7 +13,7 @@ import {
   getSpring,
 } from '../src/model/catalog';
 
-const MOTOR_IDS = ['130', '180', '280', '370', '380', '390', '540', '550', 'bl2845', 'bl3650', 'n20', 'tt'];
+const MOTOR_IDS = ['130', '180', '280', '370', '380', '390', '540', '550', 'bl2845', 'bl3650', 'n20', 'n20-3v-171', 'tt'];
 const SERVO_IDS = ['sg90', 'mg90s', 'mini17', 'mg996r', 'ds3218'];
 const BATTERY_IDS = ['18650', '21700', '14500', '18350', 'aa', 'lipo-1s-600', 'lipo-2s-1000', 'lipo-2s-2200', 'lipo-3s-2200', 'lipo-2s-5000'];
 const BOARD_IDS = ['esc-brushed-30a', 'esc-brushed-micro', 'esc-bl-60a', 'rx-4ch', 'rx-micro', 'fc5tpro', 'fc5tpro-plus', 'nano', 'uno', 'esp32-devkit', 'l298n', 'tb6612', 'buck-lm2596', 'esp32-devkitc', 'esp32-devkit-v1', 'esp32-c3-supermini', 'xiao', 'pico', 'pi-zero', 'pi-4', 'pi-5'];
