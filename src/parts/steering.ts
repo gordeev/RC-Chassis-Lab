@@ -167,16 +167,19 @@ export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; 
  * boss in the middle with a short slot along X (the servo horn pin of a
  * one-piece tie rod: the slot takes up the Ackermann mismatch).
  */
-export function link(len: number, o: { eyeR: number; hole: number; t: number; w?: number; hole2?: number; mid?: { r: number; hole: number; slot: number; across?: boolean; at?: number } }): S3 {
+export function link(len: number, o: { eyeR: number; hole: number; t: number; w?: number; hole2?: number; mid?: { r: number; hole: number; slot: number; across?: boolean; at?: number; off?: number; frame?: boolean } }): S3 {
   const w = o.w ?? o.eyeR * 1.3;
   const bar = move(box(len, w, o.t, 'y'), 0, 0, 0);
   const midX = o.mid?.at ?? len / 2;
-  const eyes = union(cyl(o.eyeR, o.t), move(cyl(o.eyeR, o.t), len, 0, 0), ...(o.mid ? [move(cyl(o.mid.r, o.t), midX, 0, 0)] : []));
+  const m = o.mid;
+  // the slot along X (or across, along Y) centred `off` from (midX, 0); its boss a disc of radius r, or with
+  // `frame` just a rim of radius r round the slot (a pin that only moves one way leaves no unused half)
+  const along = (n: S3) => move(m?.across ? rotate(n, 0, 0, 90) : n, midX, 0, 0);
+  const span = (n: S3) => (m ? union(move(n, (m.off ?? 0) - m.slot / 2, 0, 0), move(n, (m.off ?? 0) + m.slot / 2, 0, 0)) : n);
+  const boss = !m ? [] : m.frame ? [along(union(span(cyl(m.r, o.t)), move(box(m.slot, 2 * m.r, o.t, 'xy'), m.off ?? 0, 0, 0)))] : [move(cyl(m.r, o.t), midX, 0, 0)];
+  const eyes = union(cyl(o.eyeR, o.t), move(cyl(o.eyeR, o.t), len, 0, 0), ...boss);
   const cuts = [holeZ(o.hole), move(holeZ(o.hole2 ?? o.hole), len, 0, 0)];
-  if (o.mid) {
-    const slot = union(move(holeZ(o.mid.hole), -o.mid.slot / 2, 0, 0), move(holeZ(o.mid.hole), o.mid.slot / 2, 0, 0), box(o.mid.slot, o.mid.hole, 100, true));
-    cuts.push(move(o.mid.across ? rotate(slot, 0, 0, 90) : slot, midX, 0, 0));
-  }
+  if (m) cuts.push(along(union(span(holeZ(m.hole)), move(box(m.slot, m.hole, 100, true), m.off ?? 0, 0, 0))));
   return diff(union(bar, eyes), ...cuts);
 }
 

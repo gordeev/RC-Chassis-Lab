@@ -931,13 +931,17 @@ function buildBuggy(ctx: Ctx): void {
     if (linearTravel(lin) < lin.stroke / 2 - 0.05) {
       ctx.warn('warn', `Ход ${lin.stroke} мм не помещается в корпус актуатора (${lin.len} мм, из них мотор ${lin.motorL} мм): ползун упрётся в стенку на ±${linearTravel(lin).toFixed(1)} мм — сверьте размеры`, 'linear.len', 'linear.stroke');
     }
-    // the arms' arcs carry the rod fore and aft under the pin: the cross slot takes the solved offset, 0.3 mm play each way
+    // the arms' arcs carry the rod one way (forward) under the pin whichever way the wheels turn: the cross slot
+    // runs from the pin's rest to its solved offset, 0.3 mm play each end, in a narrow rim instead of a disc
     const sw = sweepSteer(kin, c.steering.maxAngle);
-    const slot = Math.round((2 * sw.ext.across + 0.6) * 10) / 10;
+    const lo = Math.floor((sw.ext.acrossLo - 0.3) * 10) / 10;
+    const hi = Math.ceil((sw.ext.acrossHi + 0.3) * 10) / 10;
+    const slot = Math.round((hi - lo) * 10) / 10;
     const pinD = lin.pinD;
     const rodPinD = lever ? 2 : pinD;
-    const midR = Math.max(5, slot / 2 + rodPinD / 2 + 2);
-    const tieId = printPart(ctx, `tie-rod-${TL}-x${lever ? `-s${slot}` : ''}`, `Рулевая тяга ${TL} мм (цельная)`, 'steering', link(tie.len, { eyeR: 4.5, hole: 3.4, t: 4, w: 7, mid: { r: midR, hole: rodPinD + 0.3, slot, across: true, at: tie.len / 2 + pinY } }), { finish: 'accent', note: `Печать плашмя; поперечный паз под штифт ${lever ? 'рычага' : 'ползуна'}` });
+    const rimR = Math.max(3.5, (rodPinD + 0.3) / 2 + 2.2);
+    const tieNode = link(tie.len, { eyeR: 4.5, hole: 3.4, t: 4, w: 7, mid: { r: rimR, hole: rodPinD + 0.3, slot, across: true, at: tie.len / 2 + pinY, off: (lo + hi) / 2, frame: true } });
+    const tieId = printPart(ctx, `tie-rod-${TL}-x-s${slot}`, `Рулевая тяга ${TL} мм (цельная)`, 'steering', tieNode, { finish: 'accent', note: `Печать плашмя; поперечный паз под штифт ${lever ? 'рычага' : 'ползуна'}` });
     kin.tie!.inst.push(ctx.place(tieId, tie.tf, [0, 0, 1]));
     ctx.kin = kin;
     // the actuator lies along Y (rot Z 90: its X becomes vehicle Y, its +Y the vehicle -X), slider top 0.6 under
@@ -959,7 +963,9 @@ function buildBuggy(ctx: Ctx): void {
     // the slider travels with its pin along the lead screw (posed by the linkage)
     const slId = buyPart(ctx, 'linear-slider', 'Ползун актуатора', 'steering', linearSliderMock(lin), 'dark', 'в комплекте актуатора');
     kin.slider!.inst.push(ctx.place(slId, place.then(T().move(0, 0, seat)), [0, 0, 2]));
-    const pinL = Math.ceil((lever ? leverBot + LEVER_T : tieZ + 4.5) - (seat + lin.h - 2.5));
+    // through the rod's slot (0.5 over it), or up the lever's slot ending 0.2 under its top: the rod's rim
+    // passes over it
+    const pinL = lever ? Math.floor(leverBot + LEVER_T - 0.2 - (seat + lin.h - 2.5)) : Math.ceil(tieZ + 4.5 - (seat + lin.h - 2.5));
     const pinId = buyPart(ctx, `slider-pin-${pinL}`, `Штифт ползуна Ø${pinD}`, 'steering', rodMock(pinD, pinL), 'steel');
     kin.slider!.inst.push(ctx.place(pinId, T().move(xs, pinY, seat + lin.h - 2.5), [0, 0, 1.4]));
     let leverIds: string[] = [];
@@ -967,7 +973,7 @@ function buildBuggy(ctx: Ctx): void {
       // the slider pin slides out along the lever slot as it turns (r1/cos φ)
       const along = sw.ext.along;
       const lslot = Math.round((along + 0.6) * 10) / 10;
-      const lv = link(lever.r2, { eyeR: 4, hole: 2.4, hole2: 1.9, t: LEVER_T, w: 6, mid: { r: Math.max(3.5, lslot / 2 + pinD / 2 + 1.6), hole: pinD + 0.3, slot: lslot, at: lever.r1 + along / 2 } });
+      const lv = link(lever.r2, { eyeR: 4, hole: 2.4, hole2: 1.9, t: LEVER_T, w: 6, mid: { r: Math.max(3, (pinD + 0.3) / 2 + 1.8), hole: pinD + 0.3, slot: lslot, at: lever.r1 + along / 2, frame: true } });
       const lvId = printPart(ctx, `steer-lever-${lever.r1}-${lever.r2}`, `Рычаг-усилитель руля ${num(lever.r1)}:${num(lever.r2)} мм`, 'steering', lv, { finish: 'accent', note: `Печать плашмя; ось — винт M2 в стойку, паз под штифт ползуна в ${lever.r1} мм от оси, штифт Ø2 в тягу в ${lever.r2} мм` });
       kin.slider!.lever!.inst.push(ctx.place(lvId, T().move(xp, 0, leverBot), [0, 0, 1.2]));
       const vpL = Math.ceil(LEVER_T + 0.4 + 4 + 0.5);

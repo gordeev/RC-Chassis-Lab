@@ -4,7 +4,9 @@ import { normalizeConfig, type Config } from '../src/model/config';
 import { presetConfig } from '../src/model/presets';
 import { editPath, SECTIONS } from '../src/model/schema';
 import { buildAssembly } from '../src/assembly/build';
-import { describe as report, runChecks } from './helpers/checkRun';
+import { steerPose } from '../src/assembly/check';
+import { mul } from '../src/cad/transform';
+import { describe as report, evalForTests, runChecks } from './helpers/checkRun';
 
 const linearBuggy = (patch: object = {}): Config => normalizeConfig({ steering: { kind: 'linear' }, ...patch }, presetConfig('buggy'));
 
@@ -64,4 +66,37 @@ describe('linear micro-stepper steering', () => {
     expect(next.linear.id).toBe('custom');
     expect(next.linear.len).toBe(40);
   });
+});
+
+describe('the rod slot is cut where its pin goes', () => {
+  // the arms' arcs carry the rod forward whichever way the wheels turn: the pin only moves to one side
+  const cases: [string, Config][] = [
+    ['direct, 25°', linearBuggy({ steering: { kind: 'linear', maxAngle: 25 } })],
+    ['through the lever, 45°', linearBuggy({ steering: { kind: 'linear', maxAngle: 45 } })],
+  ];
+  for (const [label, cfg] of cases) {
+    it(`${label}: a rim round a one-sided slot, no pin touches a slot over the whole lock`, async () => {
+      const asm = buildAssembly(cfg);
+      const rodPart = asm.parts.find((p) => p.id.startsWith('tie-rod-'))!;
+      const { ev, meshes } = await evalForTests(asm);
+      // print frame: the rod along X, the slot across along Y; on the unused side nothing stands out past the
+      // end eyes (R 4.5), on the used one the rim does
+      const m = meshes.get(rodPart.id)!;
+      expect(Math.min(-m.min[1], m.max[1])).toBeLessThanOrEqual(4.5 + 1e-6);
+      expect(Math.max(-m.min[1], m.max[1])).toBeGreaterThan(4.8);
+      const k = (p: string) => asm.instances.findIndex((i) => i.part.startsWith(p));
+      const rod = k('tie-rod-');
+      const node = (i: number) => asm.parts.find((p) => p.id === asm.instances[i].part)!.node;
+      const pairs: [number, number][] = [[rod, k('slider-pin')]];
+      if (k('lever-pin') >= 0) pairs.push([rod, k('lever-pin')], [k('steer-lever'), k('slider-pin')], [k('steer-lever'), rod]);
+      const max = cfg.steering.maxAngle;
+      for (let d = -max; d <= max + 1e-9; d += max / 6) {
+        const pose = steerPose(asm, d, { wheelbase: cfg.body.wheelbase, ackermann: cfg.steering.ackermann });
+        const at = (i: number) => (pose.get(i) ? mul(pose.get(i)!, asm.instances[i].m) : asm.instances[i].m);
+        for (const [a, b] of pairs) {
+          expect(ev.intersection(node(a), at(a), node(b), at(b), false).volume, `${asm.instances[a].part} × ${asm.instances[b].part} at ${d.toFixed(1)}°`).toBeLessThan(0.05);
+        }
+      }
+    }, 60000);
+  }
 });

@@ -61,8 +61,9 @@ export interface SteerState {
    * drives the knuckle (the tie rod still closes; the horn stays at its last angle)
    */
   driverJam?: number;
-  /** largest |horn|, |slide|, |along|, |across| on the way from straight ahead */
-  ext: { horn: number; slide: number; along: number; across: number };
+  /** largest |horn|, |slide|, |along|, |across| on the way from straight ahead; `acrossLo`/`acrossHi`: the
+   * signed range of `across` (with 0): the arms' arcs carry the rod one way whichever way the wheels turn */
+  ext: { horn: number; slide: number; along: number; across: number; acrossLo: number; acrossHi: number };
   /** linkage instance → extra transform for this pose */
   poses: Map<number, Mat4>;
 }
@@ -197,7 +198,7 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
   let lev = 0;
   let reached = 0;
   let ok = true;
-  const ext = { horn: 0, slide: 0, along: 0, across: 0 };
+  const ext = { horn: 0, slide: 0, along: 0, across: 0, acrossLo: 0, acrossHi: 0 };
   // the driver (horn or slider) must keep moving one way: where it would have to turn back, the servo
   // or actuator pushes the linkage through its dead point and cannot steer further
   let drv = 0;
@@ -318,6 +319,8 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
     ext.slide = Math.max(ext.slide, Math.abs(slide));
     ext.along = Math.max(ext.along, Math.abs(along));
     ext.across = Math.max(ext.across, Math.abs(across));
+    ext.acrossLo = Math.min(ext.acrossLo, across);
+    ext.acrossHi = Math.max(ext.acrossHi, across);
     if (visit) {
       const pinS: P2 | undefined = k.slider ? [k.slider.x, k.slider.y0 + slide] : undefined;
       visit({ L: A(1, phiL), R: A(-1, phiR), ...(horn ? { H: H(th) } : {}), ...(pinS ? { S: pinS } : {}) });
@@ -399,6 +402,8 @@ export function sweepSteer(k: SteerKin, maxDeg: number): { ok: boolean; left: nu
       slide: Math.max(l.ext.slide, r.ext.slide),
       along: Math.max(l.ext.along, r.ext.along),
       across: Math.max(l.ext.across, r.ext.across),
+      acrossLo: Math.min(l.ext.acrossLo, r.ext.acrossLo),
+      acrossHi: Math.max(l.ext.acrossHi, r.ext.acrossHi),
     },
   };
 }
