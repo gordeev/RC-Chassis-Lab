@@ -207,7 +207,9 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
     const rear = overDrive && over ? over.x0 - 2 : x0 - 2;
     const fits = lx + 9 <= span + 8 && dxC - half >= rear && dwC + 8 <= maxW + 10 && dxC + half >= bxC + lx / 2 + 4.5;
     if (!fits) return null;
-    const towersH = Math.ceil(Math.max(pl.h + bh.floor + 3, overDrive && over ? over.top + 3 - z : 0));
+    // only a deck reaching over the drive stage (x0 keeps 4 mm from it) rides over the gears; else just over the pack
+    const overGears = !!over && dxC - half < x0 - 2;
+    const towersH = Math.ceil(Math.max(pl.h + bh.floor + 3, overGears ? over.top + 3 - z : 0));
     return { towersH, dx: dxC, dl: dlC, dw: dwC };
   };
   let comp: { towersH: number; dx: number; dl: number; dw: number } | null = null;
@@ -291,7 +293,7 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
   if (comp) {
     dx = comp.dx;
     postH = comp.towersH;
-    const cant = Math.max(0, bx - lx / 2 - 1 - (dx - pL / 2));
+    const cant = Math.max(0, x0 - 4 - (dx - pL / 2)); // over the drive stage
     ctx.warn('info', towersFallback
       ? `Площадка электроники на колоннах держателя аккумулятора, ${postH} мм над плитой: на стойках вокруг держателя она не помещается между узлами (${Math.round(span)} мм). Аккумулятор меняется после снятия площадки (4 винта)`
       : `Суперкомпакт: площадка электроники на колоннах держателя аккумулятора, ${postH} мм над плитой${cant > 1 ? `, ${Math.round(cant)} мм консолью над мотором` : ''}. Аккумулятор меняется после снятия площадки (4 винта)`);
@@ -824,7 +826,8 @@ function buildBuggy(ctx: Ctx): void {
       const why = linCause === 'spacer'
         ? `дальше проставка тяги на рычаге кулака ${L} мм упирается в балку`
         : `ход ${lin.stroke} мм кончается при рычаге кулака ${L} мм${linCause === 'both' ? ', а короче рычагу проставка тяги упирается в балку' : ''}`;
-      ctx.warn('warn', `Линейный привод поворачивает колёса только на ±${Math.floor(linAngle)}°: ${why}. Возьмите привод с большим ходом или уменьшите угол`, 'steering.maxAngle', 'linear.stroke', 'steering.armLen');
+      // a longer actuator lies longer across the car, into the knuckles' swing: past ~30° the servo is the way
+      ctx.warnKeyed('linear-lock', 'warn', `Линейный привод поворачивает колёса только на ±${Math.floor(linAngle)}°: ${why}. Уменьшите угол, возьмите привод с большим ходом (он длиннее и должен поместиться между кулаками) или поставьте серво над балкой — оно поворачивает до ±45°`, 'steering.maxAngle', 'steering.kind', 'linear.stroke', 'steering.armLen');
     }
     const tie = alignX([tipX, -kp - arm[1], tieZ], [tipX, kp + arm[1], tieZ]);
     const TL = Math.round(tie.len);

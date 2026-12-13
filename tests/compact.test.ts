@@ -26,7 +26,7 @@ describe('super-compact layout (body.compact)', () => {
     expect(normalizeConfig({ body: { compact: 'yes' } } as never, presetConfig('buggy')).body.compact).toBe(false);
   });
 
-  it('preset buggy: the deck rides on the battery holder columns, clear over the gears, nothing clashes', async () => {
+  it('preset buggy: the deck rides on the battery holder columns just over the pack (clear of the gears), nothing clashes', async () => {
     const r = await runChecks(normalizeConfig({ body: { compact: true } }, presetConfig('buggy')));
     const notes = report(r.asm, r.res);
     expect(r.res.clashes, notes).toEqual([]);
@@ -42,9 +42,27 @@ describe('super-compact layout (body.compact)', () => {
       }
       return z;
     };
+    const xRange = (id: string) => {
+      const mesh = r.meshes.get(id)!;
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const inst of r.asm.instances.filter((i) => i.part === id)) {
+        const m = inst.m;
+        for (let i = 0; i < mesh.positions.length; i += 3) {
+          const x = m[0] * mesh.positions[i] + m[4] * mesh.positions[i + 1] + m[8] * mesh.positions[i + 2] + m[12];
+          lo = Math.min(lo, x);
+          hi = Math.max(hi, x);
+        }
+      }
+      return [lo, hi];
+    };
     const spur = r.asm.parts.find((p) => p.id.startsWith('spur-'))!.id;
     const deckZ = r.asm.instances.find((i) => i.part === 'electronics-deck')!.m[14];
-    expect(deckZ).toBeGreaterThanOrEqual(Math.max(topOf(spur), topOf('battery')) + 2.5);
+    const drive = r.asm.parts.find((p) => p.id.startsWith('motor-mount'))!.id;
+    const overGears = xRange('electronics-deck')[0] < Math.max(xRange(drive)[1], xRange(spur)[1]);
+    // over the gears only if it reaches them; else no taller than the pack needs (holder floor + pack + 3)
+    expect(deckZ).toBeGreaterThanOrEqual((overGears ? Math.max(topOf(spur), topOf('battery')) : topOf('battery')) + 2.5);
+    if (!overGears) expect(deckZ - topOf('battery')).toBeLessThan(6);
   }, 60000);
 
   it('the small buggy: posts around the holder do not fit, so the deck takes the holder columns either way', async () => {

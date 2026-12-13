@@ -83,3 +83,23 @@ describe('steering sweep is clear up to the lock it reports', () => {
     expect(r.asm.kin!.slider!.inst).toContain(slider);
   }, 60000);
 });
+
+describe('±45° on a micro buggy', () => {
+  // the user's micro buggy (wheelbase 135, track 112) asked for 45° on the 12 mm linear actuator
+  const micro = (steering: object) => normalizeConfig({
+    body: { wheelbase: 135, track: 112, trackRear: 96, clearance: 3, length: 186, width: 57, compact: true, bumpers: false },
+    wheels: { d: 40, w: 15, dRear: 40, wRear: 15, rimRatio: 0.77, hub: 'bearing' },
+    steering,
+  }, variantConfig('buggy', 'linear-micro'));
+
+  it('the linear actuator stops near 30° and says how to get further: the servo over the beam', async () => {
+    const lin = buildAssembly(micro({ kind: 'linear', maxAngle: 45 }));
+    const w = lin.warnings.find((x) => x.key === 'linear-lock')!;
+    expect(w.msg).toMatch(/серво над балкой/);
+    expect(w.paths).toContain('steering.kind');
+    const r = await runChecks(micro({ kind: 'servo', servoMount: 'bridge', maxAngle: 45 }));
+    const notes = [...r.asm.warnings, ...r.res.warnings].filter((x) => x.level !== 'info').map((x) => x.msg);
+    expect(notes).toEqual([]);
+    expect(Math.min(r.res.steer!.left, r.res.steer!.right)).toBe(45);
+  }, 60000);
+});

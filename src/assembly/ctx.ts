@@ -72,6 +72,13 @@ export class Ctx {
     if (!this.warnings.some((w) => w.msg === msg)) this.warnings.push(paths.length ? { level, msg, paths } : { level, msg });
   }
 
+  /** `warn` with a stable `key`: the same problem across config changes even when its wording changes */
+  warnKeyed(key: string, level: Warning['level'], msg: string, ...paths: string[]): void {
+    this.warn(level, msg, ...paths);
+    const w = this.warnings.find((x) => x.msg === msg);
+    if (w) w.key = key;
+  }
+
   dim(label: string, a: V3, b: V3): void {
     this.dims.push({ label, a: [a[0], a[1], a[2]], b: [b[0], b[1], b[2]], value: Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) });
   }

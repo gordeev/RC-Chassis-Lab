@@ -354,7 +354,7 @@ export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: n
       const parts = [steer.left < wanted ? `влево ${steer.left}° — упирается в «${steer.blockLeft}»` : null, steer.right < wanted ? `вправо ${steer.right}° — упирается в «${steer.blockRight}»` : null].filter(Boolean).join('; ');
       // at the actuator's end stop only its stroke, the arm and the angle matter; against a part, the layout too
       const strokeOnly = [steer.left < wanted ? steer.blockLeft : null, steer.right < wanted ? steer.blockRight : null].every((b) => b === null || b === STROKE_NAME);
-      const paths = strokeOnly ? ['steering.maxAngle', 'linear.stroke', 'steering.armLen'] : ['steering.maxAngle', 'steering.armLen', 'body.track', 'wheels.w'];
+      const paths = strokeOnly ? ['steering.maxAngle', 'steering.kind', 'linear.stroke', 'steering.armLen'] : ['steering.maxAngle', 'steering.armLen', 'body.track', 'wheels.w'];
       warnings.push({ level: worst < wanted * 0.6 ? 'error' : 'warn', msg: `Колёса поворачиваются меньше заданных ${wanted}°: ${parts}`, paths, scope: strokeOnly ? ['steering', 'linear'] : ['steering', 'body.width', 'wheels.d', 'suspension'], key: 'steer' });
     } else passed.push(`Колёса поворачиваются на ±${wanted}° без касаний`);
   }

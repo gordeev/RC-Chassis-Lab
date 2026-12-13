@@ -51,7 +51,7 @@ describe('linear micro-stepper steering', () => {
 
   it('a stroke too short for the angle warns with the fix paths; a longer stroke reaches it', async () => {
     const short = buildAssembly(linearBuggy({ steering: { kind: 'linear', maxAngle: 45 } }));
-    expect(short.warnings.find((w) => /Линейный привод поворачивает колёса только/.test(w.msg))?.paths).toEqual(['steering.maxAngle', 'linear.stroke', 'steering.armLen']);
+    expect(short.warnings.find((w) => /Линейный привод поворачивает колёса только/.test(w.msg))?.paths).toEqual(['steering.maxAngle', 'steering.kind', 'linear.stroke', 'steering.armLen']);
     // a longer actuator: its 24 mm stroke has to fit its frame
     const r = await runChecks(linearBuggy({ steering: { kind: 'linear', maxAngle: 45 }, linear: { stroke: 24, len: 46 } }));
     expect(r.asm.warnings.some((w) => /Линейный привод поворачивает/.test(w.msg))).toBe(false);
