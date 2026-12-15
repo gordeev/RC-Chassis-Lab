@@ -203,7 +203,7 @@ function batterySpanNeed(c: Config, maxW: number): number {
   return Math.min(L - 8, L <= maxW ? W : Infinity);
 }
 
-function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, maxW: number, anchor: 'centre' | 'end' = 'centre', over?: { x0: number; top: number }): void {
+function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, maxW: number, anchor: 'centre' | 'end' = 'centre', over?: { x0: number; x1: number; top: number }): void {
   const c = ctx.cfg;
   const b = c.battery;
   const bh = batteryHolder(b, { tol: c.print.tol, screw: c.print.screw });
@@ -222,24 +222,28 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
     const deckL = Math.max(deck.l + 8, 40);
     const deckW = Math.max(deck.w + 8, 30);
     // super-compact (body.compact, `over` = the drive stage behind x0): the deck rides on four corner columns
-    // of the battery holder, its bottom 3 mm over the pack and over the motor/gears it may overhang toward
-    // over.x0 (cantilever); nothing else stands on the plate, so only the battery needs the span
+    // of the battery holder, its bottom 3 mm over the pack; only when it is longer than the room up to the
+    // stage does it reach over the motor/gears toward over.x0 (cantilever) and rise over them; nothing else
+    // stands on the plate, so only the battery needs the span
     // `overDrive` false: the same columns as a fallback, the deck kept within the span (just over the pack)
-    const onTowers = (overDrive: boolean): { towersH: number; dx: number; dl: number; dw: number } | null => {
+    const onTowers = (overDrive: boolean): { towersH: number; dx: number; dl: number; dw: number; overGears: boolean } | null => {
       const dlC = Math.max(deck.l, lx + 2);
       const dwC = Math.max(deck.w, ly + 2);
       const bxC = (x0 + x1) / 2;
       const half = overDrive ? (dlC + 8) / 2 : Math.max(dlC + 8, 40) / 2;
-      const dxC = Math.min(bxC, x1 + 2 - half);
-      const rear = overDrive && over ? over.x0 - 2 : x0 - 2;
-      const fits = lx + 9 <= span + 8 && dxC - half >= rear && dwC + 8 <= maxW + 10 && dxC + half >= bxC + lx / 2 + 4.5;
+      // a low deck may come to 1 mm of the stage's footprint (over.x1 keeps 3 mm round it)
+      const lowRear = over ? Math.min(x0 - 2, over.x1 - 2) : x0 - 2;
+      // over the pack, slid forward (still over the holder's rear columns) to keep off the stage if it can
+      let dxC = Math.min(bxC, x1 + 2 - half);
+      if (dxC - half < lowRear) dxC = Math.min(x1 + 2 - half, lowRear + half, bxC - lx / 2 - 4.5 + half);
+      const rear = overDrive && over ? over.x0 - 2 : lowRear;
+      const fits = lx + 9 <= span + 8 && dxC - half >= rear && dwC + 8 <= maxW + 10 && dxC + half >= bxC + lx / 2 + 4.5 && dxC - half <= bxC - lx / 2 - 4.5;
       if (!fits) return null;
-      // only a deck reaching over the drive stage (x0 keeps 4 mm from it) rides over the gears; else just over the pack
-      const overGears = !!over && dxC - half < x0 - 2;
+      const overGears = !!over && dxC - half < lowRear - 0.01;
       const towersH = Math.ceil(Math.max(pl.h + bh.floor + 3, overGears ? over.top + 3 - z : 0));
-      return { towersH, dx: dxC, dl: dlC, dw: dwC };
+      return { towersH, dx: dxC, dl: dlC, dw: dwC, overGears };
     };
-    let comp: { towersH: number; dx: number; dl: number; dw: number } | null = null;
+    let comp: { towersH: number; dx: number; dl: number; dw: number; overGears: boolean } | null = null;
     let towersFallback = false;
     if (c.body.compact && over && c.boards.length) comp = onTowers(true);
     const sideBySide = !comp && lx + deckL + 8 <= span;
@@ -331,10 +335,13 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
   if (comp) {
     dx = comp.dx;
     postH = comp.towersH;
-    const cant = Math.max(0, x0 - 4 - (dx - pL / 2)); // over the drive stage
+    const cant = comp.overGears && over ? Math.max(0, over.x1 - 3 - (dx - pL / 2)) : 0; // over the drive stage
+    // room the wheelbase may still give up: the deck then reaches over the motor; the span needs only the holder
+    // and the deck's front rim past its front columns (to x1 + 2)
+    const spare = Math.floor(span - lx - 5.5);
     ctx.warn('info', towersFallback
       ? `Площадка электроники на колоннах держателя аккумулятора, ${postH} мм над плитой: на стойках вокруг держателя она не помещается между узлами (${Math.round(span)} мм). Аккумулятор меняется после снятия площадки (4 винта)`
-      : `Суперкомпакт: площадка электроники на колоннах держателя аккумулятора, ${postH} мм над плитой${cant > 1 ? `, ${Math.round(cant)} мм консолью над мотором` : ''}. Аккумулятор меняется после снятия площадки (4 винта)`);
+      : `Суперкомпакт: площадка электроники на колоннах держателя аккумулятора, ${postH} мм над плитой${cant > 1 ? `, ${Math.round(cant)} мм консолью над мотором` : spare >= 3 ? ` — базу можно уменьшить ещё на ≈${spare} мм (площадка тогда уйдёт консолью над мотором)` : ''}. Аккумулятор меняется после снятия площадки (4 винта)`, ...(cant <= 1 && spare >= 3 ? ['body.wheelbase'] : []));
   } else if (sideBySide) {
     dx = anchor === 'end' ? bx - lx / 2 - 8 - deckL / 2 : x0 + lx + 8 + deckL / 2;
     postH = 6;
@@ -1201,7 +1208,7 @@ function buildBuggy(ctx: Ctx): void {
   if (deadMargin < 15) ctx.warn('warn', `Рычаг кулака близко к мёртвой точке на ${c.steering.maxAngle}° (запас ${Math.round(deadMargin)}°): уменьшите угол или выключите Аккерман`, 'steering.maxAngle', 'steering.ackermann');
 
   // ---- payload between motor zone and servo zone
-  addPayload(ctx, s, fwd.x1 + 4, servoZone0, zTop, plateW - 6, 'centre', { x0: fwd.x0, top: fwd.top });
+  addPayload(ctx, s, fwd.x1 + 4, servoZone0, zTop, plateW - 6, 'centre', { x0: fwd.x0, x1: fwd.x1, top: fwd.top });
 
   // ---- bumpers (under the plate nose/tail) + plate; the front one stays inside the steered tyres' sweep
   if (c.body.bumpers) {
@@ -1280,18 +1287,24 @@ function bumperHoles(ctx: Ctx, s: Surface, xe: number, sx: 1 | -1, bw: number, d
   const tabClear = (x: number, y: number) =>
     s.holes.every((h) => Math.hypot(h.x - x, h.y - y) < 0.3 || sx * (h.x - x) < -5 - sp.nutAF / 2 - 0.5 || sx * (h.x - back) > 0 || Math.abs(h.y - y) > 6 + sp.nutAF / 2 + 0.5);
   const sideOk = (x: number, y: number) => (!!own(x, y) || free(x, y)) && tabClear(x, y);
-  const cands: [number, number][] = [];
-  for (const h of s.holes) {
-    const inX = sx * (xe - h.x);
-    if (h.m === m && !h.up && !h.below && inX >= 5 && inX <= depth && Math.abs(h.y) >= 6 && Math.abs(h.y) <= yMax) cands.push([h.x, Math.abs(h.y)]);
-  }
-  cands.sort((a, b) => sx * (b[0] - a[0]));
   const y0 = Math.min(bw * 0.5, c.body.width - 20) / 2;
-  for (let d = 11; d <= depth; d += 1) for (let y = y0; y >= 6; y -= 2) cands.push([xe - sx * d, y]);
+  // within the bumper's depth first, then longer tabs reaching further under the plate (up to 12 mm more)
+  const cands: [number, number][] = [];
+  for (const [d0, d1] of [[5, depth], [depth + 0.01, depth + 12]] as const) {
+    const shared: [number, number][] = [];
+    for (const h of s.holes) {
+      const inX = sx * (xe - h.x);
+      if (h.m === m && !h.up && !h.below && inX >= d0 && inX <= d1 && Math.abs(h.y) >= 6 && Math.abs(h.y) <= yMax) shared.push([h.x, Math.abs(h.y)]);
+    }
+    shared.sort((a, b) => sx * (b[0] - a[0]));
+    cands.push(...shared);
+    for (let d = Math.max(11, Math.ceil(d0)); d <= d1; d += 1) for (let y = y0; y >= 6; y -= 2) cands.push([xe - sx * d, y]);
+  }
   const pick = cands.find(([x, y]) => sideOk(x, y) && sideOk(x, -y));
   if (!pick) {
-    ctx.warn('warn', `${sx > 0 ? 'Передний' : 'Задний'} бампер: под концом плиты нет места для винтов — всё занято деталями на плите`, 'body.length', 'body.bumpers');
-    return [[1 - depth, y0]];
+    // no tabs rather than tabs over another part's nut
+    ctx.warn('warn', `${sx > 0 ? 'Передний' : 'Задний'} бампер: под концом плиты нет места для винтов — всё занято деталями на плите; бампер без крепления`, 'body.length', 'body.bumpers');
+    return [];
   }
   const [x, y] = pick;
   for (const yy of [-y, y]) {

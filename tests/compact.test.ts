@@ -80,6 +80,50 @@ describe('super-compact layout (body.compact)', () => {
   }, 60000);
 });
 
+describe('super-compact deck height (user link: mini N20 buggy, 1S pack, receiver-driver)', () => {
+  const cfg = (wheelbase?: number) => {
+    const base = variantConfig('buggy', 'mini-n20');
+    return normalizeConfig({
+      body: { ...base.body, compact: true, ...(wheelbase ? { wheelbase } : {}) },
+      battery: { ...cloneSpec(getBattery('lipo-1s-600')!) },
+      boards: [structuredClone(BOARDS.find((b) => b.id === 'fc5tpro-plus')!)],
+    }, base);
+  };
+  const box = (r: Awaited<ReturnType<typeof runChecks>>, id: string) => {
+    const mesh = r.meshes.get(id)!;
+    const inst = r.asm.instances.find((i) => i.part === id)!;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 0; i < mesh.positions.length; i += 3) {
+      const z = inst.m[2] * mesh.positions[i] + inst.m[6] * mesh.positions[i + 1] + inst.m[10] * mesh.positions[i + 2] + inst.m[14];
+      lo = Math.min(lo, z);
+      hi = Math.max(hi, z);
+    }
+    return { lo, hi };
+  };
+
+  it('with room between the motor and the servo the deck sits just over the pack, not over the gears', async () => {
+    const r = await runChecks(cfg());
+    expect(r.res.clashes, report(r.asm, r.res)).toEqual([]);
+    expect(errors(r)).toEqual([]);
+    const gap = box(r, 'electronics-deck').lo - box(r, 'battery').hi;
+    expect(gap).toBeGreaterThan(1);
+    expect(gap).toBeLessThan(6);
+    const info = r.asm.warnings.find((w) => /Суперкомпакт/.test(w.msg));
+    expect(info?.msg).toMatch(/базу можно уменьшить ещё на ≈\d+ мм/);
+    expect(info?.paths).toContain('body.wheelbase');
+  }, 60000);
+
+  it('the wheelbase it offers to give up still builds: the deck then reaches over the motor', async () => {
+    const r0 = await runChecks(cfg());
+    const spare = Number(/≈(\d+) мм/.exec(r0.asm.warnings.find((w) => /Суперкомпакт/.test(w.msg))!.msg)![1]);
+    const r = await runChecks(cfg(cfg().body.wheelbase - spare));
+    expect(r.res.clashes, report(r.asm, r.res)).toEqual([]);
+    expect(errors(r), report(r.asm, r.res)).toEqual([]);
+    expect(r.asm.warnings.find((w) => /Суперкомпакт/.test(w.msg))?.msg).toMatch(/консолью над мотором/);
+  }, 60000);
+});
+
 describe('electronics deck between the drive and a plate servo', () => {
   // 45° on a plate servo: a longer horn puts the lying servo 3 mm further back, and the deck's posts
   // around the battery holder no longer fit between the motor and the servo
