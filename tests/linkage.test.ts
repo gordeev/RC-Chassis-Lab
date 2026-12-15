@@ -17,6 +17,29 @@ function trapezoid(la: number, alphaDeg: number, kp = 50): SteerKin {
 }
 
 describe('steering linkage kinematics', () => {
+  it('a horn behind the rod with its pin in a slot across it: the pin stays on its slot line, the rod keeps its length', () => {
+    const k: SteerKin = { ...trapezoid(18, 12), horn: { inst: [3], pivot: [-18 * Math.cos(12 * D) - 20, 0], pin: [-18 * Math.cos(12 * D), 0] } };
+    k.hornAcross = 50 - 18 * Math.sin(12 * D);
+    for (const deg of [20, -35]) {
+      const st = solveSteer(k, deg);
+      expect(st.ok).toBe(true);
+      const L = tip(k.kL, k.aL, st.left);
+      const R = tip(k.kR, k.aR, st.right);
+      expect(dist(L, R)).toBeCloseTo(2 * k.hornAcross, 6);
+      // the horn pin: on the rod, k.hornAcross from its right eye, `across` off it
+      const h = 20;
+      const H: P2 = [k.horn!.pivot[0] + h * Math.cos(st.horn * D), h * Math.sin(st.horn * D)];
+      const u: P2 = [(L[0] - R[0]) / dist(L, R), (L[1] - R[1]) / dist(L, R)];
+      expect((H[0] - R[0]) * u[0] + (H[1] - R[1]) * u[1]).toBeCloseTo(k.hornAcross, 6);
+      expect((H[0] - R[0]) * -u[1] + (H[1] - R[1]) * u[0]).toBeCloseTo(st.across, 6);
+      // the rod behind the kingpins goes right on a left turn: the horn in front of its pivot turns the other way
+      expect(Math.sign(st.horn)).toBe(-Math.sign(deg));
+    }
+    const sw = sweepSteer(k, 35);
+    expect(sw.ok).toBe(true);
+    expect(sw.ext.acrossHi - sw.ext.acrossLo).toBeGreaterThan(0.5);
+  });
+
   it('a parallelogram (no Ackermann) turns both wheels alike and keeps the rod length', () => {
     const k = trapezoid(20, 0);
     const st = solveSteer(k, 30);

@@ -26,6 +26,11 @@ export interface SteerKin {
   /** the horn pin rides in a slot along the tie rod (servo over the beam) */
   hornOnRod?: boolean;
   /**
+   * the horn pin rides in a slot across the tie rod, `hornAcross` mm from its right eye (a servo behind the
+   * rod, its horn pointing at it: the pin's swing along the car goes into the slot)
+   */
+  hornAcross?: number;
+  /**
    * links from the horn pin to an arm tip (`to` = side): two on a plate servo, one drag link on a solid
    * axle; `arm` = the knuckle's own steering arm for it (kingpin to tip, at rest) instead of the tie-rod arm
    */
@@ -255,6 +260,15 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
         }
         t = tt;
         al = dot(sub(H(tt), f.R), f.u) - along0;
+      } else if (horn && k.hornAcross !== undefined) {
+        const at = k.hornAcross;
+        const tt = near((x) => dot(sub(H(x), f.R), f.u) - at, th, 12 * D);
+        if (tt === null) {
+          ok = false;
+          break;
+        }
+        t = tt;
+        ac = dot(sub(H(tt), f.R), f.n);
       } else if (horn && k.links?.length === 1) {
         const to = k.links[0].to;
         const tt = driverJam === undefined ? near((x) => span(to, to > 0 ? pl : pr, x) - dragLen(to), th, 12 * D) : null;

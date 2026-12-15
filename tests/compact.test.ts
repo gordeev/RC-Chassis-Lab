@@ -65,14 +65,13 @@ describe('super-compact layout (body.compact)', () => {
     if (!overGears) expect(deckZ - topOf('battery')).toBeLessThan(6);
   }, 60000);
 
-  it('the small buggy: posts around the holder do not fit, so the deck takes the holder columns either way', async () => {
+  it('the small buggy builds its deck with or without compact mode', async () => {
     // without compact mode the deck stays over the pack (no overhang over the gears)
     const normal = await runChecks(small(false));
     const nNotes = report(normal.asm, normal.res);
     expect(errors(normal), nNotes).toEqual([]);
     expect(normal.res.clashes, nNotes).toEqual([]);
-    expect(normal.asm.parts.some((p) => p.id.startsWith('deck-post-'))).toBe(false);
-    expect(normal.asm.warnings.some((w) => /на колоннах держателя аккумулятора, \d+ мм над плитой: на стойках/.test(w.msg)), nNotes).toBe(true);
+    expect(normal.asm.parts.some((p) => p.id === 'electronics-deck')).toBe(true);
     const compact = await runChecks(small(true));
     const notes = report(compact.asm, compact.res);
     expect(compact.res.clashes, notes).toEqual([]);

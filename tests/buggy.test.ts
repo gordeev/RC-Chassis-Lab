@@ -30,23 +30,29 @@ describe('buggy: small builds, plate servo, big steering angles, rear bearings',
     expect(errors(r), notes).toEqual([]);
   }, 60000);
 
-  it('plate servo lies on the plate (spline forward, no taller than its width), links nearly flat (≤ 10°)', async () => {
-    for (const cfg of [smallBuggy(), normalizeConfig({ steering: { servoMount: 'plate' } }, presetConfig('buggy'))]) {
-      const r = await runChecks(cfg);
-      expect(r.res.clashes, report(r.asm, r.res)).toEqual([]);
-      const servo = r.asm.instances.find((i) => i.part === 'servo')!;
-      expect(servo.m[8]).toBeGreaterThan(0.99); // local Z (spline) points forward
-      // its width stands on the plate: centre half a width over the plate top
-      expect(servo.m[14]).toBeCloseTo(cfg.body.clearance + cfg.body.thickness + cfg.servo.bodyW / 2, 6);
-      expect(r.asm.parts.some((p) => p.id === 'servo-post')).toBe(true);
-      const links = r.asm.instances.filter((i) => i.part.startsWith('steer-link'));
-      expect(links.length).toBe(2);
-      for (const l of links) {
-        const tilt = (Math.asin(Math.abs(l.m[2])) * 180) / Math.PI; // local X (link axis) vs the XY plane
-        expect(tilt).toBeLessThanOrEqual(10);
+  for (const linkage of ['rod', 'split'] as const) {
+    it(`plate servo, ${linkage === 'rod' ? 'one-piece rod' : 'split links'}: a micro servo stands on the plate, a big one hangs on a bridge; the linkage is flat, printed, on screws`, async () => {
+      for (const [cfg, stand] of [[smallBuggy({ steering: { linkage } }), true], [normalizeConfig({ steering: { servoMount: 'plate', linkage } }, presetConfig('buggy')), false]] as const) {
+        const r = await runChecks(cfg);
+        const notes = report(r.asm, r.res);
+        expect(r.res.clashes, notes).toEqual([]);
+        expect(errors(r), notes).toEqual([]);
+        const servo = r.asm.instances.find((i) => i.part === 'servo')!;
+        expect(servo.m[10], notes).toBeCloseTo(stand ? 1 : -1, 6); // spline up (standing) or down (hanging)
+        expect(r.asm.parts.some((p) => p.id.startsWith(stand ? 'servo-stand-' : 'servo-mount'))).toBe(true);
+        // no ball-end links: every link is a printed flat bar lying level
+        expect(r.asm.bom.some((l) => /шаровыми/.test(l.name))).toBe(false);
+        const bars = r.asm.instances.filter((i) => /^(tie-rod|steer-link)-/.test(i.part));
+        expect(bars.length).toBe(linkage === 'rod' ? 1 : 2);
+        for (const b of bars) {
+          expect(r.asm.parts.find((p) => p.id === b.part)!.role).toBe('print');
+          expect(Math.abs(b.m[2])).toBeLessThan(1e-9); // local X (the bar) in the XY plane
+        }
+        // the horn turns about Z: its pin and the linkage stay in one plane
+        expect(Math.abs(r.asm.instances.find((i) => i.part === 'servo-horn')!.m[10])).toBeCloseTo(1, 6);
       }
-    }
-  }, 60000);
+    }, 60000);
+  }
 
   for (const mount of ['plate', 'bridge'] as const) {
     it(`steering reaches 50° (${mount} servo): wells, beam forks, bumper and the solved linkage make room`, async () => {
@@ -57,8 +63,8 @@ describe('buggy: small builds, plate servo, big steering angles, rear bearings',
     }, 60000);
   }
 
-  it('60° with Ackermann on a plate servo: the links reach dead centre first, and the build says so', () => {
-    const asm = buildAssembly(normalizeConfig({ steering: { servoMount: 'plate', maxAngle: 60 } }, presetConfig('buggy')));
+  it('60° with Ackermann on a plate servo with split links: the links reach dead centre first, and the build says so', () => {
+    const asm = buildAssembly(normalizeConfig({ steering: { servoMount: 'plate', linkage: 'split', maxAngle: 60 } }, presetConfig('buggy')));
     const jam = asm.warnings.find((w) => w.level === 'error' && w.msg.includes('мёртвая точка'));
     expect(jam?.paths).toContain('steering.maxAngle');
   });
