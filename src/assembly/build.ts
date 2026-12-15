@@ -210,62 +210,77 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
   const pl = packLayout(b);
   const holderL = pl.l + 2 * c.print.tol + 4.8;
   const holderW = pl.w + 2 * c.print.tol + 4.8;
-  const deck = packBoards(c.boards, Math.max(30, maxW - 8));
-  const deckL = Math.max(deck.l + 8, 40);
-  const deckW = Math.max(deck.w + 8, 30);
   const span = x1 - x0;
   // lengthwise if it fits, else across the chassis if that fits
   const across = holderL > span && holderW <= span && holderL <= maxW;
   const lx = across ? holderW : holderL;
   const ly = across ? holderL : holderW;
-  // super-compact (body.compact, `over` = the drive stage behind x0): the deck rides on four corner columns
-  // of the battery holder, its bottom 3 mm over the pack and over the motor/gears it may overhang toward
-  // over.x0 (cantilever); nothing else stands on the plate, so only the battery needs the span
-  // `overDrive` false: the same columns as a fallback, the deck kept within the span (just over the pack)
-  const onTowers = (overDrive: boolean): { towersH: number; dx: number; dl: number; dw: number } | null => {
-    const dlC = Math.max(deck.l, lx + 2);
-    const dwC = Math.max(deck.w, ly + 2);
-    const bxC = (x0 + x1) / 2;
-    const half = overDrive ? (dlC + 8) / 2 : Math.max(dlC + 8, 40) / 2;
-    const dxC = Math.min(bxC, x1 + 2 - half);
-    const rear = overDrive && over ? over.x0 - 2 : x0 - 2;
-    const fits = lx + 9 <= span + 8 && dxC - half >= rear && dwC + 8 <= maxW + 10 && dxC + half >= bxC + lx / 2 + 4.5;
-    if (!fits) return null;
-    // only a deck reaching over the drive stage (x0 keeps 4 mm from it) rides over the gears; else just over the pack
-    const overGears = !!over && dxC - half < x0 - 2;
-    const towersH = Math.ceil(Math.max(pl.h + bh.floor + 3, overGears ? over.top + 3 - z : 0));
-    return { towersH, dx: dxC, dl: dlC, dw: dwC };
-  };
-  let comp: { towersH: number; dx: number; dl: number; dw: number } | null = null;
-  let towersFallback = false;
-  if (c.body.compact && over && c.boards.length) comp = onTowers(true);
-  const sideBySide = !comp && lx + deckL + 8 <= span;
-  // stacked over the battery: the deck overhangs the holder so the posts stand clear of it
-  let dl = deck.l;
-  let dw = deck.w;
-  if (!sideBySide) {
-    // straddle the holder along whichever side adds less deck: depends on the battery and boards only,
-    // so the deck does not jump when the wheelbase changes
-    // (unless a lengthwise deck would overhang the span onto the neighbours: then across, if it fits)
-    const growL = (Math.max(dl, lx + 12) - dl) * dw;
-    const growW = (Math.max(dw, ly + 12) - dw) * dl;
-    const overflows = Math.max(dl, lx + 12) + 8 > span && Math.max(dl + 8, 40) <= span;
-    if (maxW < ly + 20 || (growL <= growW && !overflows)) dl = Math.max(dl, lx + 12);
-    else dw = Math.max(dw, ly + 12);
-    // a deck that long would stand its posts on the neighbours: carry it on the holder's corner columns
-    // instead (no posts around the holder, so only as long as the holder)
-    if (!comp && c.boards.length && Math.max(dl + 8, 40) > span + 8) {
-      comp = onTowers(false);
-      towersFallback = !!comp;
+  // the deck over the battery or beside it; if the boards' usual layout (long side along X) does not fit,
+  // the same boards turned across
+  const plan = (boards: Config['boards']) => {
+    const deck = packBoards(boards, Math.max(30, maxW - 8));
+    const deckL = Math.max(deck.l + 8, 40);
+    const deckW = Math.max(deck.w + 8, 30);
+    // super-compact (body.compact, `over` = the drive stage behind x0): the deck rides on four corner columns
+    // of the battery holder, its bottom 3 mm over the pack and over the motor/gears it may overhang toward
+    // over.x0 (cantilever); nothing else stands on the plate, so only the battery needs the span
+    // `overDrive` false: the same columns as a fallback, the deck kept within the span (just over the pack)
+    const onTowers = (overDrive: boolean): { towersH: number; dx: number; dl: number; dw: number } | null => {
+      const dlC = Math.max(deck.l, lx + 2);
+      const dwC = Math.max(deck.w, ly + 2);
+      const bxC = (x0 + x1) / 2;
+      const half = overDrive ? (dlC + 8) / 2 : Math.max(dlC + 8, 40) / 2;
+      const dxC = Math.min(bxC, x1 + 2 - half);
+      const rear = overDrive && over ? over.x0 - 2 : x0 - 2;
+      const fits = lx + 9 <= span + 8 && dxC - half >= rear && dwC + 8 <= maxW + 10 && dxC + half >= bxC + lx / 2 + 4.5;
+      if (!fits) return null;
+      // only a deck reaching over the drive stage (x0 keeps 4 mm from it) rides over the gears; else just over the pack
+      const overGears = !!over && dxC - half < x0 - 2;
+      const towersH = Math.ceil(Math.max(pl.h + bh.floor + 3, overGears ? over.top + 3 - z : 0));
+      return { towersH, dx: dxC, dl: dlC, dw: dwC };
+    };
+    let comp: { towersH: number; dx: number; dl: number; dw: number } | null = null;
+    let towersFallback = false;
+    if (c.body.compact && over && c.boards.length) comp = onTowers(true);
+    const sideBySide = !comp && lx + deckL + 8 <= span;
+    // stacked over the battery: the deck overhangs the holder so the posts stand clear of it
+    let dl = deck.l;
+    let dw = deck.w;
+    if (!sideBySide) {
+      // straddle the holder along whichever side adds less deck: depends on the battery and boards only,
+      // so the deck does not jump when the wheelbase changes
+      // (unless a lengthwise deck would overhang the span onto the neighbours: then across, if it fits)
+      const growL = (Math.max(dl, lx + 12) - dl) * dw;
+      const growW = (Math.max(dw, ly + 12) - dw) * dl;
+      const overflows = Math.max(dl, lx + 12) + 8 > span && Math.max(dl + 8, 40) <= span;
+      if (maxW < ly + 20 || (growL <= growW && !overflows)) dl = Math.max(dl, lx + 12);
+      else dw = Math.max(dw, ly + 12);
+      // a deck that long would stand its posts on the neighbours: carry it on the holder's corner columns
+      // instead (no posts around the holder, so only as long as the holder)
+      if (!comp && c.boards.length && Math.max(dl + 8, 40) > span + 8) {
+        comp = onTowers(false);
+        towersFallback = !!comp;
+      }
     }
+    if (comp) {
+      dl = comp.dl;
+      dw = comp.dw;
+    }
+    const pL = Math.max(dl + 8, 40);
+    const pW = Math.max(dw + 8, 30);
+    return { deck, deckL, deckW, comp, towersFallback, sideBySide, dl, dw, pL, pW, fits: !c.boards.length || !!comp || sideBySide || pL <= span + 8 };
+  };
+  let P = plan(c.boards);
+  if (!P.fits) {
+    const turned = plan(c.boards.map((bd) => ({ ...bd, rot: bd.rot === 90 ? 0 : 90 })));
+    if (turned.fits) {
+      P = turned;
+      ctx.warn('info', `Платы на площадке электроники повёрнуты на 90°: так площадка встаёт ${P.sideBySide ? 'рядом с аккумулятором' : 'над аккумулятором'}`);
+    } else if (turned.pL < P.pL) P = turned; // the error then names the shorter of the two
   }
-  if (comp) {
-    dl = comp.dl;
-    dw = comp.dw;
-  }
-  const pL = Math.max(dl + 8, 40);
-  const pW = Math.max(dw + 8, 30);
-  const stackL = !sideBySide && c.boards.length ? pL : 0;
+  const { deck, deckL, deckW, comp, towersFallback, sideBySide, dl, dw, pL, pW } = P;
+  // a deck that does not fit is reported below and not built: the battery keeps to its own room
+  const stackL = !sideBySide && c.boards.length && P.fits ? pL : 0;
   const bx = comp ? (x0 + x1) / 2 : anchor === 'end'
     ? sideBySide ? x1 - lx / 2 : x1 - Math.max(lx, stackL) / 2
     : sideBySide ? x0 + lx / 2 : (x0 + x1) / 2;
@@ -418,6 +433,12 @@ function checkElectrics(ctx: Ctx): void {
 
 /** Skid/tank steering needs a two-channel driver with throttle/steer mixing. */
 function addMixingDriver(ctx: Ctx, motors: number, note: string): void {
+  // a receiver with motor drivers on board (toy-car kits) drives both sides itself
+  const rxDriver = ctx.cfg.boards.find((b) => b.role !== 'driver' && b.role !== 'esc' && (b.motorOut ?? 0) >= 2);
+  if (rxDriver && !ctx.cfg.boards.some((b) => b.role === 'driver' || b.role === 'esc')) {
+    ctx.warn('info', `Борта — на два моторных выхода «${rxDriver.name}». ${note}: если пульт не смешивает газ и руль (tank mix), каждый борт управляется своим каналом`);
+    return;
+  }
   if (ctx.cfg.boards.some((b) => b.role === 'driver' || b.role === 'esc')) {
     ctx.warn('info', `Смешение газа и руля по бортам делает контроллер (${ctx.cfg.boards.find((b) => b.role === 'mcu')?.name ?? 'приёмник с микшированием'}): ${note.toLowerCase()}`);
     return;
@@ -2264,8 +2285,9 @@ function buildTank(ctx: Ctx): void {
   ctx.nut(3, 2 * (n + 1));
   addMixingDriver(ctx, 2, 'Повороты разностью скоростей или реверсом бортов');
   if (!bs) ctx.stats.trackLinks = linksTotal;
-  // payload: packed against the free (front) end of the hull, behind the motors' zone
-  addPayload(ctx, s, Math.max(payloadX0, rearX + (tt ? 30 : 40)), hullL / 2 - 4, zTop, W - 8, 'end');
+  // payload: packed against the free (front) end of the hull, from just past the motors' zone (each
+  // drive reports how far it reaches)
+  addPayload(ctx, s, Number.isFinite(payloadX0) ? payloadX0 : rearX + 40, hullL / 2 - 4, zTop, W - 8, 'end');
   // ---- side plates to the hull: a lip stands up at each hull edge with a nut dropped into a slot from
   // its top; an M3 from outside goes through the side plate into it. The lips go where nothing stands at
   // the hull edge (payload, motors, the plate's screws and posts, the axle nuts inside the side plates)
@@ -2284,7 +2306,7 @@ function buildTank(ctx: Ctx): void {
   const xHi = hullL / 2 - lipL / 2 - 2;
   const nearestFree = (want: number, avoid: number | null): number | null => {
     for (let d = 0; d <= hullL; d += 1) {
-      for (const x of [want - d, want + d]) if (x >= xLo && x <= xHi && lipFree(x) && (avoid === null || Math.abs(x - avoid) >= 30)) return x;
+      for (const x of [want - d, want + d]) if (x >= xLo && x <= xHi && lipFree(x) && (avoid === null || Math.abs(x - avoid) >= lipL + 6)) return x;
     }
     return null;
   };

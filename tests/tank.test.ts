@@ -77,12 +77,47 @@ describe('tank adapts to its motor', () => {
 
   it('a deck too long for the free span is an error with fix paths, not a clash', async () => {
     const big = smallTank('tt', { body: { wheelbase: 103, track: 110, clearance: 12, length: 210, width: 96 } });
-    big.boards = ['esp32-devkit', 'l298n'].map((id) => structuredClone(BOARDS.find((b) => b.id === id)!));
+    big.boards = ['esp32-devkit', 'l298n', 'esc-brushed-30a'].map((id) => structuredClone(BOARDS.find((b) => b.id === id)!));
     const r = await runChecks(big);
     expect(r.res.clashes, report(r.asm, r.res)).toEqual([]);
     const w = r.asm.warnings.find((x) => /Площадка электроники/.test(x.msg));
     expect(w?.level).toBe('error');
     expect(w?.paths).toContain('body.wheelbase');
+  }, 60000);
+
+  it('boards too long along the hull are turned across when that lets the deck stand over the battery', async () => {
+    const cfg = smallTank('tt', { body: { wheelbase: 103, track: 110, clearance: 12, length: 210, width: 96 } });
+    cfg.boards = ['esp32-devkit', 'l298n'].map((id) => structuredClone(BOARDS.find((b) => b.id === id)!));
+    const r = await runChecks(cfg);
+    const notes = report(r.asm, r.res);
+    expect(r.res.clashes, notes).toEqual([]);
+    expect([...r.asm.warnings, ...r.res.warnings].filter((w) => w.level === 'error'), notes).toEqual([]);
+    expect(r.asm.warnings.some((w) => /повёрнуты на 90°/.test(w.msg))).toBe(true);
+    const deck = worldBox(r, 'electronics-deck');
+    const batt = worldBox(r, 'battery');
+    expect(deck.lo[2]).toBeGreaterThan(batt.hi[2]);
+  }, 60000);
+
+  it('a compact N20 belt tank (user link): the receiver-driver stands over the battery and drives both sides', async () => {
+    const cfg = normalizeConfig({
+      battery: { ...cloneSpec(getBattery('lipo-1s-600')!) },
+      boards: [structuredClone(BOARDS.find((b) => b.id === 'fc5tpro-plus')!)],
+      body: { wheelbase: 66, track: 103, clearance: 22, length: 210, width: 96, lightening: 'slots' },
+      tracks: { kind: 'belt', width: 20, pitch: 7, sprocketTeeth: 10, roadWheels: 2, roadWheelD: 18, linkThickness: 2, pinD: 2 },
+      drive: { module: 1.1 },
+      motor: cloneSpec(getMotor('n20')!),
+    }, presetConfig('tank'));
+    const r = await runChecks(cfg);
+    const notes = report(r.asm, r.res);
+    expect(r.res.clashes, notes).toEqual([]);
+    expect([...r.asm.warnings, ...r.res.warnings].filter((w) => w.level === 'error' || /Борта:/.test(w.msg)), notes).toEqual([]);
+    const deck = worldBox(r, 'electronics-deck');
+    const batt = worldBox(r, 'battery');
+    expect(deck.lo[2]).toBeGreaterThan(batt.hi[2]);
+    expect(deck.lo[0]).toBeLessThan(batt.hi[0]);
+    expect(deck.hi[0]).toBeGreaterThan(batt.lo[0]);
+    // the receiver's two motor outputs are the driver: no extra regulator bought
+    expect(r.asm.bom.some((l) => /Двухканальный регулятор/.test(l.name))).toBe(false);
   }, 60000);
 
   it('electronics pack against the free front end', async () => {
