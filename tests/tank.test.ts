@@ -98,11 +98,11 @@ describe('tank adapts to its motor', () => {
     expect(deck.lo[2]).toBeGreaterThan(batt.hi[2]);
   }, 60000);
 
-  it('a compact N20 belt tank (user link): the receiver-driver stands over the battery and drives both sides', async () => {
+  for (const wb of [66, 50]) it(`a compact N20 belt tank (user link, base ${wb}): the receiver-driver stands over the battery and drives both sides, the side plates bolt on`, async () => {
     const cfg = normalizeConfig({
       battery: { ...cloneSpec(getBattery('lipo-1s-600')!) },
       boards: [structuredClone(BOARDS.find((b) => b.id === 'fc5tpro-plus')!)],
-      body: { wheelbase: 66, track: 103, clearance: 22, length: 210, width: 96, lightening: 'slots' },
+      body: { wheelbase: wb, track: 103, clearance: 22, length: 210, width: 96, lightening: 'slots' },
       tracks: { kind: 'belt', width: 20, pitch: 7, sprocketTeeth: 10, roadWheels: 2, roadWheelD: 18, linkThickness: 2, pinD: 2 },
       drive: { module: 1.1 },
       motor: cloneSpec(getMotor('n20')!),
@@ -118,6 +118,8 @@ describe('tank adapts to its motor', () => {
     expect(deck.hi[0]).toBeGreaterThan(batt.lo[0]);
     // the receiver's two motor outputs are the driver: no extra regulator bought
     expect(r.asm.bom.some((l) => /Двухканальный регулятор/.test(l.name))).toBe(false);
+    // two lips a side, each with a screw through the side plate
+    expect((r.asm.fixings ?? []).filter((f) => f.what === 'борт к днищу')).toHaveLength(4);
   }, 60000);
 
   it('electronics pack against the free front end', async () => {

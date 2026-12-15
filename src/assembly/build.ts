@@ -2293,28 +2293,55 @@ function buildTank(ctx: Ctx): void {
   // the hull edge (payload, motors, the plate's screws and posts, the axle nuts inside the side plates)
   const lsp = screwSpec(c.print.screw);
   const lipT = 1.6 + lsp.nutH + 0.4 + 1.6; // outer wall, nut slot, inner wall
-  const lipL = 16;
   const zs = zTop + lsp.nutAF / 2 + 1.2; // screw axis: the nut's slot bottoms out on the hull top
   const lipTop = zs + lsp.nutAF / 2 + 1.5;
-  const band = W / 2 - lipT - 1;
-  const lipFree = (x: number): boolean =>
-    s.keepouts.every((k) => Math.abs(x - k.x) >= lipL / 2 + 1 + k.w / 2 || (k.y + k.h / 2 <= band && k.y - k.h / 2 >= -band)) &&
-    s.holes.every((h) => Math.abs(x - h.x) >= lipL / 2 + 5 || Math.abs(h.y) <= band - 4) &&
-    // nuts of the axle screws inside the side plates, at the lips' height
-    [[rearX, hc], [frontX, hc], ...rwXs.map((rx) => [rx, rwZ])].every(([ax, az]) => Math.abs(x - ax) >= lipL / 2 + 5 || az - 4 > lipTop || az + 4 < zTop);
-  const xLo = -hullL / 2 + lipL / 2 + 2;
-  const xHi = hullL / 2 - lipL / 2 - 2;
-  const nearestFree = (want: number, avoid: number | null): number | null => {
-    for (let d = 0; d <= hullL; d += 1) {
-      for (const x of [want - d, want + d]) if (x >= xLo && x <= xHi && lipFree(x) && (avoid === null || Math.abs(x - avoid) >= lipL + 6)) return x;
+  // a part on the plate may come within 0.5 mm of a lip's inner face; a plate screw's head keeps clear of it
+  const band = W / 2 - lipT - 0.5;
+  const headR = lsp.headD / 2 + 0.5;
+  // what passes through each side plate at the lips' height: axle nuts (M3) inside, the sprocket's hub boss
+  const nutR = screwSpec(3).nutAF / Math.sqrt(3);
+  const axleR = [Math.max(nutR, bossLen > 0 ? bossR + 0.5 : tt ? 4.5 : 3), nutR, ...rwXs.map(() => nutR)];
+  const axleAt = [[rearX, hc], [frontX, hc], ...rwXs.map((rx) => [rx, rwZ])];
+  // the screw's head stands out of the side plate: where the track runs beside it, the head must sit
+  // inside the loop (between the runs, behind the wraps), its inner face (teeth/links) kept off by 0.5 mm
+  const headIn = c.body.track / 2 - tr.width / 2 < W / 2 + sideT + lsp.headH + 0.3;
+  const inner = bs ? bs.t / 2 + bs.toothH : tr.linkThickness / 2;
+  const inLoop = (x: number, z: number, m: number): boolean => {
+    for (let k = 0; k < 72; k++) {
+      const nx = Math.cos((k * Math.PI) / 36);
+      const nz = Math.sin((k * Math.PI) / 36);
+      if (nx * x + nz * z + m > Math.max(...circles.map((ci) => nx * ci.x + nz * ci.z + ci.r - inner))) return false;
     }
-    return null;
+    return true;
   };
-  const wantRear = Math.max(xLo, Math.min(xHi, Math.min(rearX + motorHalf + 8, -4)));
-  const xr = nearestFree(wantRear, null);
-  const xf = nearestFree(Math.max(xLo, Math.min(xHi, frontX - 8)), xr);
-  if (xr === null || xf === null) ctx.warn('warn', 'Борта: у края днища нет места для ушек крепления — всё занято (аккумулятор, моторы); корпус шире или длиннее', 'body.width', 'body.length');
-  const mountXs = [xr ?? wantRear, xf ?? Math.max(xLo, Math.min(xHi, frontX - 8))];
+  // a full lip (16 mm) where there is room, else a short one (12: still 3 mm of wall each side of the nut)
+  const placeLips = (lipL: number): [number, number] | null => {
+    const lipFree = (x: number): boolean =>
+      s.keepouts.every((k) => Math.abs(x - k.x) >= lipL / 2 + 1 + k.w / 2 || (k.y + k.h / 2 <= band && k.y - k.h / 2 >= -band)) &&
+      s.holes.every((h) => Math.abs(x - h.x) >= lipL / 2 + headR || Math.abs(h.y) + headR <= W / 2 - lipT) &&
+      axleAt.every(([ax, az], k) => Math.abs(x - ax) >= lipL / 2 + axleR[k] + 0.8 || az - axleR[k] > lipTop || az + axleR[k] < zTop) &&
+      (!headIn || inLoop(x, zs, lsp.headD / 2 + 0.5));
+    const xLo = -hullL / 2 + lipL / 2 + 2;
+    const xHi = hullL / 2 - lipL / 2 - 2;
+    const nearestFree = (want: number, avoid: number | null): number | null => {
+      const w = Math.max(xLo, Math.min(xHi, want));
+      for (let d = 0; d <= hullL; d += 0.5) {
+        for (const x of [w - d, w + d]) if (x >= xLo && x <= xHi && lipFree(x) && (avoid === null || Math.abs(x - avoid) >= lipL + 6)) return x;
+      }
+      return null;
+    };
+    const xr = nearestFree(Math.min(rearX + motorHalf + 8, -4), null);
+    const xf = xr === null ? null : nearestFree(frontX - 8, xr);
+    return xr === null || xf === null ? null : [xr, xf];
+  };
+  let lipL = 16;
+  let lipXs = placeLips(lipL);
+  if (!lipXs) {
+    lipL = 12;
+    lipXs = placeLips(lipL);
+  }
+  if (!lipXs) ctx.warn('warn', 'Борта: у края днища нет места для ушек крепления — всё занято (аккумулятор, моторы); корпус шире или длиннее', 'body.width', 'body.length');
+  const mountXs = lipXs ?? [Math.min(rearX + motorHalf + 8, -4), frontX - 8];
   const axleHoles = [
     { x: rearX, y: hc - pcz, d: bossLen > 0 ? 2 * bossR + 1 : tt ? 9 : 6 },
     { x: frontX, y: hc - pcz, d: 3.4 },
