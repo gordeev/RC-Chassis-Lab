@@ -19,8 +19,8 @@ import {
 } from '../parts/components';
 import { axleHousing, axleHousingGeom, bearingBlock, bevelGear, cHubGeom, cHubPlate, cHubPlatePlaces, driveshaft, jointMock, jointRadius, pinionAt, rodMock, splitHalves, spurGear, sumpHalfLen, transmissionCase, transmissionLayout, transmissionSump, ujBlock, ujHeadLen, ujMiddle, ujShaftYoke, uJoint } from '../parts/drivetrain';
 import { alignX, alignZ, FRONT_BEAM_W, frontBeam, hornExtension, knuckle, knuckleArm, knucklePrint, knuckleRadius, knuckleReach, knuckleStubStart, link, rodEndMock } from '../parts/steering';
-import { leafSpring, linkHanger, printedShockBody, railBracket, shockMock, springHanger } from '../parts/suspension';
-import { beltKnuckleR, beltPath, beltSpec, roadWheel, sidePlate, splitBelt, sprocket, sprocketPitchR, trackBelt, trackLink, type BeltSpec, type Circle2 } from '../parts/tracks';
+import { coilMock, leafSpring, linkHanger, printedShockBody, railBracket, shockMock, springHanger } from '../parts/suspension';
+import { TENSIONER, beltKnuckleR, beltPath, beltSpec, idlerSlider, roadWheel, sidePlate, splitBelt, springCalc, sprocket, sprocketPitchR, tensionStop, tensionerDepth, trackBelt, trackLink, type BeltSpec, type Circle2 } from '../parts/tracks';
 import { countersink, holeZ, screwTap } from '../parts/common';
 import { beadlockRing, collarSeatDepth, hexHub, hubFlat, hubNeed, hubPinned, rim, rimPrint, tire, wheelBearing, wheelGeom, type ShaftBore } from '../parts/wheels';
 
@@ -2292,6 +2292,14 @@ function buildTank(ctx: Ctx): void {
   if ((tt || coax) && reach < 4) ctx.warn('error', `Вал ${m.name} (${m.shaftLen} мм) почти не входит в ступицу звезды (${reach.toFixed(1)} мм)`, 'body.track', 'body.width');
   const motorHalf = tt ? m.gearbox!.len / 2 + 14 : coax ? Math.max(m.d + 16, 30) / 2 + 2 : 18;
   const hullL = Math.min(c.body.length, plateL - 4);
+  // idler tensioner (opt-in): its slider's body needs room over the hull floor under the idler axle
+  const tensBelow = Math.min(3, hc - TENSIONER.Ht / 2 - zTop - 0.5);
+  let tens = c.tracks.tensioner;
+  if (tens && tensBelow < 1) {
+    ctx.warn('error', `Натяжителю ленивца нет места: ось ленивца всего на ${(hc - zTop).toFixed(1).replace('.', ',')} мм выше днища — ленивец остаётся на неподвижной оси; возьмите звезду больше или клиренс меньше`, 'tracks.tensioner', 'tracks.sprocketTeeth', 'body.clearance');
+    tens = false;
+  }
+  const tcd = tensionerDepth(c.tracks.spring.D);
   // running gear per side
   const pinD = bs ? bs.sprPinD : 2 * knuckleR + 0.5;
   const boss = bossLen > 0 ? { len: bossLen, r: bossR } : undefined;
@@ -2393,23 +2401,82 @@ function buildTank(ctx: Ctx): void {
   }
   ctx.buy('electronics', 'Мотор', motorSpecLine(c), tt ? 2 : 0);
   if (!bs) ctx.buy('material', c.tracks.pinD <= 1.8 ? 'Филамент как пальцы траков' : 'Пруток стальной (пальцы траков)', `Ø${tr.pinD}×${tr.width + 2} мм`, linksTotal);
-  ctx.buy('hardware', 'Винт-ось катка', `M3×${tr.width + sideT + 6}`, 2 * (n + 1));
+  ctx.buy('hardware', 'Винт-ось катка', `M3×${tr.width + sideT + 6}`, 2 * (tens ? n : n + 1));
+  if (tens) ctx.buy('hardware', 'Винт-ось ленивца', `M3×${Math.ceil(tr.width + sideT + 6 + tcd)}`, 2);
   ctx.nut(3, 2 * (n + 1));
   addMixingDriver(ctx, 2, 'Повороты разностью скоростей или реверсом бортов');
   if (!bs) ctx.stats.trackLinks = linksTotal;
   // payload: packed against the free (front) end of the hull, from just past the motors' zone (each
   // drive reports how far it reaches)
-  addPayload(ctx, s, Number.isFinite(payloadX0) ? payloadX0 : rearX + 40, hullL / 2 - 4, zTop, W - 8, 'end');
+  addPayload(ctx, s, Number.isFinite(payloadX0) ? payloadX0 : rearX + 40, hullL / 2 - 4, zTop, tens ? Math.min(W - 8, W - 2 * (tcd + 2)) : W - 8, 'end');
   // bumpers under the hull's nose and tail, between the tracks (the hull is narrower than the side plates);
   // the rear one behind motors that stand out past the hull (TT cans), on longer tabs
   if (c.body.bumpers) addBumpers(ctx, hullL / 2, -hullL / 2, clear, W, true, s, undefined, Infinity, { r: Math.max(0, -hullL / 2 - 6 - (driveX0 - 2)) });
-  // ---- side plates to the hull: a lip stands up at each hull edge with a nut dropped into a slot from
-  // its top; an M3 from outside goes through the side plate into it. The lips go where nothing stands at
-  // the hull edge (payload, motors, the plate's screws and posts, the axle nuts inside the side plates)
+  // side plates to the hull (below): the screw's line and the lips' top
   const lsp = screwSpec(c.print.screw);
   const lipT = 1.6 + lsp.nutH + 0.4 + 1.6; // outer wall, nut slot, inner wall
   const zs = zTop + lsp.nutAF / 2 + 1.2; // screw axis: the nut's slot bottoms out on the hull top
   const lipTop = zs + lsp.nutAF / 2 + 1.5;
+  // idler tensioner: the slider (idler axle) in a side-plate window, the spring between it and a stop on
+  // the hull floor, an M3 adjuster from the front through the slider and the spring into the stop's nut
+  // (it pulls the idler back to fit the track and limits how far forward it goes). The stop also takes
+  // the side plate's front screw
+  let tensMountX = NaN;
+  let tensStopW = 0;
+  if (tens) {
+    const ts = c.tracks.spring;
+    const TN = TENSIONER;
+    const sc = springCalc(ts);
+    const fMin = 0.1 * tr.width;
+    const fMax = 0.25 * tr.width;
+    const minLw = sc.solid + 0.3 + TN.back;
+    const Lw = Math.min(ts.L0 - 0.3, Math.max(ts.L0 - (0.175 * tr.width) / sc.k, minLw));
+    const F0 = sc.k * (ts.L0 - Lw);
+    const free = ts.L0 - Lw;
+    const springPaths = ['tracks.spring.L0', 'tracks.spring.D', 'tracks.spring.d', 'tracks.spring.n'];
+    const nm = (v: number, dp = 1) => v.toFixed(dp).replace('.', ',');
+    if (sc.Di < 3.4) ctx.warn('error', `Пружина натяжителя не надевается на винт M3: внутренний Ø ${nm(sc.Di)} мм, нужно не меньше 3,4 — возьмите наружный Ø больше или проволоку тоньше`, 'tracks.spring.D', 'tracks.spring.d');
+    if (minLw > ts.L0 - 0.3) ctx.warn('error', `Пружина натяжителя коротка: витки сомкнутся на ${nm(sc.solid)} мм раньше, чем ленивец отойдёт на ${TN.back} мм назад — пружина длиннее, витков меньше или проволока тоньше`, ...springPaths);
+    else if (F0 < fMin) ctx.warn('warn', `Натяг гусеницы слабый: ≈${nm(F0)} Н (нужно ${nm(fMin)}–${nm(fMax)}) — пружина мягкая: проволока толще или пружина длиннее`, ...springPaths);
+    else if (F0 > fMax) ctx.warn('warn', `Натяг гусеницы сильный: ≈${nm(F0)} Н (нужно ${nm(fMin)}–${nm(fMax)}) — пружина жёсткая: проволока тоньше, витков больше или наружный Ø больше`, ...springPaths);
+    if (free < 1.5) ctx.warn('warn', `Пружина натяжителя отпускает ленивец уже через ${nm(free)} мм хода вперёд: вытянувшуюся гусеницу она не подтянет — пружина длиннее или мягче`, ...springPaths);
+    ctx.warn('info', `Натяжитель ленивца: пружина Ø${nm(ts.D)}×${nm(ts.L0)}, проволока ${nm(ts.d, 2)}, ${nm(sc.n)} витк., жёсткость ≈${nm(sc.k, 2)} Н/мм; в работе сжата до ${nm(Lw)} мм — натяг ≈${nm(F0)} Н на борт. Ход ленивца: назад ${TN.back} мм, вперёд ${nm(Math.min(TN.fwd, free))} мм; до смыкания витков ${nm(Lw - sc.solid)} мм`);
+    const zSp = hc + TN.zSp;
+    const xs = frontX - TN.Lt / 2 - Lw; // the stop's front face
+    const stop = tensionStop({ zSp: zSp - zTop, zs: zs - zTop, D: ts.D, tol, screw: c.print.screw });
+    tensMountX = xs + stop.side;
+    tensStopW = tcd - 0.6;
+    const stopId = printPart(ctx, 'tension-stop', 'Упор натяжителя', 'drive', stop.node, { note: 'Печать основанием на стол; две гайки M3 — в пазы сверху: регулировочного винта и винта борта' });
+    const sl = idlerSlider({ sideT, D: ts.D, below: tensBelow, tol, screw: 3 });
+    const slIds = [
+      printPart(ctx, 'idler-slider-r', 'Ползун ленивца, правый', 'drive', mirror(sl.node, 0, 1, 0), { note: 'Печать внутренней стороной на стол, язычком вверх; язычок ходит в пазу борта' }),
+      printPart(ctx, 'idler-slider-l', 'Ползун ленивца, левый', 'drive', sl.node, { note: 'Печать внутренней стороной на стол, язычком вверх; язычок ходит в пазу борта' }),
+    ];
+    // the spring seats 1 mm deep in both faces
+    const springId = buyPart(ctx, 'tension-spring', `Пружина натяжителя Ø${nm(ts.D)}×${nm(ts.L0)}`, 'drive', coilMock(Lw + 1.8, ts.D, ts.d), 'alu');
+    // what the hull's lips keep off: the stop, the slider over its travel (and its screw head), the spring
+    // only if a lip would reach up to it
+    const zones: [number, number][] = [[xs - stop.baseL, xs], [frontX - TN.Lt / 2 - TN.back - 1, frontX + TN.Lt / 2 + TN.fwd + 4]];
+    if (zSp - ts.D / 2 < lipTop + 0.5) zones.push([xs, frontX - TN.Lt / 2]);
+    for (const sy of [-1, 1] as const) {
+      const ySp = sy * (W / 2 - tcd / 2);
+      ctx.place(stopId, T().move(xs, ySp, zTop), [0, 0, 0.8]);
+      for (const [hx, hy] of stop.holes) s.holes.push({ x: xs + hx, y: ySp + hy, m: c.print.screw, seat: stop.seat, note: 'упор натяжителя' });
+      const toVeh = (sy > 0 ? T().move(0, 0, -sl.depth).rot(-90, 0, 0) : T().move(0, 0, -sl.depth).rot(90, 0, 0)).move(frontX, sy * (W / 2), hc);
+      ctx.place(slIds[sy > 0 ? 1 : 0], toVeh, [0, -sy * 0.6, 0.6]);
+      ctx.place(springId, T().rot(0, 90, 0).move(xs - 0.9, ySp, zSp), [0, 0, 1]);
+      ctx.fix([xs - TN.wallT - 1.5, ySp, zSp], [frontX + TN.Lt / 2 - 1.2, ySp, zSp], 3, 'натяжитель: регулировочный винт');
+      for (const [a, b] of zones) s.keepouts.push({ x: (a + b) / 2, y: ySp, w: b - a, h: tcd });
+    }
+    ctx.allow(springId, stopId, ...slIds);
+    ctx.screw(3, Math.ceil(TN.Lt + Lw + TN.wallT + 3), 2, 'натяжитель: регулировочный (через ползун и пружину в гайку упора)');
+    ctx.nut(3, 2, false); // trapped in the stop's slot: a plain nut, a locknut is too tall
+    ctx.buy('hardware', 'Пружина сжатия', `Ø${nm(ts.D)}×${nm(ts.L0)} мм, проволока ${nm(ts.d, 2)} мм${ts.n > 0 ? `, ${nm(ts.n)} витк.` : ''}`, 2);
+  }
+  // ---- side plates to the hull: a lip stands up at each hull edge with a nut dropped into a slot from
+  // its top; an M3 from outside goes through the side plate into it. The lips go where nothing stands at
+  // the hull edge (payload, motors, the plate's screws and posts, the axle nuts inside the side plates).
+  // With the idler tensioner the front screw goes into its stop instead (see above)
   // a part on the plate may come within 0.5 mm of a lip's inner face; a plate screw's head keeps clear of it
   const band = W / 2 - lipT - 0.5;
   const headR = lsp.headD / 2 + 0.5;
@@ -2445,6 +2512,10 @@ function buildTank(ctx: Ctx): void {
       }
       return null;
     };
+    if (tens) {
+      const xr = nearestFree(Math.min(rearX + motorHalf + 8, -4), tensMountX);
+      return xr === null ? null : [xr, tensMountX];
+    }
     const xr = nearestFree(Math.min(rearX + motorHalf + 8, -4), null);
     const xf = xr === null ? null : nearestFree(frontX - 8, xr);
     return xr === null || xf === null ? null : [xr, xf];
@@ -2456,10 +2527,12 @@ function buildTank(ctx: Ctx): void {
     lipXs = placeLips(lipL);
   }
   if (!lipXs) ctx.warn('warn', 'Борта: у края днища нет места для ушек крепления — всё занято (аккумулятор, моторы); корпус шире или длиннее', 'body.width', 'body.length');
-  const mountXs = lipXs ?? [Math.min(rearX + motorHalf + 8, -4), frontX - 8];
+  const mountXs = lipXs ?? [Math.min(rearX + motorHalf + 8, -4), tens ? tensMountX : frontX - 8];
+  // where a lip stands (the tensioner's stop takes the front screw)
+  const lipAt = tens ? mountXs.slice(0, 1) : mountXs;
   const axleHoles = [
     { x: rearX, y: hc - pcz, d: bossLen > 0 ? 2 * bossR + 1 : tt ? 9 : 6 },
-    { x: frontX, y: hc - pcz, d: 3.4 },
+    ...(tens ? [] : [{ x: frontX, y: hc - pcz, d: 3.4 }]),
     ...rwXs.map((x) => ({ x, y: rwZ - pcz, d: 3.4 })),
   ];
   const mountY = zs - pcz;
@@ -2470,19 +2543,21 @@ function buildTank(ctx: Ctx): void {
   const outline = {
     circles: [
       { x: rearX, y: hc - pcz, r: Math.max(axleHoles[0].d / 2 + 4, Rs - 2) },
-      { x: frontX, y: hc - pcz, r: Math.max(6, Rs - 3) },
+      { x: frontX, y: hc - pcz, r: Math.max(6, Rs - 3, tens ? Math.hypot(TENSIONER.Lt / 2 + TENSIONER.fwd + 1, TENSIONER.Ht / 2 + 1) + 3.5 : 0) },
       // road wheel axles: just enough plate round the hole (the plate stays above the axle line)
       ...rwXs.map((x) => ({ x, y: rwZ - pcz, r: 5.7 })),
     ],
     band: [rearX, frontX, Math.max(lowY, mountY - 7), Math.max(hc - pcz, mountY + 7)] as [number, number, number, number],
   };
-  const sp = sidePlate({ L: plateL, H: plateH, t: sideT, holes: axleHoles, mountHoles: plateMount, tol, outline });
+  const tensWin = tens ? [{ x: frontX + (TENSIONER.fwd - TENSIONER.back) / 2, y: hc - pcz, l: TENSIONER.Lt + TENSIONER.back + TENSIONER.fwd + 2 * tol, h: TENSIONER.Ht + 2 * tol }] : [];
+  const sp = sidePlate({ L: plateL, H: plateH, t: sideT, holes: axleHoles, mountHoles: plateMount, tol, outline, windows: tensWin });
   const spIds = printFlat(ctx, 'side-plate', 'Борт (ходовая)', 'chassis', sp, { L: plateL, W: plateH, t: sideT, holesX: [...axleHoles, ...plateMount].map((h) => h.x) }, { finish: 'accent' });
   for (const sy of [-1, 1]) {
     // same face orientation on both sides so the axle holes keep their heights
     const tf = sy > 0 ? T().rot(90, 0, 0).move(0, W / 2 + sideT, pcz) : T().rot(90, 0, 0).move(0, -W / 2, pcz);
     for (const spId of spIds) ctx.place(spId, tf, [0, sy * 0.6, 0]);
-    for (const x of mountXs) ctx.fix([x, sy * (W / 2 - lipT + 0.3), zs], [x, sy * (W / 2 + sideT), zs], c.print.screw, 'борт к днищу');
+    for (const x of lipAt) ctx.fix([x, sy * (W / 2 - lipT + 0.3), zs], [x, sy * (W / 2 + sideT), zs], c.print.screw, 'борт к днищу');
+    if (tens) ctx.fix([tensMountX, sy * (W / 2 - 0.3 - tensStopW / 2 - lsp.nutH / 2 - 0.7), zs], [tensMountX, sy * (W / 2 + sideT), zs], c.print.screw, 'борт к упору натяжителя');
   }
   const plateNode = chassisPlate({ L: hullL, W, t, r: 6, pattern: c.body.lightening, holes: s.holes, keepouts: s.keepouts, tol });
   // hull-local z (the plate's bottom at 0)
@@ -2491,7 +2566,7 @@ function buildTank(ctx: Ctx): void {
   const slotL = lsp.nutAF + 0.4;
   const lipBodies: S3[] = [];
   const lipCuts: S3[] = [];
-  for (const sy of [-1, 1]) for (const x of mountXs) {
+  for (const sy of [-1, 1]) for (const x of lipAt) {
     lipBodies.push(move(box(lipL, lipT, zl(lipTop), 'x'), x, sy > 0 ? W / 2 - lipT : -W / 2, 0));
     lipCuts.push(
       move(box(slotL, slotW, 50, 'x'), x, sy > 0 ? W / 2 - 1.6 - slotW : -W / 2 + 1.6, zl(zs) - lsp.nutAF / 2 - 0.15),
@@ -2502,7 +2577,8 @@ function buildTank(ctx: Ctx): void {
   const hullZones: [number, number][] = [rearX, frontX].map((x) => [x - 30, x + 30]);
   for (const hid of printFlat(ctx, 'hull-plate', 'Днище корпуса', 'chassis', hull, { L: hullL, W: W + 6, t: zl(lipTop) + 1, holesX: [...s.holes.map((h) => h.x), ...mountXs], avoid: hullZones }, { note: 'По краям — ушки для бортов: гайки M3 вставить в пазы сверху, винты снаружи через борт' })) ctx.place(hid, T().move(0, 0, clear), [0, 0, -0.6]);
   ctx.fixPlate(s.holes, clear, t, 'днище корпуса');
-  ctx.screw(c.print.screw, sideT + lipT - 0.5, 4, 'борта к ушкам днища');
+  ctx.screw(c.print.screw, sideT + lipT - 0.5, 2 * lipAt.length, 'борта к ушкам днища');
+  if (tens) ctx.screw(c.print.screw, sideT + 0.3 + tensStopW / 2 + lsp.nutH / 2 + 0.7, 2, 'борта к упорам натяжителя');
   ctx.nut(c.print.screw, 4, false);
   ctx.dim('База (звезда–ленивец)', [rearX, yTrack + tr.width / 2 + 8, hc], [frontX, yTrack + tr.width / 2 + 8, hc]);
   ctx.dim('Клиренс', [0, 0, 0], [0, 0, clear]);

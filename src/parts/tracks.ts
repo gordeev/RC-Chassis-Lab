@@ -1,9 +1,10 @@
 /** Tracked running gear: sprocket, idler, road wheels, links or a TPU belt, side plates; belt path. */
 import type { S3, V2 } from '../cad/csg';
-import { box, cyl, cylY, diff, extrude, inter, move, poly, rect, rotate, union } from '../cad/csg';
+import { box, cyl, cylX, cylY, diff, extrude, inter, move, poly, rect, rotate, union } from '../cad/csg';
 import { sprocketProfile } from '../cad/profiles';
 import { circleHull, flattedCircle } from '../cad/profiles';
 import { holeZ, screwClear } from './common';
+import { screwSpec } from '../model/catalog/hardware';
 
 export const sprocketPitchR = (z: number, pitch: number) => pitch / (2 * Math.sin(Math.PI / z));
 
@@ -75,7 +76,10 @@ export function trackLink(o: { pitch: number; width: number; t: number; pinD: nu
 export function sidePlate(o: {
   L: number; H: number; t: number; holes: { x: number; y: number; d: number }[]; mountHoles: { x: number; y: number; m: number }[]; tol: number;
   outline?: { circles: { x: number; y: number; r: number }[]; band: [number, number, number, number] };
+  /** rectangular windows (centre x, y; size l × h), e.g. the idler tensioner's slot */
+  windows?: { x: number; y: number; l: number; h: number }[];
 }): S3 {
+  const wins = o.windows ?? [];
   const ol = o.outline;
   const hull = (inset: number) => {
     if (!ol) return null;
@@ -90,11 +94,89 @@ export function sidePlate(o: {
   const n = Math.floor(o.L / 30);
   for (let i = 0; i < n; i++) {
     const x = -o.L / 2 + 20 + i * ((o.L - 40) / Math.max(1, n - 1));
-    if (o.holes.some((h) => Math.abs(h.x - x) < 14) || o.mountHoles.some((h) => Math.abs(h.x - x) < 10)) continue;
+    if (o.holes.some((h) => Math.abs(h.x - x) < 14) || o.mountHoles.some((h) => Math.abs(h.x - x) < 10) || wins.some((w) => Math.abs(w.x - x) < w.l / 2 + 12)) continue;
     const win = move(extrude(rect(14, o.H * 0.38, 3), 20), x, 0, -5);
     lighten.push(keep ? inter(win, keep) : win);
   }
-  return diff(body, ...o.holes.map((h) => move(holeZ(h.d + o.tol, 50), h.x, h.y, 0)), ...o.mountHoles.map((h) => move(screwClear(h.m, o.tol, 50), h.x, h.y, 0)), ...lighten);
+  return diff(body, ...o.holes.map((h) => move(holeZ(h.d + o.tol, 50), h.x, h.y, 0)), ...o.mountHoles.map((h) => move(screwClear(h.m, o.tol, 50), h.x, h.y, 0)), ...lighten,
+    ...wins.map((w) => move(extrude(rect(w.l, w.h, 1), 50), w.x, w.y, -10)));
+}
+
+// ------------------------------------------------------------------ idler tensioner
+
+/** Compression spring: rate k = G·d⁴ / (8·n·Dm³) (steel, G ≈ 79 GPa), active coils n (given or from a usual pitch), solid length (n + 2)·d with closed ends. */
+export function springCalc(s: { L0: number; D: number; d: number; n: number }): { k: number; n: number; solid: number; Di: number } {
+  const Dm = s.D - s.d;
+  const pitch = Math.max(s.d + 0.3 * Dm, 1.6 * s.d);
+  const n = s.n > 0 ? s.n : Math.max(2, (s.L0 - 3 * s.d) / pitch);
+  return { k: (79000 * s.d ** 4) / (8 * n * Dm ** 3), n, solid: (n + 2) * s.d, Di: s.D - 2 * s.d };
+}
+
+/** Tensioner layout (mm): tongue Lt × Ht in the side-plate window, travel back / forward, the spring line `zSp` over the axle. */
+export const TENSIONER = { Lt: 9, Ht: 9, back: 3, fwd: 5, zSp: 4.6, wallT: 6, baseT: 3 };
+
+/** Body depth inside the side plate: the spring and the screw head fit it. */
+export const tensionerDepth = (D: number): number => Math.max(D + 3, 8);
+
+/**
+ * Idler slider (left side; the right one is its mirror). Frame: x forward, y outward, z up; origin on the
+ * idler axle at the side plate's inner face. A tongue (Lt × Ht) rides in the side plate's window and
+ * carries the axle; the body inside bears on the plate's inner face above and below the window. The
+ * adjuster screw goes through it along X above the axle (head on the front face); the spring seats on its
+ * rear face. Returned in print orientation: inner face on the bed, tongue up.
+ */
+export function idlerSlider(o: { sideT: number; D: number; below: number; tol: number; screw: number }): { node: S3; depth: number } {
+  const { Lt, Ht, zSp } = TENSIONER;
+  const cd = tensionerDepth(o.D);
+  const ySp = -cd / 2;
+  const top = Math.max(Ht / 2 + 3, zSp + o.D / 2 + 1.5);
+  const z0 = -Ht / 2 - o.below;
+  const body = move(box(Lt, cd, top - z0), -Lt / 2, -cd, z0);
+  const tongue = move(rotate(extrude(rect(Lt, Ht, 1), o.sideT + 0.5), -90, 0, 0), 0, 0, 0);
+  const sp = screwSpec(o.screw);
+  const node = diff(union(body, tongue),
+    move(cylY((3.4 + o.tol) / 2, 60, { center: true }), 0, 0, 0),
+    move(cylX((3.4 + o.tol) / 2, Lt + 2, { center: true }), 0, ySp, zSp),
+    // the screw head's seat in front, the spring's behind
+    move(cylX(sp.headD / 2 + 0.4, 1.2), Lt / 2 - 1.2 + 0.01, ySp, zSp),
+    move(cylX(o.D / 2 + 0.4, 1.0), -Lt / 2 - 0.01, ySp, zSp),
+  );
+  return { node: move(rotate(node, 90, 0, 0), 0, 0, cd), depth: cd };
+}
+
+/**
+ * Tensioner stop: stands on the hull floor against the side plate's inner face, the spring's rear seat on
+ * its front face (x = 0), the adjuster's nut trapped in its wall (dropped in from the top). It is also the
+ * side plate's front mount: an M3 from outside through the side plate into a nut dropped into its middle
+ * block (`side`: that screw's x, at height `zs`); one screw down through its base into the hull. Frame: x
+ * forward, y centred on the spring line, base z = 0 (hull top). Symmetric in y: one part for both sides.
+ */
+export function tensionStop(o: { zSp: number; zs: number; D: number; tol: number; screw: number }): { node: S3; holes: [number, number][]; seat: number; baseL: number; side: number } {
+  const { wallT, baseT } = TENSIONER;
+  const adj = screwSpec(3); // the adjuster is an M3
+  const sp = screwSpec(o.screw);
+  const w = tensionerDepth(o.D) - 0.6; // 0.3 mm off the side plate and off the slider's line
+  const h = o.zSp + o.D / 2 + 2;
+  const slotL = sp.nutAF + 0.4;
+  const slotW = sp.nutH + 0.4;
+  const side = -wallT - 1.2 - slotL / 2;
+  const blockX0 = side - slotL / 2 - 1.6;
+  const hb = o.zs + slotL / Math.sqrt(3) + 1.2;
+  const xv = blockX0 - sp.headD / 2 - 0.6;
+  const baseL = -xv + sp.headD / 2 + 1.5;
+  const node = diff(
+    union(move(box(wallT, w, h, 'y'), -wallT, 0, 0), move(box(-blockX0 - wallT, w, hb, 'y'), blockX0, 0, 0), move(box(baseL, w, baseT, 'y'), -baseL, 0, 0)),
+    // adjuster: through the wall into its nut (flats across Y, dropped in from the top)
+    move(cylX((3.4 + o.tol) / 2, wallT + 2, { center: true }), -wallT / 2, 0, o.zSp),
+    move(box(adj.nutH + 0.4, adj.nutAF + 0.4, h, 'xy'), -wallT / 2, 0, o.zSp - (adj.nutAF + 0.4) / Math.sqrt(3)),
+    move(cylX(o.D / 2 + 0.4, 1.0), -1.0 + 0.01, 0, o.zSp),
+    // side plate screw (along Y) into its nut
+    move(cylY((sp.clearance + o.tol) / 2, w + 2, { center: true }), side, 0, o.zs),
+    move(box(slotL, slotW, 50, 'xy'), side, 0, o.zs - slotL / Math.sqrt(3)),
+    // the hull screw, its head on the base
+    move(screwClear(o.screw, o.tol, 20), xv, 0, -1),
+  );
+  return { node, holes: [[xv, 0]], seat: baseT, baseL, side };
 }
 
 // ------------------------------------------------------------------ belt path

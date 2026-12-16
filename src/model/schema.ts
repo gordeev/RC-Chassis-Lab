@@ -140,6 +140,11 @@ export const SECTIONS: Section[] = [
       { kind: 'number', path: 'tracks.linkThickness', label: 'Толщина трака', unit: 'мм', min: 2, max: 8, step: 0.5, show: (c) => c.tracks.kind !== 'belt' },
       { kind: 'number', path: 'tracks.beltT', label: 'Толщина ремня', unit: 'мм', min: 1.2, max: 4, step: 0.1, hint: 'Лента без зубьев и грунтозацепов: тоньше — гибче, толще — прочнее', show: (c) => c.tracks.kind === 'belt' },
       { kind: 'number', path: 'tracks.pinD', label: 'Палец', unit: 'мм', min: 1, max: 4, step: 0.05, hint: '1.75 — кусок филамента. У траков — палец звеньев, у ремня — ось шарниров между частями, если он длиннее стола' },
+      { kind: 'toggle', path: 'tracks.tensioner', label: 'Натяжитель ленивца', hint: 'Ось ленивца — в ползуне, он ходит в пазу борта; пружина сжатия толкает его вперёд и держит гусеницу натянутой, когда она вытягивается. Регулировочный винт M3 спереди: им ленивец оттягивают назад, чтобы надеть гусеницу. Выключено — ось ленивца неподвижна', show: (c) => c.type === 'tank' },
+      { kind: 'number', path: 'tracks.spring.L0', label: 'Пружина: длина', unit: 'мм', min: 6, max: 60, step: 0.5, hint: 'Длина пружины в свободном состоянии', show: (c) => c.type === 'tank' && c.tracks.tensioner },
+      { kind: 'number', path: 'tracks.spring.D', label: 'Пружина: наружный Ø', unit: 'мм', min: 3, max: 12, step: 0.1, hint: 'Надевается на винт M3: внутренний Ø (наружный минус две проволоки) не меньше 3,4 мм', show: (c) => c.type === 'tank' && c.tracks.tensioner },
+      { kind: 'number', path: 'tracks.spring.d', label: 'Пружина: проволока', unit: 'мм', min: 0.2, max: 1.5, step: 0.05, hint: 'Толще проволока — жёстче пружина (жёсткость растёт как d⁴)', show: (c) => c.type === 'tank' && c.tracks.tensioner },
+      { kind: 'number', path: 'tracks.spring.n', label: 'Пружина: витков', min: 0, max: 40, step: 0.5, hint: 'Рабочих витков; 0 — оценить по шагу навивки', show: (c) => c.type === 'tank' && c.tracks.tensioner },
     ],
   },
   {

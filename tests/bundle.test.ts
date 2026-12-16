@@ -26,7 +26,7 @@ function makeConfig(): Config {
     steering: { kind: 'servo', maxAngle: 35, ackermann: true, servoMount: 'bridge', linkage: 'rod', armLen: 0 },
     suspension: { kind: 'rigid', travel: 0, spring: { id: 'spring-12', name: '12 mm soft', wireD: 1.2, od: 12, freeLen: 42, rate: 1.8 }, leaves: 3, leafWidth: 12, leafThickness: 2 },
     wheels: { d: 110, w: 40, dRear: 0, wRear: 0, rim: 'spoke5', tread: 'knobby', rimRatio: 0.65, hub: 'hex12', bearing: '', bearingCustom: { d: 4, D: 9, B: 4 } },
-    tracks: { kind: 'links', width: 60, pitch: 12, sprocketTeeth: 12, roadWheels: 5, roadWheelD: 40, linkThickness: 4, pinD: 2, beltT: 2 },
+    tracks: { kind: 'links', width: 60, pitch: 12, sprocketTeeth: 12, roadWheels: 5, roadWheelD: 40, linkThickness: 4, pinD: 2, beltT: 2, tensioner: false, spring: { L0: 20, D: 5, d: 0.5, n: 0 } },
     motor: { id: 'n20-6v', name: 'N20 6V 200rpm', kind: 'n20', d: 27.5, flat: 24, len: 32, shaftD: 2, shaftLen: 4, bossD: 0, bossH: 0, holeSpacing: 0, holeSpacing2: 0, screw: 2.5, gearbox: { len: 16, w: 24, h: 10, outX: 8, ratio: 75 }, voltage: '3–6 V', rpm: 200, mass: 40 },
     linear: structuredClone(LINEARS[0]),
     servo: { id: 'sg90', name: 'SG90', bodyL: 22, bodyW: 12.4, bodyH: 22.6, flangeL: 32.6, flangeT: 2.2, flangeZ: 12.4, holeSpacing: 25.4, holeD: 2, holeSpacingW: 0, shaftX: 9.3, shaftTopZ: 26, splineD: 5.9, splineT: 21, torque: 1.8, speed: 0.1, mass: 9 },

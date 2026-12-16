@@ -104,13 +104,14 @@ export function shockMock(len: number, s: SpringSpec, bodyD: number): S3 {
   const rod = move(cyl(1.5, len - bodyLen - 3), 0, 0, 3 + bodyLen);
   const capTop = move(cyl(s.od / 2 + 0.6, 2), 0, 0, len - 5);
   const capBot = move(cyl(s.od / 2 + 0.6, 2), 0, 0, 5);
-  const coilLen = len - 12;
-  const turns = Math.max(3, Math.round(coilLen / (s.wireD * 3.2)));
-  const coil = move(
-    extrude(move2c(s.od / 2 - s.wireD / 2, s.wireD / 2), coilLen, { twist: 360 * turns, div: turns * 12 }),
-    0, 0, 7,
-  );
+  const coil = move(coilMock(len - 12, s.od, s.wireD, s.wireD * 3.2, 3), 0, 0, 7);
   return union(eye(0), body, rod, capTop, capBot, coil, eye(len));
+}
+
+/** Coil spring (mock): `len` long along Z from z = 0, outer Ø `od`, wire `wireD`, about `pitch` per turn. */
+export function coilMock(len: number, od: number, wireD: number, pitch = Math.max(wireD * 2.2, 0.8), minTurns = 2): S3 {
+  const turns = Math.max(minTurns, Math.round(len / pitch));
+  return extrude(move2c(od / 2 - wireD / 2, wireD / 2), len, { twist: 360 * turns, div: turns * 12 });
 }
 
 function move2c(r: number, wr: number) {

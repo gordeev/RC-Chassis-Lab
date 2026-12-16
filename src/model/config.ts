@@ -131,6 +131,10 @@ export interface Config {
     pinD: number;
     /** TPU belt band thickness (without teeth and grousers) */
     beltT: number;
+    /** idler on a spring-loaded slider in a side-plate slot (tank); off: the idler's axle is fixed */
+    tensioner: boolean;
+    /** the tensioner's compression spring: free length, outer Ø, wire Ø, active coils (0 = from its pitch) */
+    spring: TensionSpring;
   };
 
   motor: MotorSpec;
@@ -213,6 +217,21 @@ function typedSize(v: unknown, lo: number, hi: number, step: number): number {
   return Math.round(Math.round(clamp(v, lo, hi) / step) * step * 100) / 100;
 }
 
+/** Idler tensioner compression spring (mm): free length, outer Ø, wire Ø, active coils (0 = estimated). */
+export interface TensionSpring { L0: number; D: number; d: number; n: number }
+
+/** A spring from a Ø5 mm compression spring kit: soft enough for a few N over several mm of travel. */
+export const DEFAULT_TENSION_SPRING: TensionSpring = { L0: 20, D: 5, d: 0.5, n: 0 };
+
+function normalizeTensionSpring(v: unknown): TensionSpring {
+  const s = isObj(v) ? v : {};
+  const num = (x: unknown, def: number): number => (typeof x === 'number' && Number.isFinite(x) ? x : def);
+  const D = Math.round(clamp(num(s.D, DEFAULT_TENSION_SPRING.D), 3, 12) * 10) / 10;
+  const d = Math.round(clamp(num(s.d, DEFAULT_TENSION_SPRING.d), 0.2, Math.min(1.5, D / 4)) * 100) / 100;
+  const n = num(s.n, 0) > 0 ? Math.round(clamp(num(s.n, 0), 2, 40) * 2) / 2 : 0;
+  return { L0: Math.round(clamp(num(s.L0, DEFAULT_TENSION_SPRING.L0), 6, 60) * 2) / 2, D, d, n };
+}
+
 /** Fallback hand-typed hub bearing size (an MR105-sized bore). */
 export const DEFAULT_BEARING_CUSTOM: CustomBearingSize = { d: 5, D: 10, B: 4 };
 
@@ -290,6 +309,8 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   t.pinD = clamp(t.pinD, 1, 4);
   t.kind = t.kind === 'belt' ? 'belt' : 'links';
   t.beltT = typeof t.beltT === 'number' ? clamp(t.beltT, 1.2, 4) : 2;
+  t.tensioner = t.tensioner === true;
+  t.spring = normalizeTensionSpring(t.spring);
 
   // the same for the axles' own bearing
   d.bearingCustom = normalizeBearingCustom(d.bearingCustom);

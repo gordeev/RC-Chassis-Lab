@@ -1,7 +1,7 @@
 import { cloneSpec, getBattery, getBoard, getLinear, getMotor, getServo, getSpring } from './catalog';
 import type { BoardSpec } from './catalog/types';
 import type { ChassisType, Config, ConfigPatch } from './config';
-import { DEFAULT_BEARING_CUSTOM, mergeDeep, normalizeConfig } from './config';
+import { DEFAULT_BEARING_CUSTOM, DEFAULT_TENSION_SPRING, mergeDeep, normalizeConfig } from './config';
 
 function must<T>(v: T | undefined, what: string): T {
   if (!v) throw new Error(`catalog entry missing: ${what}`);
@@ -22,7 +22,7 @@ export function baseConfig(): Config {
     steering: { kind: 'servo', maxAngle: 30, ackermann: true, servoMount: 'bridge', linkage: 'rod', armLen: 0 },
     suspension: { kind: 'rigid', travel: 10, spring: must(getSpring('std-35-med'), 'spring'), leaves: 3, leafWidth: 10, leafThickness: 1.6 },
     wheels: { d: 80, w: 34, dRear: 0, wRear: 0, rim: 'spoke5', tread: 'knobby', rimRatio: 0.62, hub: 'hex12', bearing: '', bearingCustom: { ...DEFAULT_BEARING_CUSTOM } },
-    tracks: { kind: 'links', width: 36, pitch: 12, sprocketTeeth: 11, roadWheels: 4, roadWheelD: 30, linkThickness: 4, pinD: 1.75, beltT: 2 },
+    tracks: { kind: 'links', width: 36, pitch: 12, sprocketTeeth: 11, roadWheels: 4, roadWheelD: 30, linkThickness: 4, pinD: 1.75, beltT: 2, tensioner: false, spring: { ...DEFAULT_TENSION_SPRING } },
     motor: must(getMotor('370'), 'motor'),
     servo: must(getServo('mg996r'), 'servo'),
     linear: must(getLinear('ls5-12'), 'linear'),

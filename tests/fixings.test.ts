@@ -23,6 +23,8 @@ const configs: [string, Config][] = [
   ['mini buggy, standing servo, rod', normalizeConfig({ steering: { linkage: 'rod' } }, variantConfig('buggy', 'mini-n20'))],
   ['buggy, linear steering 45°', normalizeConfig({ steering: { kind: 'linear', maxAngle: 45 } }, presetConfig('buggy'))],
   ['tank, TPU belt', normalizeConfig({ tracks: { kind: 'belt' } }, presetConfig('tank'))],
+  ['tank, idler tensioner', normalizeConfig({ tracks: { tensioner: true } }, presetConfig('tank'))],
+  ['mini tank (N20), TPU belt, idler tensioner', normalizeConfig({ tracks: { kind: 'belt', tensioner: true } }, variantConfig('tank', 'mini-n20'))],
   ['truck, leaf springs', normalizeConfig({ suspension: { kind: 'leaf' } }, presetConfig('truck'))],
 ];
 

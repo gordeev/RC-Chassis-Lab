@@ -73,6 +73,8 @@ function makeBaseConfig(): Config {
       linkThickness: 4,
       pinD: 2,
       beltT: 2,
+      tensioner: false,
+      spring: { L0: 20, D: 5, d: 0.5, n: 0 },
     },
     motor: {
       id: 'n20-6v',
