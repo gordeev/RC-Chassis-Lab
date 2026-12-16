@@ -146,3 +146,32 @@ describe('coaxial N20 mount (user link: «why so much plastic»)', () => {
     expect(motor.length).toBe(2);
   }, 60000);
 });
+
+describe('tank bumpers (user: «the bumpers toggle does nothing on the tank»)', () => {
+  const xMin = (r: Awaited<ReturnType<typeof runChecks>>, part: string) => {
+    let lo = Infinity;
+    for (const inst of r.asm.instances.filter((i) => i.part === part)) {
+      const p = r.meshes.get(part)!.positions;
+      for (let i = 0; i < p.length; i += 3) lo = Math.min(lo, inst.m[0] * p[i] + inst.m[4] * p[i + 1] + inst.m[8] * p[i + 2] + inst.m[12]);
+    }
+    return lo;
+  };
+  for (const [label, base] of [['preset (TT cans out past the hull)', presetConfig('tank')], ['small N20 tank (user link)', smallTank()]] as const) {
+    it(`${label}: front and rear bumpers under the hull, bolted, clear of everything`, async () => {
+      const r = await runChecks(normalizeConfig({ body: { bumpers: true } }, base));
+      const notes = report(r.asm, r.res);
+      expect(r.asm.parts.filter((p) => p.id.startsWith('bumper')).length, notes).toBeGreaterThanOrEqual(1);
+      expect(r.asm.instances.filter((i) => i.part.startsWith('bumper')).length).toBe(2);
+      expect(r.res.clashes, notes).toEqual([]);
+      const ws = [...r.asm.warnings, ...r.res.warnings];
+      expect(ws.filter((w) => w.level === 'error' || /бампер/i.test(w.msg)).map((w) => w.msg), notes).toEqual([]);
+      // bolted (no «бампер без крепления» above): two screws per bumper, merged into the BOM lines of their
+      // size, or a post's screw made 3 mm longer
+      const m3 = (asm: typeof r.asm) => asm.bom.filter((l) => l.category === 'hardware' && /^Винт DIN/.test(l.name) && /^M3×/.test(l.spec)).reduce((n, l) => n + l.qty, 0);
+      const plain = await runChecks(base);
+      expect(m3(r.asm)).toBeGreaterThanOrEqual(m3(plain.asm));
+      // the rear bar stands behind the motors
+      expect(xMin(r, 'bumper')).toBeLessThan(xMin(r, 'motor'));
+    }, 60000);
+  }
+});

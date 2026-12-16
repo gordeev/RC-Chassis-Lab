@@ -1322,16 +1322,18 @@ function buildBuggy(ctx: Ctx): void {
  * two upright lugs slide into the rail channel ends and bolt through the webs;
  * the bumper base is at zBase and its back edge at xf / xr.
  */
-function addBumpers(ctx: Ctx, xf: number, xr: number, zBase: number, W: number, under: boolean, s?: Surface, lugs?: BumperLugs, frontMaxHalfW = Infinity): void {
+function addBumpers(ctx: Ctx, xf: number, xr: number, zBase: number, W: number, under: boolean, s?: Surface, lugs?: BumperLugs, frontMaxHalfW = Infinity, reach: { f?: number; r?: number } = {}): void {
   const c = ctx.cfg;
   const depth = 18;
   const off = lugs ? 0 : 6;
+  const offF = off + (reach.f ?? 0);
+  const offR = off + (reach.r ?? 0);
   const bw = Math.min(W * 0.9, 140);
   // a front bumper narrowed to stay clear of the steered tyres becomes its own part
   const bwF = Math.max(Math.min(bw, 2 * frontMaxHalfW), Math.min(bw, 40));
   // under a plate: where each bumper's tabs bolt on (bumper-local x, |y|), clear of what stands on the plate
-  const holesF = under && s ? bumperHoles(ctx, s, xf, 1, bwF, depth) : null;
-  const holesR = under && s ? bumperHoles(ctx, s, xr, -1, bw, depth) : null;
+  const holesF = under && s ? bumperHoles(ctx, s, xf, 1, bwF, depth, offF) : null;
+  const holesR = under && s ? bumperHoles(ctx, s, xr, -1, bw, depth, offR) : null;
   const make = (bw: number, id: string, name: string, holes: [number, number][] | null) => {
     const tabSpan = Math.min(bw * 0.5, W - 20);
     const node = bumper({ W: bw, depth, h: 10, tabSpan, m: c.print.screw, tol: c.print.tol, ...(lugs ? { lugs } : {}), ...(holes ? { holes } : {}) });
@@ -1343,8 +1345,8 @@ function addBumpers(ctx: Ctx, xf: number, xr: number, zBase: number, W: number, 
     ? make(Math.round(bwF), 'bumper-front', 'Бампер передний (уже: колёса поворачиваются)', holesF)
     : sameHoles ? rear : make(bw, 'bumper-front', 'Бампер передний', holesF);
   const z = under ? zBase - 3 : zBase;
-  ctx.place(front, T().move(xf + off, 0, z), [1, 0, 0]);
-  ctx.place(rear, T().rot(0, 0, 180).move(xr - off, 0, z), [-1, 0, 0]);
+  ctx.place(front, T().move(xf + offF, 0, z), [1, 0, 0]);
+  ctx.place(rear, T().rot(0, 0, 180).move(xr - offR, 0, z), [-1, 0, 0]);
   if (lugs) {
     const n = 2 * 2 * lugs.holesX.length;
     ctx.screw(c.print.screw, Math.ceil(3 + lugs.t + 2.4 + 1), n, 'бамперы к лонжеронам');
@@ -1362,13 +1364,14 @@ function addBumpers(ctx: Ctx, xf: number, xr: number, zBase: number, W: number, 
  * over it; and the tab, from 5 mm past the hole into the bar, covers no other screw. Closest to the
  * end first, then the default spot 11 mm in.
  */
-function bumperHoles(ctx: Ctx, s: Surface, xe: number, sx: 1 | -1, bw: number, depth: number): [number, number][] {
+function bumperHoles(ctx: Ctx, s: Surface, xe: number, sx: 1 | -1, bw: number, depth: number, off = 6): [number, number][] {
   const c = ctx.cfg;
   const m = c.print.screw;
   const sp = screwSpec(m);
-  const back = xe + sx * 6; // the bar's back face
+  const back = xe + sx * off; // the bar's back face
   const yMax = Math.min(bw / 2 - 6, Math.min(bw * 0.5, c.body.width - 20) / 2 + 12);
-  const own = (x: number, y: number) => s.holes.find((h) => Math.hypot(h.x - x, h.y - y) < 0.3 && h.m === m && !h.up && !h.below);
+  // a screw already through the plate there (down into a nut, or up from below into a post) clamps the tab too
+  const own = (x: number, y: number) => s.holes.find((h) => Math.hypot(h.x - x, h.y - y) < 0.3 && h.m === m && !h.below);
   const free = (x: number, y: number) =>
     s.holes.every((h) => Math.hypot(h.x - x, h.y - y) > sp.headD + 1) &&
     s.keepouts.every((k) => Math.abs(x - k.x) > k.w / 2 + sp.headD / 2 + 0.5 || Math.abs(y - k.y) > k.h / 2 + sp.headD / 2 + 0.5);
@@ -1382,11 +1385,15 @@ function bumperHoles(ctx: Ctx, s: Surface, xe: number, sx: 1 | -1, bw: number, d
     const shared: [number, number][] = [];
     for (const h of s.holes) {
       const inX = sx * (xe - h.x);
-      if (h.m === m && !h.up && !h.below && inX >= d0 && inX <= d1 && Math.abs(h.y) >= 6 && Math.abs(h.y) <= yMax) shared.push([h.x, Math.abs(h.y)]);
+      if (h.m === m && !h.below && inX >= d0 && inX <= d1 && Math.abs(h.y) >= 6 && Math.abs(h.y) <= yMax) shared.push([h.x, Math.abs(h.y)]);
     }
     shared.sort((a, b) => sx * (b[0] - a[0]));
     cands.push(...shared);
-    for (let d = Math.max(11, Math.ceil(d0)); d <= d1; d += 1) for (let y = y0; y >= 6; y -= 2) cands.push([xe - sx * d, y]);
+    // the default spread first, then narrower, then wider (beside what stands in the middle of the plate)
+    const ys: number[] = [];
+    for (let y = y0; y >= 6; y -= 2) ys.push(y);
+    for (let y = y0 + 2; y <= yMax; y += 2) ys.push(y);
+    for (let d = Math.max(11, Math.ceil(d0)); d <= d1; d += 1) for (const y of ys) cands.push([xe - sx * d, y]);
   }
   const pick = cands.find(([x, y]) => sideOk(x, y) && sideOk(x, -y));
   if (!pick) {
@@ -2326,6 +2333,7 @@ function buildTank(ctx: Ctx): void {
   ctx.rolling.push(...trackIds, sprId, idlerId, rwId);
   let linksTotal = 0;
   let payloadX0 = -Infinity;
+  let driveX0 = Infinity; // the drive's rearmost reach (motors may stand out past the hull)
   for (const sy of [-1, 1] as const) {
     const ySide = (y: number) => (sy > 0 ? T().rot(-90, 0, 0).move(0, y, 0) : T().rot(90, 0, 0).move(0, y, 0));
     const yW0 = sy * (yTrack - (tr.width - 4) / 2) - (sy > 0 ? 0 : tr.width - 4);
@@ -2359,12 +2367,14 @@ function buildTank(ctx: Ctx): void {
       ctx.place(mo, mtf, [0, -sy * 0.6, 0.6]);
       const span = addTTCradle(ctx, s, mtf, zTop, [-hullL / 2, hullL / 2]);
       payloadX0 = Math.max(payloadX0, span.x1 + 2);
+      driveX0 = Math.min(driveX0, span.x0);
       // TT output shafts go through the gearbox: in a narrow hull the inner tails of both motors meet
       const tail = ttY - m.gearbox!.h / 2 - m.shaftLen;
       if (sy > 0 && tail < 0.5) ctx.explain(['motor'], ['motor'], `внутренние хвостовики валов двух TT встречаются посередине корпуса (не хватает ${(1 - 2 * tail).toFixed(0)} мм) — откусите хвостовики или расширьте корпус`, 'body.width', 'body.track');
     } else if (coax) {
       const z = addCoaxDrive(ctx, s, { ax: rearX, az: hc, baseZ: zTop, side: sy, yFace: sy * coaxFace });
       payloadX0 = Math.max(payloadX0, z.x1 + 2);
+      driveX0 = Math.min(driveX0, z.x0);
     } else {
       // gears inside the hull between the mount and the side plate; the axle goes out through the plate.
       // Two motors facing each other would meet in the middle: then the right one sits behind the axle
@@ -2378,6 +2388,7 @@ function buildTank(ctx: Ctx): void {
       if (meet && sy < 0 && !behind) ctx.warn('error', `Два мотора ${m.name} не помещаются поперёк корпуса шириной ${W} мм — расширьте корпус/колею или возьмите мотор короче`, 'body.width', 'body.track', 'motor');
       const z = addSideDrive(ctx, s, { ax: rearX, az: hc, baseZ: zTop, side: sy, yFace: sy * yFace, tag: sy > 0 ? 'Л' : 'П', forward: behind ? -1 : 1 });
       if (!behind) payloadX0 = Math.max(payloadX0, z.x1 + 2);
+      driveX0 = Math.min(driveX0, z.x0);
     }
   }
   ctx.buy('electronics', 'Мотор', motorSpecLine(c), tt ? 2 : 0);
@@ -2389,6 +2400,9 @@ function buildTank(ctx: Ctx): void {
   // payload: packed against the free (front) end of the hull, from just past the motors' zone (each
   // drive reports how far it reaches)
   addPayload(ctx, s, Number.isFinite(payloadX0) ? payloadX0 : rearX + 40, hullL / 2 - 4, zTop, W - 8, 'end');
+  // bumpers under the hull's nose and tail, between the tracks (the hull is narrower than the side plates);
+  // the rear one behind motors that stand out past the hull (TT cans), on longer tabs
+  if (c.body.bumpers) addBumpers(ctx, hullL / 2, -hullL / 2, clear, W, true, s, undefined, Infinity, { r: Math.max(0, -hullL / 2 - 6 - (driveX0 - 2)) });
   // ---- side plates to the hull: a lip stands up at each hull edge with a nut dropped into a slot from
   // its top; an M3 from outside goes through the side plate into it. The lips go where nothing stands at
   // the hull edge (payload, motors, the plate's screws and posts, the axle nuts inside the side plates)
