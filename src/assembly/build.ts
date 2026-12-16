@@ -15,7 +15,7 @@ import { linkageFrontX, sweepSteer, type SteerKin } from './linkage';
 import { bumper, chassisPlate, crossMember, frameRail, type BumperLugs, type Keepout, type MountHole } from '../parts/chassis';
 import { KEY, buttSplit, cutPlan, dovetailSpan, dovetailSplit, maxPieceLen, railSplice, spliceScrews } from '../parts/split';
 import {
-  batteryHolder, batteryMock, boardMock, collarMock, collarSize, deckPost, electronicsDeck, hornMock, hornSweepHalfW, linearCradle, linearMid, linearMock, linearSliderMock, linearTravel, motorMock, motorMount, motorOutput, packBoards, packLayout, servoMock, servoBridge, servoMount, servoShelf, earHoles,
+  batteryHolder, batteryMock, boardMock, boardScrewM, boardStand, collarMock, collarSize, deckPost, electronicsDeck, hornMock, hornSweepHalfW, linearCradle, linearMid, linearMock, linearSliderMock, linearTravel, motorMock, motorMount, motorOutput, packBoards, packLayout, servoMock, servoBridge, servoMount, servoShelf, earHoles,
 } from '../parts/components';
 import { axleHousing, axleHousingGeom, bearingBlock, bevelGear, cHubGeom, cHubPlate, cHubPlatePlaces, driveshaft, jointMock, jointRadius, pinionAt, rodMock, splitHalves, spurGear, sumpHalfLen, transmissionCase, transmissionLayout, transmissionSump, ujBlock, ujHeadLen, ujMiddle, ujShaftYoke, uJoint } from '../parts/drivetrain';
 import { alignX, alignZ, FRONT_BEAM_W, frontBeam, hornExtension, knuckle, knuckleArm, knucklePrint, knuckleRadius, knuckleReach, knuckleStubStart, link, rodEndMock } from '../parts/steering';
@@ -212,13 +212,13 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
   const holderW = pl.w + 2 * c.print.tol + 4.8;
   const span = x1 - x0;
   // lengthwise if it fits, else across the chassis if that fits
-  const across = holderL > span && holderW <= span && holderL <= maxW;
+  const across = (holderL > span && holderW <= span && holderL <= maxW) !== (b.rot === 90);
   const lx = across ? holderW : holderL;
   const ly = across ? holderL : holderW;
   // the deck over the battery or beside it; if the boards' usual layout (long side along X) does not fit,
   // the same boards turned across
   const plan = (boards: Config['boards']) => {
-    const deck = packBoards(boards, Math.max(30, maxW - 8));
+    const deck = packBoards(boards, Math.max(30, maxW - 8), 4, c.print.screw);
     const deckL = Math.max(deck.l + 8, 40);
     const deckW = Math.max(deck.w + 8, 30);
     // super-compact (body.compact, `over` = the drive stage behind x0): the deck rides on four corner columns
@@ -297,7 +297,7 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
       : null;
   if (noRoom) {
     // one error that names the settings, instead of a holder and a deck pushed into the neighbours
-    ctx.warn('error', noRoom, ...(ly > maxW + 0.5 ? ['body.width', 'body.track'] : ['body.wheelbase', 'body.length']), ...batteryPaths);
+    ctx.warn('error', b.rot === 90 || b.up ? `${noRoom} (или верните его положение: он повёрнут)` : noRoom, ...(ly > maxW + 0.5 ? ['body.width', 'body.track'] : ['body.wheelbase', 'body.length']), ...batteryPaths);
     ctx.buy('electronics', 'Аккумулятор', b.name, 1);
     return;
   }
@@ -361,11 +361,21 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
     ctx.screw(c.print.screw, 8, 4, 'площадка электроники к стойкам');
   }
   if (sideBySide) s.keepouts.push({ x: dx, y: 0, w: deckL, h: deckW });
+  const onDeck = T().move(dx, 0, dz + 2.4); // deck frame (z = 0 at its top) to the vehicle
   for (const slot of deck.slots) {
     const bd = slot.board;
     const id = buyPart(ctx, `board-${bd.id}`, bd.name, 'electronics', boardMock(bd), 'pcb');
-    ctx.place(id, T().move(dx + slot.x, slot.y, dz + 2.4 + (bd.holes.length ? 4 : 0.4)), [0, 0, 3.2]);
+    ctx.place(id, new Tf(slot.tf).then(onDeck), [0, 0, 3.2]);
     ctx.buy('electronics', bd.name, `${bd.l}×${bd.w}×${bd.h} мм`, 1);
+    if (slot.stand) {
+      const sid = printPart(ctx, `board-stand-${bd.id}`, `Стойка платы ${bd.name}`, 'electronics', boardStand(bd, slot.stand, { tol: c.print.tol, screw: c.print.screw }), { note: 'Печать основанием на стол; плата на ребре, винтами в стойки' + (bd.holes.length ? '' : ' (без отверстий — стяжками)') });
+      ctx.place(sid, new Tf(slot.stand.tf).then(onDeck), [0, 0, 2.4]);
+      // through the flange (3 mm, on 4 mm deck bosses) into the tapped boss and deck
+      for (const [sx, sy] of slot.stand.screws) ctx.fix(onDeck.point([sx, sy, -1]), onDeck.point([sx, sy, 7]), c.print.screw, 'стойка платы к площадке');
+      ctx.screw(c.print.screw, 8, 2, 'стойка платы к площадке');
+    }
+    if (!bd.holes.length) ctx.buy('material', 'Стяжка нейлоновая', '2,5×100 мм', slot.stand ? 2 : 1);
+    else ctx.screw(boardScrewM(bd.holeD), 6, bd.holes.length, slot.stand ? 'плата к стойке' : 'плата к стойкам площадки');
   }
 }
 

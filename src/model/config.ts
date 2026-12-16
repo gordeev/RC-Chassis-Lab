@@ -216,12 +216,12 @@ function typedSize(v: unknown, lo: number, hi: number, step: number): number {
 export const DEFAULT_BEARING_CUSTOM: CustomBearingSize = { d: 5, D: 10, B: 4 };
 
 /**
- * Deck rotation flag: `rot: 90` survives, anything else (0, junk) drops the key so a
- * config saved before boards could be turned keeps serializing exactly as before.
+ * Deck orientation flags: `rot: 90` and a standing `up` ('w' / 'l') survive, anything else (0, 'h', junk)
+ * drops the key so a config saved before boards could be turned keeps serializing exactly as before.
  */
 function boardRot(b: BoardSpec): BoardSpec {
-  const { rot, ...rest } = b ?? ({} as BoardSpec);
-  return rot === 90 ? { ...rest, rot: 90 } : rest;
+  const { rot, up, ...rest } = b ?? ({} as BoardSpec);
+  return { ...rest, ...(rot === 90 ? { rot: 90 as const } : {}), ...(up === 'w' || up === 'l' ? { up } : {}) };
 }
 
 /** Hand-typed hub bearing: the default when absent/not numbers, then clamped (D clears the bore). */
@@ -310,6 +310,9 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   c.steering.armLen = typeof c.steering.armLen === 'number' && c.steering.armLen > 0 ? Math.round(clamp(c.steering.armLen, 8, 40) * 2) / 2 : 0;
   c.battery.series = Math.round(clamp(c.battery.series, 1, 6));
   c.battery.parallel = Math.round(clamp(c.battery.parallel, 1, 4));
+  // orientation: only a turned pack carries the keys (a cell pack does not stand on end)
+  if (!(c.battery.up === 'w' || (c.battery.up === 'l' && c.battery.kind === 'flat'))) delete c.battery.up;
+  if (c.battery.rot !== 90) delete c.battery.rot;
   c.print.tol = clamp(c.print.tol, 0, 0.8);
   c.print.screw = [2, 2.5, 3, 4].includes(c.print.screw) ? c.print.screw : 3;
   c.print.bedX = clamp(c.print.bedX, 80, 1000);

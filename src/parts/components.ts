@@ -8,9 +8,10 @@
 import type { S3, V3 } from '../cad/csg';
 import { box, cyl, diff, extrude, inter, move, poly, rect, rotate, union, cylX, cylY } from '../cad/csg';
 import { flattedCircle } from '../cad/profiles';
-import { Tf } from '../cad/transform';
+import { Tf, apply, identity, mul, rotZ, translation, type Mat4 } from '../cad/transform';
 import type { BatterySpec, BoardSpec, LinearSpec, MotorSpec, ServoSpec } from '../model/catalog/types';
 import { screwSpec } from '../model/catalog/hardware';
+import { boardAxes, dimOf, type Axes, type Dim } from '../model/orient';
 import { countersink, holeZ, screwClear, screwTap, slotZ, zipTieSlots } from './common';
 
 // ------------------------------------------------------------------ motor
@@ -334,10 +335,16 @@ export function linearCradle(l: LinearSpec, o: { h: number; tol: number; screw: 
 
 export interface PackLayout { cols: number; layers: number; l: number; w: number; h: number }
 
+/** The pack as it lies in its holder (before the holder turns along/across): `up` stands it on a side or end. */
 export function packLayout(b: BatterySpec & { series: number; parallel: number }): PackLayout {
-  if (b.kind === 'flat') return { cols: 1, layers: 1, l: b.l ?? 70, w: b.w ?? 34, h: b.h ?? 15 };
+  if (b.kind === 'flat') {
+    const [l, w, h] = [b.l ?? 70, b.w ?? 34, b.h ?? 15];
+    return b.up === 'w' ? { cols: 1, layers: 1, l, w: h, h: w } : b.up === 'l' ? { cols: 1, layers: 1, l: h, w, h: l } : { cols: 1, layers: 1, l, w, h };
+  }
   const n = Math.max(1, b.series * b.parallel);
-  const cols = Math.min(n, 4);
+  const side = Math.min(n, 4);
+  // on its side: the cells stacked (two or more layers of a row as wide as the flat pack is tall)
+  const cols = b.up === 'w' ? Math.ceil(n / side) : side;
   const layers = Math.ceil(n / cols);
   const d = b.d ?? 18.4;
   return { cols, layers, l: (b.len ?? 65) + 2, w: cols * d, h: layers * d };
@@ -435,20 +442,104 @@ export function boardMock(b: BoardSpec): S3 {
   return union(pcb, comp);
 }
 
-export interface DeckSlot { board: BoardSpec; x: number; y: number }
+/** Screw size for a board's mounting holes (self-tapping into the printed standoffs). */
+export function boardScrewM(holeD: number): number {
+  return holeD >= 3.1 ? 3 : holeD >= 2.6 ? 2.5 : holeD >= 2.05 ? 2 : 1.6;
+}
 
-/** Pack boards onto a deck: simple shelf packing along X in rows. */
-export function packBoards(boards: BoardSpec[], maxW: number, gap = 4): { slots: DeckSlot[]; l: number; w: number } {
-  // the automatic layout is long side along X; rot: 90 asks for the opposite, so the swap is xor-ed with the flag
-  const sorted = boards.map((b) => ((b.w > b.l) !== (b.rot === 90) ? { ...b, l: b.w, w: b.l, holes: b.holes.map((h) => ({ x: h.y, y: h.x })) } : b)).sort((a, b) => b.w - a.w);
-  const rows: { items: BoardSpec[]; w: number; l: number }[] = [];
+/** Standing-board bracket proportions (`boardStand`): upright, standoff, flange behind, gap under the board. */
+const STAND = { tU: 3, boss: 4, tF: 3, lift: 2, gT: 2.4, padH: 4 };
+
+/** Flange depth behind the upright: room for the screw head clear of it. */
+const standFlange = (screw: number): number => screwSpec(screw).headD + 3.5;
+
+/** Bracket width along the board's face: the board, or the two flange screws clear of the gussets. */
+const standWidth = (face: number, screw: number): number => Math.max(face, 2 * (STAND.gT + screwSpec(screw).headD + 1.6) + 4);
+
+export interface StandSlot {
+  /** bracket frame (board face along X, board on +Y, base z = 0) to deck frame (z = 0: deck top) */
+  tf: Mat4;
+  /** the board (boardMock frame) to the bracket frame */
+  board: Mat4;
+  /** flange screw positions in the deck frame */
+  screws: [number, number][];
+  /** the board's sizes along its face and up */
+  face: number;
+  up: number;
+}
+
+export interface DeckSlot {
+  board: BoardSpec;
+  /** footprint centre and sizes on the deck (deck frame, X forward); fz = height over the deck top */
+  x: number;
+  y: number;
+  fx: number;
+  fy: number;
+  fz: number;
+  ax: Axes;
+  /** the board (boardMock frame) to the deck frame (z = 0 at the deck top) */
+  tf: Mat4;
+  /** standing boards: their bracket */
+  stand?: StandSlot;
+}
+
+/** Rotation whose columns put the board's own l, w, h axes along `cols` (unit vectors), det fixed by w. */
+function rotCols(cl: V3, cw: V3, ch: V3): Mat4 {
+  const det = cl[0] * (cw[1] * ch[2] - cw[2] * ch[1]) - cl[1] * (cw[0] * ch[2] - cw[2] * ch[0]) + cl[2] * (cw[0] * ch[1] - cw[1] * ch[0]);
+  const w = det < 0 ? cw.map((v) => -v) : cw;
+  return [cl[0], cl[1], cl[2], 0, w[0], w[1], w[2], 0, ch[0], ch[1], ch[2], 0, 0, 0, 0, 1];
+}
+const E: Record<'x' | 'y' | 'z', V3> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+
+/**
+ * A board's footprint and placement before packing (centred at the deck origin). Flat: on standoffs (4 mm,
+ * or clips 0.4 mm). Standing: on its bracket, the bracket's flange on two 4 mm deck bosses, the board's back
+ * on 4 mm standoffs off the upright, components facing away from it.
+ */
+function orientBoard(b: BoardSpec, screw: number): Omit<DeckSlot, 'x' | 'y'> {
+  const ax = boardAxes(b);
+  const axisOf = (d: Dim): V3 => E[(['x', 'y', 'z'] as const)[ax.indexOf(d)]];
+  if (ax[2] === 'h') {
+    const lift = b.holes.length ? 4 : 0.4;
+    const tf = mul(translation(0, 0, lift), rotCols(axisOf('l'), axisOf('w'), E.z));
+    return { board: b, ax, fx: dimOf(b, ax[0]), fy: dimOf(b, ax[1]), fz: lift + b.h, tf };
+  }
+  // standing: built face along X (normal +Y), then turned 90° about Z when its face runs along Y
+  const across = ax[0] === 'h';
+  const faceD: Dim = across ? ax[1] : ax[0];
+  const face = dimOf(b, faceD);
+  const up = dimOf(b, ax[2]);
+  const fl = standFlange(screw);
+  const W = standWidth(face, screw);
+  const back = STAND.tU + STAND.boss; // the board's back off the upright's rear face
+  const depth = fl + back + b.h;
+  const y0 = -depth / 2 + fl; // the upright's rear face in a footprint centred on 0
+  const z0 = 4; // the bracket base on the deck bosses
+  const canon = rotCols(faceD === 'l' ? E.x : E.z, faceD === 'w' ? E.x : E.z, E.y);
+  const boardC = mul(translation(0, back, STAND.lift + up / 2), canon); // board in the bracket frame
+  const toDeck = mul(across ? rotZ(90) : identity(), translation(0, y0, z0));
+  const hy = -(screwSpec(screw).headD / 2 + 0.8);
+  const hx = W / 2 - STAND.gT - screwSpec(screw).headD / 2 - 0.8;
+  const screws = ([[-hx, hy], [hx, hy]] as const).map(([x, y]) => apply(toDeck, [x, y, 0]).slice(0, 2) as [number, number]);
+  return {
+    board: b, ax,
+    fx: across ? depth : W, fy: across ? W : depth, fz: z0 + STAND.lift + up,
+    tf: mul(toDeck, boardC),
+    stand: { tf: toDeck, board: boardC, screws, face, up },
+  };
+}
+
+/** Pack boards onto a deck: simple shelf packing along X in rows, each board as its orientation lays it. */
+export function packBoards(boards: BoardSpec[], maxW: number, gap = 4, screw = 3): { slots: DeckSlot[]; l: number; w: number } {
+  const sorted = boards.map((b) => orientBoard(b, screw)).sort((a, b) => b.fy - a.fy);
+  const rows: { items: typeof sorted; w: number; l: number }[] = [];
   for (const b of sorted) {
-    const row = rows.find((r) => r.w + gap + b.w <= maxW && r.items.length < 3);
+    const row = rows.find((r) => r.w + gap + b.fy <= maxW && r.items.length < 3);
     if (row && rows.length > 0) {
       row.items.push(b);
-      row.w += gap + b.w;
-      row.l = Math.max(row.l, b.l);
-    } else rows.push({ items: [b], w: b.w, l: b.l });
+      row.w += gap + b.fy;
+      row.l = Math.max(row.l, b.fx);
+    } else rows.push({ items: [b], w: b.fy, l: b.fx });
   }
   // rows are laid out along X; items in a row along Y
   const slots: DeckSlot[] = [];
@@ -458,8 +549,10 @@ export function packBoards(boards: BoardSpec[], maxW: number, gap = 4): { slots:
   for (const r of rows) {
     let y = -r.w / 2;
     for (const b of r.items) {
-      slots.push({ board: b, x: x + r.l / 2, y: y + b.w / 2 });
-      y += b.w + gap;
+      const at = translation(x + r.l / 2, y + b.fy / 2, 0);
+      const stand = b.stand && { ...b.stand, tf: mul(at, b.stand.tf), screws: b.stand.screws.map(([sx, sy]) => [sx + x + r.l / 2, sy + y + b.fy / 2] as [number, number]) };
+      slots.push({ ...b, x: x + r.l / 2, y: y + b.fy / 2, tf: mul(at, b.tf), stand });
+      y += b.fy + gap;
     }
     maxRowW = Math.max(maxRowW, r.w);
     x += r.l + gap;
@@ -467,7 +560,10 @@ export function packBoards(boards: BoardSpec[], maxW: number, gap = 4): { slots:
   return { slots, l: totalL, w: maxRowW };
 }
 
-/** Electronics deck: plate with standoffs (boards with holes) or low corner clips (no holes). */
+/** A board's mounting holes in the deck frame (z = 0 at the deck top). */
+export const boardHoles = (s: DeckSlot): V3[] => s.board.holes.map((h) => apply(s.tf, [h.x - s.board.l / 2, h.y - s.board.w / 2, 0]));
+
+/** Electronics deck: plate with standoffs (boards with holes), low corner clips (no holes), bosses under standing-board brackets. */
 export function electronicsDeck(slots: DeckSlot[], o: { l: number; w: number; tol: number; screw: number; posts: [number, number][] }): S3 {
   const t = 2.4;
   const L = Math.max(o.l + 8, 40);
@@ -476,29 +572,69 @@ export function electronicsDeck(slots: DeckSlot[], o: { l: number; w: number; to
   const cut: S3[] = [];
   for (const s of slots) {
     const b = s.board;
-    if (b.holes.length) {
-      for (const h of b.holes) {
-        const x = s.x - b.l / 2 + h.x;
-        const y = s.y - b.w / 2 + h.y;
+    if (s.stand) {
+      for (const [x, y] of s.stand.screws) {
+        add.push(move(cyl(screwSpec(o.screw).headD / 2 + 1, t + 4), x, y, 0));
+        cut.push(move(screwTap(o.screw, 20), x, y, t - 1));
+      }
+    } else if (b.holes.length) {
+      for (const [x, y] of boardHoles(s)) {
         add.push(move(cyl(b.holeD / 2 + 1.8, t + 4), x, y, 0));
         cut.push(move(holeZ(Math.max(1.2, b.holeD - 0.6)), x, y, t));
       }
     } else {
       // four L-shaped corner clips
-      const hw = b.l / 2 + o.tol;
-      const hh = b.w / 2 + o.tol;
+      const hw = s.fx / 2 + o.tol;
+      const hh = s.fy / 2 + o.tol;
       for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
         const cx = s.x + sx * hw;
         const cy = s.y + sy * hh;
         add.push(move(box(6, 1.6, t + 4, 'xy'), cx - sx * 2.2, cy + sy * 0.8, 0));
         add.push(move(box(1.6, 6, t + 4, 'xy'), cx + sx * 0.8, cy - sy * 2.2, 0));
       }
-      cut.push(move(zipTieSlots(b.w + 6), s.x, s.y, 0));
+      cut.push(move(zipTieSlots(s.fy + 6), s.x, s.y, 0));
     }
     // cable pass-through
-    cut.push(move(slotZ(Math.min(b.l * 0.4, 16), 5), s.x, s.y, 0));
+    cut.push(move(slotZ(Math.min(s.fx * 0.4, 16), 5), s.x, s.y, 0));
   }
   for (const [x, y] of o.posts) cut.push(move(screwClear(o.screw, o.tol), x, y, 0));
+  return diff(union(...add), ...cut);
+}
+
+/**
+ * Bracket that stands a board on its edge (`orientBoard`), printed as it stands: flange on the bed, the
+ * upright with its standoffs (holes horizontal, tapped for the board's screws) or, for a board without
+ * holes, two ribs, a ledge under its edge with a lip and zip-tie slots beside it; gussets at both ends.
+ * Frame: board face along X, the board on +Y, base z = 0; flange screws where `orientBoard` puts them.
+ */
+export function boardStand(b: BoardSpec, slot: StandSlot, o: { tol: number; screw: number }): S3 {
+  const sc = screwSpec(o.screw);
+  const fl = standFlange(o.screw);
+  const W = standWidth(slot.face, o.screw);
+  const H = STAND.lift + slot.up;
+  const { tU, boss, tF, gT } = STAND;
+  const add: S3[] = [box(W, tU, H, 'x'), move(box(W, fl, tF, 'x'), 0, -fl, 0)];
+  // gussets: triangles behind the upright (local x -> Y, y -> Z, extrusion -> X)
+  const gH = Math.min(H, fl + tF + 6);
+  for (const x of [-W / 2, W / 2 - gT]) add.push(move(rotate(extrude(poly([[0, 0], [-fl, 0], [0, gH]]), gT), 90, 0, 90), x, 0, 0));
+  const cut: S3[] = [];
+  const hy = -(sc.headD / 2 + 0.8);
+  const hx = W / 2 - gT - sc.headD / 2 - 0.8;
+  for (const x of [-hx, hx]) cut.push(move(screwClear(o.screw, o.tol, 40), x, hy, 0));
+  if (b.holes.length) {
+    for (const h of b.holes) {
+      const p = apply(slot.board, [h.x - b.l / 2, h.y - b.w / 2, 0]);
+      add.push(move(cylY(b.holeD / 2 + 1.8, boss), p[0], tU, p[2]));
+      cut.push(move(cylY(Math.max(1.2, b.holeD - 0.6) / 2, tU + boss + 2), p[0], -1, p[2]));
+    }
+  } else {
+    const front = tU + boss + 1.6 + o.tol; // the board's front face (PCB) with play
+    for (const sx of [-1, 1]) add.push(move(box(3, boss, H - 1, 'x'), sx * (slot.face / 2 - 3), tU, 1));
+    add.push(move(box(W, front - tU + 1.2, STAND.lift, 'x'), 0, tU, 0));
+    add.push(move(box(W, 1.2, STAND.lift + 1.5, 'x'), 0, front, 0));
+    for (const z of [STAND.lift + slot.up * 0.3, STAND.lift + slot.up * 0.75])
+      for (const sx of [-1, 1]) cut.push(move(box(2.2, tU + 2, 4.2, true), sx * (slot.face / 2 + 2.2), tU / 2, Math.max(z, tF + 2.6)));
+  }
   return diff(union(...add), ...cut);
 }
 

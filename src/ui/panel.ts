@@ -5,6 +5,7 @@ import { paramLimits, type Limit } from '../model/limits';
 import { BOARD_CATALOG, SECTIONS, getPath, type Field, type Section } from '../model/schema';
 import { fmtNum, h, svgEl } from './dom';
 import { icon } from './icons';
+import { boardAxes, dimOf, packPose, packTurns, turnBoard, turnPack } from '../model/orient';
 
 export interface PanelHandlers {
   change(path: string, value: unknown, commit: boolean): void;
@@ -149,6 +150,7 @@ export class ParamPanel {
       case 'color': return this.color(f);
       case 'catalog': return this.catalog(f);
       case 'boards': return this.boards(f);
+      case 'turn': return this.turn(f);
       case 'info': {
         const row = h('p', { class: 'info-line' });
         this.bound.push({ field: f, row, sync: (c) => (row.textContent = f.text(c)) });
@@ -275,6 +277,28 @@ export class ParamPanel {
     return row;
   }
 
+  /** Quarter-turn buttons (X / Y / Z) for a board chip or the battery row. */
+  private turnButtons(name: string, can: (axis: 'x' | 'y' | 'z') => boolean, turn: (axis: 'x' | 'y' | 'z') => void): HTMLElement {
+    const AX = { x: 'длинной оси машины (X)', y: 'поперечной оси (Y)', z: 'вертикали (Z)' } as const;
+    return h('span', { class: 'turn-group', role: 'group', 'aria-label': `Повернуть ${name}` },
+      ...(['x', 'y', 'z'] as const).map((a) => h('button', { type: 'button', class: 'turn-btn', title: `Повернуть на 90° вокруг ${AX[a]}`, 'aria-label': `Повернуть ${name} вокруг ${a.toUpperCase()}`, disabled: !can(a), onclick: () => turn(a) }, svgEl(icon('rotate')), h('span', {}, a.toUpperCase()))));
+  }
+
+  private turn(f: Extract<Field, { kind: 'turn' }>): HTMLElement {
+    const pose = h('span', { class: 'cat-desc' });
+    const slot = h('span');
+    const row = h('div', { class: 'row row-inline turn-row', title: f.hint ?? '' }, h('label', {}, f.label), h('span', { class: 'turn-wrap' }, pose, slot));
+    this.bound.push({
+      field: f,
+      row,
+      sync: (c) => {
+        pose.textContent = packPose(c.battery);
+        slot.replaceChildren(this.turnButtons('аккумулятор', (a) => packTurns(c.battery, a), (a) => this.h0.change('battery', turnPack(c.battery, a), true)));
+      },
+    });
+    return row;
+  }
+
   private boards(f: Extract<Field, { kind: 'boards' }>): HTMLElement {
     const list = h('div', { class: 'board-list' });
     const add = h('select', { class: 'cat-select', 'aria-label': 'Добавить плату' }, h('option', { value: '' }, '+ Добавить плату…'), ...BOARD_CATALOG.map((b) => h('option', { value: b.id }, `${b.name}, ${b.l}×${b.w} мм`)), h('option', { value: 'custom' }, 'Своя плата (Д×Ш×В)…'));
@@ -306,8 +330,8 @@ export class ParamPanel {
         current = c.boards;
         list.replaceChildren(
           ...(c.boards.length ? c.boards.map((b, i) => h('div', { class: 'chip' },
-            h('span', { class: 'chip-name' }, b.name), h('span', { class: 'chip-dim' }, b.rot === 90 ? `${b.w}×${b.l}×${b.h}` : `${b.l}×${b.w}×${b.h}`),
-            h('button', { type: 'button', class: 'chip-x', title: 'Повернуть на 90°', 'aria-label': `Повернуть ${b.name}`, 'aria-pressed': String(b.rot === 90), onclick: () => this.h0.boards(c.boards.map((x, k) => (k === i ? { ...x, rot: x.rot === 90 ? 0 : 90 } : x))) }, svgEl(icon('rotate'))),
+            h('span', { class: 'chip-name' }, b.name, b.up ? h('span', { class: 'chip-pose' }, ' · стоя') : ''), h('span', { class: 'chip-dim' }, boardAxes(b).map((d) => dimOf(b, d)).join('×')),
+            this.turnButtons(b.name, () => true, (a) => this.h0.boards(c.boards.map((x, k) => (k === i ? turnBoard(x, a) : x)))),
             h('button', { type: 'button', class: 'chip-x', 'aria-label': `Убрать ${b.name}`, onclick: () => this.h0.boards(c.boards.filter((_, k) => k !== i)) }, svgEl(icon('close'))))) : [h('p', { class: 'info-line' }, 'Плат нет — площадка не печатается')]),
         );
       },

@@ -4,7 +4,7 @@ import type { BoardSpec } from '../src/model/catalog/types';
 import { normalizeConfig } from '../src/model/config';
 import { defaultConfig } from '../src/model/presets';
 import { decodeConfig, encodeConfig } from '../src/model/share';
-import { packBoards } from '../src/parts/components';
+import { boardHoles, packBoards } from '../src/parts/components';
 
 /** Boards added for "more boards in the catalog": ESP32 / XIAO / Pico / Raspberry Pi. */
 const NEW_BOARD_IDS = [
@@ -89,25 +89,26 @@ describe('board catalog', () => {
 describe('board rotation on the electronics deck', () => {
   const nano = getBoard('nano')!; // 43.2 × 18 mm, non-square
 
-  const slotBoard = (boards: BoardSpec[]) => packBoards(boards, 100).slots[0].board;
+  const slot = (boards: BoardSpec[]) => packBoards(boards, 100).slots[0];
+  const sorted = (ps: number[][]) => ps.map((p) => p.map((v) => Math.round(v * 1000) / 1000)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 
   it('packs the automatic orientation long side along X', () => {
-    const b = slotBoard([nano]);
-    expect(b.l >= b.w).toBe(true);
-    expect([b.l, b.w]).toEqual([43.2, 18]);
+    const s = slot([nano]);
+    expect([s.fx, s.fy]).toEqual([43.2, 18]);
   });
 
-  it('a rot: 90 board keeps the turned outline and its holes follow it', () => {
-    const b = slotBoard([{ ...nano, rot: 90 }]);
-    expect(b.l < b.w).toBe(true);
-    expect([b.l, b.w]).toEqual([18, 43.2]);
-    expect(b.holes).toEqual(nano.holes.map((h) => ({ x: h.y, y: h.x })));
+  it('a rot: 90 board keeps the turned outline and its holes turn with it (a rotation, not a mirror)', () => {
+    const flat = slot([nano]);
+    const s = slot([{ ...nano, rot: 90 }]);
+    expect([s.fx, s.fy]).toEqual([18, 43.2]);
+    // the same board turned a quarter about Z: (x, y) -> (-y, x) round its centre
+    expect(sorted(boardHoles(s).map((p) => [p[0], p[1]]))).toEqual(sorted(boardHoles(flat).map((p) => [-p[1], p[0]])));
   });
 
   it('rot: 90 asks for the turned shape even when the spec is stored wide-side-long', () => {
     const wide: BoardSpec = { ...nano, l: 18, w: 43.2, holes: nano.holes.map((h) => ({ x: h.y, y: h.x })) };
-    expect(slotBoard([wide]).l, 'without rot the wide spec is swapped back').toBe(43.2);
-    expect(slotBoard([{ ...wide, rot: 90 }]).l, 'with rot: 90 it stays turned').toBe(18);
+    expect(slot([wide]).fx, 'without rot the wide spec lies long side along X').toBe(43.2);
+    expect(slot([{ ...wide, rot: 90 }]).fx, 'with rot: 90 it stays turned').toBe(18);
   });
 
   it('normalizeConfig keeps rot: 90 and drops rot: 0 and junk values', () => {

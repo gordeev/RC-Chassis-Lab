@@ -117,6 +117,10 @@ export interface BatterySpec {
   capacity: number; // mAh (per cell for cyl)
   mass: number; // per cell for cyl, pack for flat
   chemistry: 'Li-ion' | 'LiPo' | 'NiMH' | 'LiFePO4';
+  /** orientation in the holder (src/model/orient.ts): the size that stands up — 'w' on its side (cells stacked), 'l' on its end (flat only) */
+  up?: 'w' | 'l';
+  /** 90: along/across the car the other way from the automatic choice */
+  rot?: 0 | 90;
 }
 
 export type BoardRole = 'esc' | 'rx' | 'mcu' | 'driver' | 'bec' | 'other';
@@ -132,8 +136,10 @@ export interface BoardSpec {
   /** mounting hole centres from the board's lower-left corner (x along l, y along w); empty = no holes */
   holes: { x: number; y: number }[];
   holeD: number;
-  /** turned 90° on the deck from the automatic orientation (long side along X) */
+  /** turned 90° on the deck from the automatic orientation (flat: long side along X; standing: face along X) */
   rot?: 0 | 90;
+  /** which of its sizes stands up: 'h' flat (default), 'w' on its long edge, 'l' on its short edge (src/model/orient.ts) */
+  up?: 'l' | 'w' | 'h';
   /** motor channels the board drives itself (a receiver with built-in drivers: 2) */
   motorOut?: number;
   /** supply voltage range, V */

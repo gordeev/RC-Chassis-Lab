@@ -22,6 +22,8 @@ export type Field =
   | { kind: 'color'; path: string; label: string; show?: Show }
   | { kind: 'catalog'; path: string; label: string; items: { id: string; name: string }[]; describe: (c: Config) => string; show?: Show }
   | { kind: 'boards'; path: string; label: string; show?: Show }
+  /** quarter-turn buttons for the battery pack (src/model/orient.ts) */
+  | { kind: 'turn'; path: 'battery'; label: string; hint?: string; show?: Show }
   | { kind: 'info'; text: (c: Config) => string; show?: Show };
 
 export interface Section {
@@ -278,6 +280,7 @@ export const SECTIONS: Section[] = [
       { kind: 'catalog', path: 'battery', label: 'Тип', items: BATTERIES, describe: (c) => c.battery.kind === 'cyl' ? `Ячейки Ø${c.battery.d}×${c.battery.len} мм, сборка ${c.battery.series}S${c.battery.parallel}P = ${(c.battery.series * c.battery.voltage).toFixed(1)} В` : `Плоский ${c.battery.l}×${c.battery.w}×${c.battery.h} мм, ${c.battery.voltage} В` },
       { kind: 'number', path: 'battery.series', label: 'Последовательно (S)', min: 1, max: 6, step: 1, show: (c) => c.battery.kind === 'cyl' },
       { kind: 'number', path: 'battery.parallel', label: 'Параллельно (P)', min: 1, max: 4, step: 1, show: (c) => c.battery.kind === 'cyl' },
+      { kind: 'turn', path: 'battery', label: 'Положение', hint: 'Поворот на 90°: вокруг вертикали — вдоль или поперёк машины, вокруг длинной стороны — на бок (ячейки стопкой), вокруг короткой — на торец. Держатель и площадка над ним подстраиваются' },
     ],
     advanced: [
       { kind: 'number', path: 'battery.d', label: 'Ячейка Ø', unit: 'мм', min: 8, max: 40, step: 0.1, show: (c) => c.battery.kind === 'cyl' },
