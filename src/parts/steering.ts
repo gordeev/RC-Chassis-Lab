@@ -4,7 +4,7 @@
  * through the origin, stub axle along +Y at z=0, steering arm toward -X.
  */
 import type { S3, V3 } from '../cad/csg';
-import { box, cyl, cylY, diff, extrude, inter, move, poly, rect, rotate, union } from '../cad/csg';
+import { box, circle, cyl, cylY, diff, extrude, inter, move, move2, poly, rect, rotate, union, union2 } from '../cad/csg';
 import { Tf } from '../cad/transform';
 import { screwSpec } from '../model/catalog/hardware';
 import { holeZ, screwClear, screwTap } from './common';
@@ -171,7 +171,13 @@ export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; 
  * boss in the middle with a short slot along X (the servo horn pin of a
  * one-piece tie rod: the slot takes up the Ackermann mismatch).
  */
-export function link(len: number, o: { eyeR: number; hole: number; t: number; w?: number; hole2?: number; mid?: { r: number; hole: number; slot: number; across?: boolean; at?: number; off?: number; frame?: boolean } }): S3 {
+export function link(len: number, o: {
+  eyeR: number; hole: number; t: number; w?: number; hole2?: number;
+  mid?: { r: number; hole: number; slot: number; across?: boolean; at?: number; off?: number; frame?: boolean };
+  /** a tab standing up at x = len/2 the rod's width thick, `top` high, a slot through it across the rod
+   * (along Y) from z0 to z1, `slotW` wide: a lying servo's horn pin rides up and down in it */
+  tab?: { top: number; z0: number; z1: number; slotW: number };
+}): S3 {
   const w = o.w ?? o.eyeR * 1.3;
   const bar = move(box(len, w, o.t, 'y'), 0, 0, 0);
   const midX = o.mid?.at ?? len / 2;
@@ -184,7 +190,17 @@ export function link(len: number, o: { eyeR: number; hole: number; t: number; w?
   const eyes = union(cyl(o.eyeR, o.t), move(cyl(o.eyeR, o.t), len, 0, 0), ...boss);
   const cuts = [holeZ(o.hole), move(holeZ(o.hole2 ?? o.hole), len, 0, 0)];
   if (m) cuts.push(along(union(span(holeZ(m.hole)), move(box(m.slot, m.hole, 100, true), m.off ?? 0, 0, 0))));
-  return diff(union(bar, eyes), ...cuts);
+  const tabs: S3[] = [];
+  if (o.tab) {
+    // profile in XZ (a wide foot tapering up), extruded across the rod's width
+    const tw = o.tab.slotW + 2 * 2.6;
+    const foot = Math.min(tw + 8, tw + o.tab.top * 0.6);
+    const prof = poly([[-foot / 2, 0], [foot / 2, 0], [tw / 2, Math.min(o.tab.top - 2, Math.max(o.t, o.tab.z0))], [tw / 2, o.tab.top - tw / 2], [0, o.tab.top], [-tw / 2, o.tab.top - tw / 2], [-tw / 2, Math.min(o.tab.top - 2, Math.max(o.t, o.tab.z0))]]);
+    tabs.push(move(rotate(extrude(prof, w), 90, 0, 0), len / 2, w / 2, 0));
+    const sr = o.tab.slotW / 2;
+    cuts.push(move(rotate(extrude(union2(rect(o.tab.slotW, Math.max(0.01, o.tab.z1 - o.tab.z0), 0), move2(circle(sr), 0, (o.tab.z1 - o.tab.z0) / 2), move2(circle(sr), 0, -(o.tab.z1 - o.tab.z0) / 2)), w + 2), 90, 0, 0), len / 2, w / 2 + 1, (o.tab.z0 + o.tab.z1) / 2));
+  }
+  return diff(union(bar, eyes, ...tabs), ...cuts);
 }
 
 /** Threaded rod with ball ends (bought), along X from 0 to len. */

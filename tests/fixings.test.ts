@@ -21,6 +21,8 @@ const configs: [string, Config][] = [
   ['buggy, servo over the beam, split links', normalizeConfig({ steering: { linkage: 'split' } }, presetConfig('buggy'))],
   ['mini buggy, standing servo, split links', normalizeConfig({ steering: { linkage: 'split' } }, variantConfig('buggy', 'mini-n20'))],
   ['mini buggy, standing servo, rod', normalizeConfig({ steering: { linkage: 'rod' } }, variantConfig('buggy', 'mini-n20'))],
+  ['buggy, plate servo lying on its side (left)', normalizeConfig({ steering: { servoMount: 'plate', servoOrient: 'side-left' } }, presetConfig('buggy'))],
+  ['mini buggy, servo lying on its side (right)', normalizeConfig({ steering: { servoOrient: 'side-right' } }, variantConfig('buggy', 'mini-n20'))],
   ['buggy, linear steering 45°', normalizeConfig({ steering: { kind: 'linear', maxAngle: 45 } }, presetConfig('buggy'))],
   ['tank, TPU belt', normalizeConfig({ tracks: { kind: 'belt' } }, presetConfig('tank'))],
   ['tank, idler tensioner', normalizeConfig({ tracks: { tensioner: true } }, presetConfig('tank'))],

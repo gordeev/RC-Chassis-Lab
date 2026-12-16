@@ -228,6 +228,39 @@ export function servoMount(s: ServoSpec, o: { tol: number; screw: number; lift: 
 }
 
 /**
+ * Cradle for a servo lying on its side (spline along +X, its length across): two posts behind the ears
+ * take the ear screws (tapped, along X), a base under the body with a screw down each side of it. Frame:
+ * the servo's bottom face at x = 0, body centred on y = 0, base bottom z = 0, body bottom z = `lift` (on
+ * the plate through a window under 3 mm, else on a pad that high). Symmetric in y: either way round.
+ */
+export function servoCradleSide(s: ServoSpec, o: { tol: number; screw: number; lift: number }): { node: S3; baseHoles: [number, number][]; x0: number; x1: number; halfW: number; lift: number } {
+  const T = 3;
+  const lift = o.lift < T ? 0 : o.lift;
+  const postT = 4;
+  const sp = screwSpec(o.screw);
+  const gapY = s.bodyL / 2 + o.tol;
+  const postY1 = s.flangeL / 2 + 1.5;
+  const postX0 = s.flangeZ - postT;
+  const bx = Math.max(2.3, Math.min(4, postX0 - sp.headD / 2 - 0.6));
+  const x0 = Math.min(-1.5, bx - sp.headD / 2 - 1.2);
+  const by = gapY + 0.8 + sp.headD / 2;
+  const halfW = Math.max(postY1, by + sp.headD / 2 + 1.5);
+  const top = lift + s.bodyW;
+  const base = move(box(s.flangeZ - x0, 2 * halfW, T, 'y'), x0, 0, 0);
+  const pad = lift > 0 ? [move(box(s.flangeZ - x0, 2 * gapY, lift, 'y'), x0, 0, 0)] : [];
+  const posts = [-1, 1].map((sy) => move(box(postT, postY1 - gapY, top, 'xy'), postX0 + postT / 2, (sy * (gapY + postY1)) / 2, 0));
+  const earM = Math.min(s.holeD, 3) >= 2.4 ? 3 : 2;
+  const holes: [number, number][] = [[bx, -by], [bx, by]];
+  const node = diff(
+    union(base, ...pad, ...posts),
+    ...earHoles(s).map(([ex, ey]) => move(rotate(screwTap(earM, postT + 2), 0, 90, 0), postX0 - 1, ex, lift + s.bodyW / 2 + ey)),
+    ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)),
+    ...(lift === 0 ? [move(box(s.flangeZ - x0 + 2, 2 * gapY, 2 * T + 2, 'y'), x0 - 1, 0, -1)] : []),
+  );
+  return { node, baseHoles: holes, x0, x1: s.flangeZ, halfW, lift };
+}
+
+/**
  * Shelf that hangs a servo upside down beside a frame rail (chassis-mounted
  * steering servo). Vehicle frame of the shelf (`toShelf` maps the print node
  * into it): rail web outer face at y=0 with the shelf growing toward +y, ear

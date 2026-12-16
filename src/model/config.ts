@@ -86,6 +86,11 @@ export interface Config {
     servoMount: 'bridge' | 'plate';
     /** servo to knuckles: a one-piece tie rod the horn pin drives, or two links from the horn pin to the arms */
     linkage: 'rod' | 'split';
+    /**
+     * plate servo: standing (spline up), or lying on its side behind the rod (spline forward, the body across
+     * the car to the left or right; the horn swings across in a vertical plane, the one-piece rod only)
+     */
+    servoOrient: 'up' | 'side-left' | 'side-right';
     /** knuckle steering arm, kingpin to tie-rod pin (mm); 0 = auto */
     armLen: number;
   };
@@ -321,6 +326,7 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   c.steering.maxAngle = clamp(c.steering.maxAngle, 10, 60);
   if (c.steering.servoMount !== 'plate') c.steering.servoMount = 'bridge';
   if (c.steering.linkage !== 'split') c.steering.linkage = 'rod';
+  if (c.steering.servoOrient !== 'side-left' && c.steering.servoOrient !== 'side-right') c.steering.servoOrient = 'up';
   c.steering.armLen = typeof c.steering.armLen === 'number' && c.steering.armLen > 0 ? Math.round(clamp(c.steering.armLen, 8, 40) * 2) / 2 : 0;
   c.battery.series = Math.round(clamp(c.battery.series, 1, 6));
   c.battery.parallel = Math.round(clamp(c.battery.parallel, 1, 4));
