@@ -7,7 +7,7 @@
  */
 import type { S3, V3 } from '../cad/csg';
 import { box, cyl, diff, extrude, inter, move, poly, rect, rotate, union, cylX, cylY } from '../cad/csg';
-import { flattedCircle } from '../cad/profiles';
+import { circleHull, flattedCircle } from '../cad/profiles';
 import { Tf, apply, identity, mul, rotZ, translation, type Mat4 } from '../cad/transform';
 import type { BatterySpec, BoardSpec, LinearSpec, MotorSpec, ServoSpec } from '../model/catalog/types';
 import { screwSpec } from '../model/catalog/hardware';
@@ -71,7 +71,15 @@ export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: 
   const w = o.wall;
   const r = m.d / 2;
   const depth = Math.min(m.len * 0.75, 40);
-  const baseL = Math.max(m.d + 16, 30);
+  // coaxial (no axle bearing to carry, the motor screwed to the face): a slim mount — thin cradle walls,
+  // the face plate tapering to a round top over the motor, the base screws on ears beside the cradle (the
+  // motor hangs over the base behind it); with a bearing the plate spans both, the screws behind the cradle
+  const coax = !o.bearingAt;
+  const sideW = coax ? Math.min(w, 2) : w;
+  const cradleW = coax ? m.d + 2 * o.tol + 2 * sideW : m.d + 2 * w;
+  const head = screwSpec(o.screw).headD;
+  const earX = cradleW / 2 + head / 2 + 0.6;
+  const baseL = coax ? 2 * (earX + head / 2 + 1.5) : Math.max(m.d + 16, 30);
   const baseT = Math.min(3, Math.max(2, w * 0.75));
   const plateH = o.axisZ + r + Math.min(4, w + 1);
   // face plate spans the motor and (if any) the axle bearing, not symmetric about the motor
@@ -83,18 +91,24 @@ export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: 
   const pcx = (px0 + px1) / 2;
   const topZ = Math.max(plateH, o.bearingAt ? o.bearingAt[1] + (o.bearingD ?? 10) / 2 + 4 : 0);
   // face plate in XZ (thickness along Y), from y=0 to y=w (gears are on the +Y side)
-  let face: S3 = move(extrude(rect(plateL, topZ, 4), w), pcx, topZ / 2, 0);
+  const sp = screwSpec(m.screw);
+  const topR = Math.max(r + Math.min(4, w + 1), m.holeSpacing / 2 + sp.clearance / 2 + 2, m.holeSpacing2 / 2 + sp.clearance / 2 + 2, (m.bossD + 2 * o.tol + 0.6) / 2 + 2);
+  const faceHalf = Math.max(cradleW / 2 + 2, Math.min(topR, baseL / 2));
+  const shoulder = Math.min(o.axisZ, baseT + 3);
+  let face: S3 = !coax
+    ? move(extrude(rect(plateL, topZ, 4), w), pcx, topZ / 2, 0)
+    : inter(extrude(poly(circleHull([{ x: 0, y: o.axisZ, r: topR }], [[-faceHalf, 0], [faceHalf, 0], [faceHalf, shoulder], [-faceHalf, shoulder]])), w), box(2 * (faceHalf + topR), topZ + topR, w, 'x')); // not below the base
   face = rotate(face, 90, 0, 0); // extrusion axis Z -> -Y ; spans y ∈ [-w, 0]
   face = move(face, 0, w, 0); // y ∈ [0, w]
   const cuts: S3[] = [];
   const axisHole = (d: number) => move(cylY(d / 2, 40, { center: true }), 0, 0, o.axisZ);
   cuts.push(axisHole(m.bossD + 2 * o.tol + 0.6));
   if (m.kind === 'tt' || m.kind === 'n20') cuts.push(axisHole(m.shaftD + 1 + o.tol));
-  const ring = (sp: number, rotDeg: number) => {
-    if (sp <= 0) return;
+  const ring = (spc: number, rotDeg: number) => {
+    if (spc <= 0) return;
     for (const s of [-1, 1]) {
       const a = (rotDeg * Math.PI) / 180;
-      cuts.push(move(cylY((screwSpec(m.screw).clearance + o.tol) / 2, 40, { center: true }), (s * sp * Math.cos(a)) / 2, 0, o.axisZ + (s * sp * Math.sin(a)) / 2));
+      cuts.push(move(cylY((sp.clearance + o.tol) / 2, 40, { center: true }), (s * spc * Math.cos(a)) / 2, 0, o.axisZ + (s * spc * Math.sin(a)) / 2));
     }
   };
   ring(m.holeSpacing, 0);
@@ -104,9 +118,13 @@ export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: 
     cuts.push(move(cylY((o.bearingD + o.tol) / 2, o.bearingB + 0.3), bx, w - o.bearingB - 0.29, bz));
     cuts.push(move(cylY((o.bearingD - 2.5) / 2, 40, { center: true }), bx, 0, bz));
   }
-  // cradle behind the face (motor body is on -Y side): saddle shaped by the can (with flats)
-  const cradleH = o.axisZ;
-  const cradle = move(box(m.d + 2 * w, depth, cradleH, 'x'), 0, -depth, 0);
+  // cradle behind the face (motor body is on -Y side): saddle shaped by the can (with flats), hollow
+  // under it when the motor sits high (two side walls, open at the back and through the base: a tunnel
+  // when printed plate down)
+  const cradle = move(box(cradleW, depth, o.axisZ, 'x'), 0, -depth, 0);
+  const cavW = cradleW - 2 * sideW;
+  const cavTop = o.axisZ - r - o.tol - 1.6 - (m.kind === 'n20' && m.gearbox ? Math.max(0, (m.d - m.gearbox.h) / 2) : 0);
+  const cavity = cavTop > baseT + 2 && cavW > 4 ? [move(box(cavW, depth + 1, cavTop + 1, 'x'), 0, -depth - 1, -1)] : [];
   // the can runs past the cradle over the base flange: cut the whole length
   const canCut = move(rotate(extrude(flattedCircle(m.d + 2 * o.tol, (m.flat || m.d) + 2 * o.tol, true), depth + 10), 90, 0, 0), 0, 1, o.axisZ);
   const canCutTop = move(box(m.d + 2 * o.tol, depth + 10, 100, 'x'), 0, -depth - 9, o.axisZ);
@@ -114,16 +132,19 @@ export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: 
   const gbCut = m.kind === 'n20' && m.gearbox
     ? [move(box((m.flat || m.d) + 2 * o.tol, m.gearbox.len + 1, m.d + 2 * o.tol, 'x'), 0, -m.gearbox.len - 0.5, o.axisZ - m.d / 2 - o.tol)]
     : [];
-  const base = move(box(plateL, depth + w + 8, baseT, 'x'), pcx, -depth - 8, 0);
-  const holes: [number, number][] = [
-    [px0 + 5, -depth - 4],
-    [px1 - 5, -depth - 4],
-  ];
+  // coax: base only under the face and cradle, its ears beside the cradle; else the screws behind it and
+  // strap slots beside it
+  const baseY0 = coax ? -depth : -depth - 8;
+  const base = move(box(plateL, w - baseY0, baseT, 'x'), pcx, baseY0, 0);
+  const holes: [number, number][] = coax
+    ? [[-earX, -depth / 2], [earX, -depth / 2]]
+    : [[px0 + 5, -depth - 4], [px1 - 5, -depth - 4]];
+  const straps = coax ? [] : [move(zipTieSlots(cradleW + 3), 0, -depth / 2, 0)];
   let node = union(face, cradle, base);
-  node = diff(node, canCut, canCutTop, ...gbCut, ...cuts, ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)), move(zipTieSlots(m.d + 2 * w + 3), 0, -depth / 2, 0));
+  node = diff(node, canCut, canCutTop, ...gbCut, ...cavity, ...cuts, ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)), ...straps);
   // printed face plate down: motor and axle loads stay in the plane of the layers,
   // cradle and base rise from the plate without supports
-  return { node: move(rotate(node, -90, 0, 0), 0, 0, w), toMount: Tf.of().move(0, 0, -w).rot(90, 0, 0), baseHoles: holes, baseT, foot: [pcx - plateL / 2, -depth - 8, pcx + plateL / 2, w] };
+  return { node: move(rotate(node, -90, 0, 0), 0, 0, w), toMount: Tf.of().move(0, 0, -w).rot(90, 0, 0), baseHoles: holes, baseT, foot: [pcx - plateL / 2, baseY0, pcx + plateL / 2, w] };
 }
 
 // ------------------------------------------------------------------ servo

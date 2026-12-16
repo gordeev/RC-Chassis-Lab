@@ -622,7 +622,7 @@ function addCoaxDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
   ctx.buy('electronics', 'Мотор', motorSpecLine(c), 1);
   const back = wall + m.len + (m.gearbox?.len ?? 0) + 4;
   const depth = Math.min(m.len * 0.75, 40);
-  const half = Math.max(m.d + 16, 30) / 2;
+  const half = (mm.foot[2] - mm.foot[0]) / 2; // the mount is centred on the motor (no bearing)
   return { x0: o.ax - half - 2, x1: o.ax + half + 2, yNear: Math.abs(o.yFace) - Math.max(back, wall + depth + 8) - 1 };
 }
 

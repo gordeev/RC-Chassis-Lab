@@ -131,3 +131,18 @@ describe('tank adapts to its motor', () => {
     expect(hull.hi[0] - front).toBeLessThan(8);
   }, 60000);
 });
+
+describe('coaxial N20 mount (user link: «why so much plastic»)', () => {
+  it('slim: thin cradle walls, a tapered face, base ears beside the cradle (the motor hangs over the base behind it)', async () => {
+    const r = await runChecks(smallTank());
+    const mesh = r.meshes.get('motor-mount')!;
+    // the user's tank had 3.8 cm³ (a 30 mm face, a solid 18 mm cradle, a base reaching 8 mm behind it), now 2.6
+    expect(mesh.volume).toBeLessThan(3000);
+    const inst = r.asm.instances.filter((i) => i.part === 'motor-mount');
+    const motor = r.asm.instances.filter((i) => i.part === 'motor');
+    expect(inst.length).toBe(2);
+    // the base screws stand beside the cradle, clear of the motor: the screw check passes
+    expect([...r.asm.warnings, ...r.res.warnings].filter((w) => w.key?.startsWith('fix:')).map((w) => w.msg)).toEqual([]);
+    expect(motor.length).toBe(2);
+  }, 60000);
+});
