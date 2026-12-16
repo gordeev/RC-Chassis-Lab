@@ -5,6 +5,8 @@ import { paramLimits, type Limit } from '../model/limits';
 import { BOARD_CATALOG, SECTIONS, getPath, type Field, type Section } from '../model/schema';
 import { fmtNum, h, svgEl } from './dom';
 import { icon } from './icons';
+import { BoardEditor } from './boardEditor';
+import { customBoardId } from '../model/boardSpec';
 import { boardAxes, dimOf, packPose, packTurns, turnBoard, turnPack } from '../model/orient';
 
 export interface PanelHandlers {
@@ -301,28 +303,35 @@ export class ParamPanel {
 
   private boards(f: Extract<Field, { kind: 'boards' }>): HTMLElement {
     const list = h('div', { class: 'board-list' });
-    const add = h('select', { class: 'cat-select', 'aria-label': 'Добавить плату' }, h('option', { value: '' }, '+ Добавить плату…'), ...BOARD_CATALOG.map((b) => h('option', { value: b.id }, `${b.name}, ${b.l}×${b.w} мм`)), h('option', { value: 'custom' }, 'Своя плата (Д×Ш×В)…'));
+    const add = h('select', { class: 'cat-select', 'aria-label': 'Добавить плату' }, h('option', { value: '' }, '+ Добавить плату…'), ...BOARD_CATALOG.map((b) => h('option', { value: b.id }, `${b.name}, ${b.l}×${b.w} мм`)), h('option', { value: 'custom' }, 'Своя плата: размер и отверстия…'));
     let current: BoardSpec[] = [];
-    const customForm = h('div', { class: 'board-custom', hidden: true });
-    const L = h('input', { type: 'number', value: 50, min: 5, max: 200, step: 0.5, 'aria-label': 'Длина' });
-    const W = h('input', { type: 'number', value: 30, min: 5, max: 200, step: 0.5, 'aria-label': 'Ширина' });
-    const H = h('input', { type: 'number', value: 12, min: 1, max: 80, step: 0.5, 'aria-label': 'Высота' });
-    const ok = h('button', { type: 'button', class: 'btn btn-small' }, 'Добавить');
-    customForm.append(L, h('span', {}, '×'), W, h('span', {}, '×'), H, h('span', { class: 'unit' }, 'мм'), ok);
-    ok.addEventListener('click', () => {
-      const n = current.filter((b) => b.id.startsWith('custom')).length + 1;
-      this.h0.boards([...current, { id: `custom-${n}`, name: `Плата ${n}`, role: 'other', l: +L.value, w: +W.value, h: +H.value, holes: [], holeD: 0 }]);
-      customForm.hidden = true;
-    });
+    const editor = new BoardEditor(() => (add.hidden = false));
+    // a hand-made board, or any board edited: saved as a custom one in its place
+    const edit = (i: number) => {
+      const b = current[i];
+      const custom = b.id.startsWith('custom-');
+      add.hidden = true;
+      editor.open(b, (nb) => {
+        add.hidden = false;
+        const out = custom ? nb : { ...nb, id: customBoardId(current), name: nb.name === b.name ? `${b.name} (изм.)` : nb.name };
+        this.h0.boards(current.map((x, k) => (k === i ? out : x)));
+      }, 'Сохранить');
+    };
     add.addEventListener('change', () => {
-      if (add.value === 'custom') customForm.hidden = false;
-      else if (add.value) {
+      if (add.value === 'custom') {
+        const id = customBoardId(current);
+        add.hidden = true;
+        editor.open({ id, name: `Плата ${id.slice(7)}`, role: 'other', l: 50, w: 30, h: 12, holes: [], holeD: 3.2 }, (nb) => {
+          add.hidden = false;
+          this.h0.boards([...current, nb]);
+        });
+      } else if (add.value) {
         const b = BOARD_CATALOG.find((x) => x.id === add.value);
         if (b) this.h0.boards([...current, structuredClone(b)]);
       }
       add.value = '';
     });
-    const row = h('div', { class: 'row' }, list, add, customForm);
+    const row = h('div', { class: 'row' }, list, add, editor.el);
     this.bound.push({
       field: f,
       row,
@@ -332,6 +341,7 @@ export class ParamPanel {
           ...(c.boards.length ? c.boards.map((b, i) => h('div', { class: 'chip' },
             h('span', { class: 'chip-name' }, b.name, b.up ? h('span', { class: 'chip-pose' }, ' · стоя') : ''), h('span', { class: 'chip-dim' }, boardAxes(b).map((d) => dimOf(b, d)).join('×')),
             this.turnButtons(b.name, () => true, (a) => this.h0.boards(c.boards.map((x, k) => (k === i ? turnBoard(x, a) : x)))),
+            h('button', { type: 'button', class: 'chip-x chip-edit', title: b.id.startsWith('custom-') ? 'Изменить размер и отверстия' : 'Изменить размер и отверстия (станет своей платой)', 'aria-label': `Изменить ${b.name}`, onclick: () => edit(i) }, svgEl(icon('edit'))),
             h('button', { type: 'button', class: 'chip-x', 'aria-label': `Убрать ${b.name}`, onclick: () => this.h0.boards(c.boards.filter((_, k) => k !== i)) }, svgEl(icon('close'))))) : [h('p', { class: 'info-line' }, 'Плат нет — площадка не печатается')]),
         );
       },

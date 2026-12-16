@@ -1,5 +1,6 @@
 import { BEARING_KITS, bearing, bearingBore, wheelBearingFor } from './catalog/hardware';
 import type { BatterySpec, BearingSpec, BoardSpec, CustomBearingSize, LinearSpec, MotorSpec, ServoSpec, SpringSpec } from './catalog/types';
+import { normalizeBoard } from './boardSpec';
 
 /**
  * The whole design. JSON-serialisable; persisted in share links and project
@@ -215,14 +216,6 @@ function typedSize(v: unknown, lo: number, hi: number, step: number): number {
 /** Fallback hand-typed hub bearing size (an MR105-sized bore). */
 export const DEFAULT_BEARING_CUSTOM: CustomBearingSize = { d: 5, D: 10, B: 4 };
 
-/**
- * Deck orientation flags: `rot: 90` and a standing `up` ('w' / 'l') survive, anything else (0, 'h', junk)
- * drops the key so a config saved before boards could be turned keeps serializing exactly as before.
- */
-function boardRot(b: BoardSpec): BoardSpec {
-  const { rot, up, ...rest } = b ?? ({} as BoardSpec);
-  return { ...rest, ...(rot === 90 ? { rot: 90 as const } : {}), ...(up === 'w' || up === 'l' ? { up } : {}) };
-}
 
 /** Hand-typed hub bearing: the default when absent/not numbers, then clamped (D clears the bore). */
 function normalizeBearingCustom(v: unknown): CustomBearingSize {
@@ -343,8 +336,8 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
     if (b.width > maxW) b.width = Math.max(30, maxW);
   }
 
-  // boards carry no ranges to clamp; only the deck rotation flag is sanitized
-  c.boards = Array.isArray(c.boards) ? c.boards.map(boardRot) : [];
+  // boards (hand-made ones too, from share links): sizes and holes sane, orientation keys only when turned
+  c.boards = Array.isArray(c.boards) ? c.boards.map(normalizeBoard) : [];
   return c;
 }
 

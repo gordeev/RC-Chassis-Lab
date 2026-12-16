@@ -153,7 +153,7 @@ button { cursor: pointer; }
 
 .row { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center; }
 .row > label:first-child { color: var(--ink-2); font-size: 13px; display: flex; align-items: center; gap: 6px; }
-.row > input[type='range'], .row > .seg, .row > .cat-select, .row > .cat-desc, .row > .board-list, .row > .board-custom { grid-column: 1 / -1; }
+.row > input[type='range'], .row > .seg, .row > .cat-select, .row > .cat-desc, .row > .board-list, .row > .board-editor { grid-column: 1 / -1; }
 .row-inline select { min-width: 120px; }
 .hint {
   display: inline-grid;
@@ -279,8 +279,23 @@ input[type='color'] { width: 44px; height: 28px; padding: 2px; border: 1px solid
 .turn-btn:disabled { opacity: 0.35; cursor: default; }
 .turn-btn .ico { width: 12px; height: 12px; }
 .turn-wrap { display: inline-flex; align-items: center; gap: 8px; }
-.board-custom { display: flex; align-items: center; gap: 6px; }
-.board-custom input { width: 56px; padding: 4px 6px; background: var(--mat-deep); border: 1px solid var(--line-soft); border-radius: var(--r-s); font-family: var(--f-tech); }
+.chip-edit:hover { color: var(--mark); }
+.board-editor { display: flex; flex-direction: column; gap: 8px; padding: 10px; background: var(--mat-deep); border: 1px solid var(--line-soft); border-radius: var(--r-m); }
+.board-editor input, .board-editor select { padding: 4px 6px; background: var(--mat); border: 1px solid var(--line-soft); border-radius: var(--r-s); }
+.be-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.be-name { flex: 1; min-width: 120px; }
+.be-num { width: 58px; font-family: var(--f-tech); }
+.be-k { color: var(--ink-3); font-size: 12px; }
+.be-draw { width: 100%; max-height: 220px; background: var(--mat); border-radius: var(--r-s); cursor: crosshair; }
+.be-pcb { fill: #1f6b4e; stroke: #3fa57c; stroke-width: 0.4; }
+.be-grid { stroke: #2b7d5c; stroke-width: 0.15; }
+.be-pad { fill: #c9a94b; pointer-events: none; }
+.be-hole { fill: var(--mat-deep); stroke: #e8d27a; stroke-width: 0.25; cursor: pointer; }
+.be-hole:hover { stroke: var(--err); stroke-width: 0.5; }
+.be-hint { margin: 0; color: var(--ink-3); font-size: 12px; }
+.be-holes { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.be-hole-row { display: inline-flex; align-items: center; gap: 3px; }
+.be-actions { justify-content: flex-end; }
 
 /* ------------------------------------------------------------------ viewport */
 .stage { container-type: inline-size; position: relative; min-width: 0; min-height: 0; overflow: hidden; background: radial-gradient(120% 90% at 50% 35%, #1d4639 0%, var(--mat) 55%, #11302a 100%); }
