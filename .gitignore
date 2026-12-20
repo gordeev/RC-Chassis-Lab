@@ -5,3 +5,11 @@ dist/
 .agent-context/
 .DS_Store
 *.log
+# local secrets and machine-only config: never commit
+.env
+.env.*
+*.local
+.claude/settings.local.json
+# scratch and verify output
+zzprobe/
+verify-logs/
