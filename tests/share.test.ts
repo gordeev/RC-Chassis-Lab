@@ -41,6 +41,7 @@ function makeBaseConfig(): Config {
       gearWidth: 0,
       bevelModule: 0,
       bevelFace: 0,
+      knuckleJoint: 'double',
     },
     steering: { kind: 'servo', maxAngle: 35, ackermann: true, servoMount: 'bridge', linkage: 'rod', servoOrient: 'up', armLen: 0 },
     suspension: {

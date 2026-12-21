@@ -154,6 +154,14 @@ export const SECTIONS: Section[] = [
     fields: [
       { kind: 'segmented', path: 'drive.layout', label: 'Привод', show: solidAxle, options: [{ value: 'rwd', label: 'Задний' }, { value: 'fwd', label: 'Передний' }, { value: 'awd', label: '4×4' }] },
       { kind: 'segmented', path: 'drive.axle', label: 'Мост', show: solidAxle, options: [{ value: 'spool', label: 'Блокировка' }, { value: 'diff', label: 'Дифференциал' }] },
+      {
+        kind: 'segmented',
+        path: 'drive.knuckleJoint',
+        label: 'Шарнир в кулаке',
+        options: [{ value: 'single', label: 'Кардан' }, { value: 'double', label: 'Сдвоенный' }],
+        hint: 'Одна крестовина на упоре руля крутит колесо рывками (дважды за оборот). Сдвоенный кардан — две крестовины по бокам шкворня, почти ШРУС; кулак и C-хаб крупнее',
+        show: (c) => solidAxle(c) && (c.drive.layout === 'awd' || c.drive.layout === 'fwd') && c.make.driveshafts === 'print',
+      },
       { kind: 'info', text: (c) => c.drive.transfer === 'shaft' ? 'Мотор в раздатке на раме, момент на мосты через карданы.' : c.type === 'buggy' ? 'Прямой привод: шестерня мотора на ведомой шестерне сплошной оси.' : 'Независимые моторы бортов, поворот разностью скоростей.' },
       { kind: 'number', path: 'drive.motorsPerSide', label: 'Моторов на борт', min: 1, max: 2, step: 1, show: (c) => c.type === 'skid' },
       { kind: 'number', path: 'drive.mountWall', label: 'Стенка моторамы', unit: 'мм', min: 0, max: 8, step: 0.2, hint: '0 — авто (по подшипнику в стенке). Для микро-машинок 2–3 мм', show: (c) => (c.type === 'skid' || c.type === 'buggy' || c.type === 'tank') && c.motor.kind !== 'tt' },

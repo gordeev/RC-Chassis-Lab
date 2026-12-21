@@ -13,7 +13,7 @@ import { alignZ } from '../parts/steering';
 import { LOCK_NUT_EXTRA } from './ctx';
 import { solveSteer } from './linkage';
 import { partParams } from './params';
-import type { Assembly, Explain, Warning } from './types';
+import type { Assembly, Explain, SteerGroup, Warning } from './types';
 
 type V3 = [number, number, number];
 
@@ -124,6 +124,18 @@ export function wheelAngle(deg: number, side: 1 | -1, kp: number, o: { wheelbase
 }
 
 /**
+ * Pose of a knuckle's drive joint (`SteerGroup.joint`) when its wheel turns `deg`: half the turn about
+ * the kingpin, its middle moved to halfway between the bend pins (one fixed on the axle shaft, one
+ * turning with the stub, each `s` from the kingpin).
+ */
+function jointPose(g: SteerGroup, deg: number): Mat4 {
+  const out: V3 = [0, g.pivot[1] >= 0 ? 1 : -1, 0];
+  const r = apply(rotationAbout([0, 0, 0], g.axis, deg), out);
+  const s = g.joint?.s ?? 0;
+  return mul(translation((s / 2) * (r[0] - out[0]), (s / 2) * (r[1] - out[1]), (s / 2) * (r[2] - out[2])), rotationAbout(g.pivot, g.axis, deg / 2));
+}
+
+/**
  * Steering preview pose: the extra transform of every instance that moves when the inner wheel locks
  * `deg` (+ = left). Knuckles, stubs and wheels turn about their kingpins. With the linkage recorded
  * (`asm.kin`) the outer wheel, rod, links, horn and slider take their solved positions; past the point
@@ -136,16 +148,11 @@ export function steerPose(asm: Assembly, deg: number, o: { wheelbase: number; ac
     if (st.ok) {
       const out = new Map<number, Mat4>(st.poses);
       for (const g of asm.steer) {
-        const rot = rotationAbout(g.pivot, g.axis, g.pivot[1] >= 0 ? st.left : st.right);
+        const a = g.pivot[1] >= 0 ? st.left : st.right;
+        const rot = rotationAbout(g.pivot, g.axis, a);
         for (const k of g.members) out.set(k, rot);
+        if (g.joint) for (const k of g.joint.members) out.set(k, jointPose(g, a));
       }
-      // linkage the solver does not drive (drive-joint blocks at the kingpins) turns half its wheel's angle
-      const linkage = new Set(asm.linkage);
-      asm.instances.forEach((inst, k) => {
-        if (!linkage.has(inst.part) || out.has(k) || !asm.steer.length) return;
-        const g = asm.steer.reduce((a, b) => (Math.hypot(b.pivot[0] - inst.m[12], b.pivot[1] - inst.m[13]) < Math.hypot(a.pivot[0] - inst.m[12], a.pivot[1] - inst.m[13]) ? b : a));
-        out.set(k, rotationAbout(g.pivot, g.axis, (g.pivot[1] >= 0 ? st.left : st.right) / 2));
-      });
       return out;
     }
   }
@@ -153,8 +160,10 @@ export function steerPose(asm: Assembly, deg: number, o: { wheelbase: number; ac
   const disp: V3[] = [];
   for (const g of asm.steer) {
     const side = g.pivot[1] >= 0 ? 1 : -1;
-    const rot = rotationAbout(g.pivot, g.axis, wheelAngle(deg, side, Math.abs(g.pivot[1]), o));
+    const a = wheelAngle(deg, side, Math.abs(g.pivot[1]), o);
+    const rot = rotationAbout(g.pivot, g.axis, a);
     for (const k of g.members) out.set(k, rot);
+    if (g.joint) for (const k of g.joint.members) out.set(k, jointPose(g, a));
     if (g.tip) {
       const p = apply(rot, g.tip);
       disp.push([p[0] - g.tip[0], p[1] - g.tip[1], p[2] - g.tip[2]]);
@@ -163,7 +172,9 @@ export function steerPose(asm: Assembly, deg: number, o: { wheelbase: number; ac
   if (disp.length) {
     const d = [0, 1, 2].map((i) => disp.reduce((s, v) => s + v[i], 0) / disp.length);
     const tr = translation(d[0], d[1], d[2]);
-    const linkage = new Set(asm.linkage);
+    // drive-joint parts stay out of it (the centre driveshafts' blocks are the knuckles' part too)
+    const jointParts = new Set(asm.steer.flatMap((g) => g.joint?.members ?? []).map((k) => asm.instances[k].part));
+    const linkage = new Set(asm.linkage.filter((p) => !jointParts.has(p)));
     asm.instances.forEach((inst, k) => {
       if (linkage.has(inst.part) && !out.has(k)) out.set(k, tr);
     });

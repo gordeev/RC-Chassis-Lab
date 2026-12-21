@@ -45,9 +45,10 @@ export function knuckleStubStart(o: { axleD: number; tol: number; kingpinM: numb
  * already in `arm`). The stub bore never crosses the kingpin: a plain knuckle
  * has a blind bore that starts past the kingpin hole; with `jointR` the body
  * is a C open to the axle, with a chamber for the drive joint between the
- * upper and lower kingpin bosses (split kingpins, one screw from each side).
+ * upper and lower kingpin bosses (split kingpins, one screw from each side). `jointH`: the chamber's
+ * half height when the joint reaches farther about the kingpin than it is thick (double cardan).
  */
-export function knuckle(g: KnuckleGeom, o: { axleD: number; tol: number; kingpinM: number; jointR?: number; journal?: { r: number; len: number } }): S3 {
+export function knuckle(g: KnuckleGeom, o: { axleD: number; tol: number; kingpinM: number; jointR?: number; jointH?: number; journal?: { r: number; len: number } }): S3 {
   const r = knuckleRadius(o.axleD, o.jointR);
   const h = g.gap - 0.6;
   const body = cyl(r, h, { center: true });
@@ -70,8 +71,9 @@ export function knuckle(g: KnuckleGeom, o: { axleD: number; tol: number; kingpin
   const cuts: S3[] = [holeZ(screwSpec(o.kingpinM).clearance + o.tol, 100), move(screwTap(3, 40), ax, ay, 0)];
   if (o.jointR) {
     const jr = o.jointR + 0.8;
+    const jh = (o.jointH ?? o.jointR) + 0.8;
     // chamber for the joint, the inboard half open for the inner shaft to swing in
-    cuts.push(cyl(jr, 2 * jr, { center: true }), move(box(2 * r + 2, r + 1, 2 * jr, true), 0, -(r + 1) / 2, 0));
+    cuts.push(cyl(jr, 2 * jh, { center: true }), move(box(2 * r + 2, r + 1, 2 * jh, true), 0, -(r + 1) / 2, 0));
     cuts.push(cylY(o.axleD / 2 + o.tol / 2 + 0.3, 200));
     // teardrop bore: its roof in print (vehicle -Z when printed upside down) rises at 45° instead of bridging
     if (o.journal) {

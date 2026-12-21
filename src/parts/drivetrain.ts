@@ -494,6 +494,40 @@ export function ujBlock(u: UJoint): S3 {
 }
 
 /**
+ * Double cardan's centre yoke, z along the shaft: two side plates (normal Y) with a pin hole near each
+ * end, the pins parallel (in phase) and `2h` apart, joined by a 2 mm bridge in the middle. A double
+ * cardan in a knuckle has its bend pins on two shafts that meet at the kingpin, so steering pulls them
+ * together by 2s·(1 − cos(lock/2)) (s: kingpin to a bend pin). Each hole is a slot that long toward the
+ * middle, so either end can take all of it (the pins sit at the outer ends when straight). Printed
+ * standing on the plate ends; the bridge spans the gap. `reach`: the farthest point of the yoke from
+ * its middle (plate corner); `s` = h + off.
+ */
+export function ujCentreYoke(u: UJoint, tol: number, maxLock: number): { node: S3; h: number; s: number; plunge: number; len: number; reach: number } {
+  // s = e + 1 + off + plunge and plunge = k·s + 0.2
+  const k = 2 * (1 - Math.cos((maxLock * Math.PI) / 360));
+  const plunge = (k * (u.e + 1 + u.off) + 0.2) / (1 - k);
+  const h = u.e + plunge + 1;
+  const len = 2 * h + u.earW;
+  const z0 = u.earW / 2;
+  const plate = (y0: number) => move(box(u.earW, u.earT, len, 'x'), 0, y0, 0);
+  const slot = (zPin: number, dir: 1 | -1) => {
+    const r = (u.pin + tol) / 2;
+    const zIn = zPin + dir * plunge;
+    return union(
+      move(cylY(r, u.gap + 2 * u.earT + 2, { center: true }), 0, 0, zPin),
+      move(cylY(r, u.gap + 2 * u.earT + 2, { center: true }), 0, 0, zIn),
+      move(box(2 * r, u.gap + 2 * u.earT + 2, plunge, true), 0, 0, (zPin + zIn) / 2),
+    );
+  };
+  const node = diff(
+    union(plate(u.gap / 2), plate(-u.gap / 2 - u.earT), move(box(u.earW, u.gap + 0.2, 2, true), 0, 0, z0 + h)),
+    slot(z0, 1),
+    slot(z0 + 2 * h, -1),
+  );
+  return { node, h, s: h + u.off, plunge, len, reach: Math.hypot(h + u.earW / 2, u.gap / 2 + u.earT) };
+}
+
+/**
  * Telescopic middle shaft: a tube with a hex bore open at the bottom and a hex
  * rod, each ending in a 45° cone and a yoke at the top. Printed standing as
  * modelled. `tubePinZ` / `rodPinZ`: pin height above the part's bottom.

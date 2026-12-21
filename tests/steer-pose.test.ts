@@ -30,10 +30,15 @@ describe('steering preview pose', () => {
           expect(Math.hypot(p[0] - g.pivot[0], p[1] - g.pivot[1], p[2] - g.pivot[2])).toBeLessThan(1e-6);
         }
       }
-      const linkage = asm.instances.map((inst, k) => [inst, k] as const).filter(([inst]) => asm.linkage.includes(inst.part));
+      // the centre driveshafts' blocks are the knuckle joints' part too, but they stay put
+      const centre = (m: number[]) => Math.abs(m[13]) < 5;
+      const linkage = asm.instances.map((inst, k) => [inst, k] as const).filter(([inst]) => asm.linkage.includes(inst.part) && !(inst.part === 'uj-block' && centre(inst.m)));
       expect(linkage.length).toBeGreaterThan(0);
       // a left turn pulls the tie rod sideways: every linkage part moves
       for (const [, k] of linkage) expect(Math.hypot(pose.get(k)![12], pose.get(k)![13])).toBeGreaterThan(0.5);
+      asm.instances.forEach((inst, k) => {
+        if (inst.part === 'uj-block' && centre(inst.m)) expect(pose.has(k)).toBe(false);
+      });
     });
   }
 

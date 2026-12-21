@@ -74,6 +74,11 @@ export interface Config {
     bevelModule: number;
     /** bought bevel pair: tooth face width, mm; 0 = automatic (bevel module * 6) */
     bevelFace: number;
+    /**
+     * printed joint in a driven steered axle's knuckles: one cross on the kingpin, or a double cardan
+     * (two crosses either side of it, the centre yoke on it): near constant velocity, bigger knuckle
+     */
+    knuckleJoint: 'single' | 'double';
   };
 
   steering: {
@@ -293,6 +298,7 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   d.gearWidth = typedSize(d.gearWidth, 2, 20, 0.5);
   d.bevelModule = typedSize(d.bevelModule, 0.3, 3, 0.05);
   d.bevelFace = typedSize(d.bevelFace, 2, 20, 0.5);
+  if (d.knuckleJoint !== 'double') d.knuckleJoint = 'single';
   // axle diameters are typed (steel rod or a 1.7 / 2 mm bicycle spoke): a tenth is the resolution,
   // junk is the 4 mm default; bearings, collars and stop rings follow the value
   const typedAxleD = isObj(raw) && isObj(raw.drive) ? raw.drive.axleD : undefined;

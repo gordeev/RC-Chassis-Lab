@@ -84,6 +84,12 @@ export interface SteerGroup {
   wheelAt: { x: number; side: 1 | -1 };
   /** where the tie rod / link joins the knuckle arm: the steering linkage follows it in the steer preview */
   tip?: [number, number, number];
+  /**
+   * printed drive joint in the knuckle: the instances between the axle shaft's yoke and the stub's
+   * (block; a double cardan's blocks and centre yoke) and `s`, kingpin to the bend pin on either shaft.
+   * They turn half the wheel's angle, centred between the bend pins.
+   */
+  joint?: { members: number[]; s: number };
 }
 
 /**
