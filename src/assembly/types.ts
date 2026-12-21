@@ -105,6 +105,8 @@ export interface Fixing {
   what: string;
   nut?: boolean;
   csk?: boolean;
+  /** the screw's own mock-ups (the screw, its nut), where the preview shows them: not in its way */
+  drawn?: string[];
 }
 
 export interface Assembly {

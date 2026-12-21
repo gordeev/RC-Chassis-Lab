@@ -9,6 +9,18 @@ const tank = (patch: object = {}): Config => normalizeConfig(patch, presetConfig
 const bom = (c: Config, name: string) => buildAssembly(c).bom.filter((b) => b.name === name);
 const msgs = (c: Config) => buildAssembly(c).warnings.map((w) => `${w.level}: ${w.msg}`);
 
+const worldBox = (mesh: { positions: ArrayLike<number> }, m: ArrayLike<number>) => {
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  const p = mesh.positions;
+  for (let v = 0; v < p.length; v += 3) for (const a of [0, 1, 2]) {
+    const q = m[a] * p[v] + m[4 + a] * p[v + 1] + m[8 + a] * p[v + 2] + m[12 + a];
+    min[a] = Math.min(min[a], q);
+    max[a] = Math.max(max[a], q);
+  }
+  return { min, max };
+};
+
 // User (via a side session): «какой смысл у катков без натяжителей? может сделать галочку "натяжители"?
 // обычная пружина, указываем её размеры: длина спокойного состояния, диаметр и толщина проволоки»
 describe('idler tensioner', () => {
@@ -68,6 +80,27 @@ describe('idler tensioner', () => {
     expect(info.level).toBe('info');
     expect(info.msg).toMatch(/жёсткость ≈0,\d+ Н\/мм/);
     expect(r.asm.warnings.filter((w) => w.level === 'error')).toHaveLength(0);
+  });
+
+  it('the adjuster is the spring\'s axis: drawn from the slider\'s front through the whole coil into the stop\'s nut', async () => {
+    for (const spring of [{}, { L0: 30 }, { D: 7, d: 0.7 }, { L0: 12, d: 0.4 }]) {
+      const r = await runChecks(tank({ tracks: { tensioner: true, spring } }));
+      expect(r.res.clashes, report(r.asm, r.res)).toHaveLength(0);
+      expect(r.res.warnings.filter((w) => w.key?.startsWith('fix:')).map((w) => w.msg)).toEqual([]);
+      const box = (id: string) => r.asm.instances.filter((i) => i.part === id).map((i) => worldBox(r.meshes.get(id)!, i.m));
+      const [screws, springs, nuts, stops] = ['tension-screw', 'tension-spring', 'tension-nut', 'tension-stop'].map(box);
+      expect(screws).toHaveLength(2);
+      expect(nuts).toHaveLength(2);
+      screws.forEach((sc, k) => {
+        // on the coil's axis, past both of its ends
+        for (const a of [1, 2]) expect((sc.min[a] + sc.max[a]) / 2).toBeCloseTo((springs[k].min[a] + springs[k].max[a]) / 2, 0);
+        expect(sc.max[0]).toBeGreaterThan(springs[k].max[0] + 3);
+        // its tip through the whole nut, which sits inside the stop
+        expect(sc.min[0]).toBeLessThan(nuts[k].min[0]);
+        expect(nuts[k].min[0]).toBeGreaterThan(stops[k].min[0]);
+        expect(nuts[k].max[0]).toBeLessThan(stops[k].max[0]);
+      });
+    }
   });
 
   it('small tanks too: room for the side plate screws, no clashes', async () => {

@@ -9,6 +9,11 @@ import type { Assembly, BomItem, Dimension, Explain, Fixing, Instance, PartDef, 
 /** A DIN 985 lock nut is this much taller than a plain one (DIN 934). */
 export const LOCK_NUT_EXTRA = 1.6;
 
+/** The stock length of a socket cap screw (DIN 912) at least `len` long. */
+export function stockScrew(len: number): number {
+  return [4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 25, 30, 35, 40, 45, 50, 60].find((s) => s >= len - 0.5) ?? Math.ceil(len / 5) * 5;
+}
+
 /** Mutable collector used while building one assembly. */
 export class Ctx {
   readonly parts = new Map<string, PartDef>();
@@ -44,8 +49,8 @@ export class Ctx {
   }
 
   /** Record a screw: tip `a`, head seat `b` (see `Fixing`). */
-  fix(a: V3, b: V3, m: number, what: string, o: { nut?: boolean; csk?: boolean } = {}): void {
-    this.fixings.push({ a: [a[0], a[1], a[2]], b: [b[0], b[1], b[2]], m, what, ...(o.nut ? { nut: true } : {}), ...(o.csk ? { csk: true } : {}) });
+  fix(a: V3, b: V3, m: number, what: string, o: { nut?: boolean; csk?: boolean; drawn?: string[] } = {}): void {
+    this.fixings.push({ a: [a[0], a[1], a[2]], b: [b[0], b[1], b[2]], m, what, ...(o.nut ? { nut: true } : {}), ...(o.csk ? { csk: true } : {}), ...(o.drawn ? { drawn: o.drawn } : {}) });
   }
 
   /**
@@ -104,9 +109,7 @@ export class Ctx {
 
   /** Socket cap screw, length rounded up to a stock length. */
   screw(m: number, len: number, qty: number, note?: string): void {
-    const stock = [4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 25, 30, 35, 40, 45, 50, 60];
-    const l = stock.find((s) => s >= len - 0.5) ?? Math.ceil(len / 5) * 5;
-    this.buy('hardware', 'Винт DIN 912 (шестигранник)', `M${m}×${l}`, qty, undefined, note);
+    this.buy('hardware', 'Винт DIN 912 (шестигранник)', `M${m}×${stockScrew(len)}`, qty, undefined, note);
   }
 
   nut(m: number, qty: number, lock = true): void {

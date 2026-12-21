@@ -9,13 +9,13 @@ import { gearCenterDistance, gearOuterR } from '../cad/profiles';
 import { Tf } from '../cad/transform';
 import { bearingLabel, screwSpec } from '../model/catalog/hardware';
 import { axleBearing, gearSizes, trackOf, wheelsOf, type Config } from '../model/config';
-import { Ctx, LOCK_NUT_EXTRA } from './ctx';
+import { Ctx, LOCK_NUT_EXTRA, stockScrew } from './ctx';
 import type { Assembly, Finish, PartDef } from './types';
 import { linkageFrontX, sweepSteer, type SteerKin } from './linkage';
 import { bumper, chassisPlate, crossMember, frameRail, type BumperLugs, type Keepout, type MountHole } from '../parts/chassis';
 import { KEY, buttSplit, cutPlan, dovetailSpan, dovetailSplit, maxPieceLen, railSplice, spliceScrews } from '../parts/split';
 import {
-  batteryHolder, batteryMock, boardMock, boardScrewM, boardStand, collarMock, collarSize, deckPost, electronicsDeck, hornMock, hornSweepHalfW, linearCradle, linearMid, linearMock, linearSliderMock, linearTravel, motorMock, motorMount, motorOutput, packBoards, packLayout, servoCradleSide, servoMock, servoBridge, servoMount, servoShelf, earHoles,
+  batteryHolder, batteryMock, boardMock, boardScrewM, boardStand, collarMock, collarSize, deckPost, electronicsDeck, hornMock, hornSweepHalfW, linearCradle, linearMid, linearMock, linearSliderMock, linearTravel, motorMock, motorMount, motorOutput, nutMock, packBoards, packLayout, screwMock, servoCradleSide, servoMock, servoBridge, servoMount, servoShelf, earHoles,
 } from '../parts/components';
 import { axleHousing, axleHousingGeom, bearingBlock, bevelGear, cHubGeom, cHubPlate, cHubPlatePlaces, driveshaft, jointMock, jointRadius, pinionAt, rodMock, splitHalves, spurGear, sumpHalfLen, transmissionCase, transmissionLayout, transmissionSump, ujBlock, ujCentreYoke, ujHeadLen, ujMiddle, ujShaftYoke, uJoint } from '../parts/drivetrain';
 import { alignX, alignZ, FRONT_BEAM_W, frontBeam, hornExtension, knuckle, knuckleArm, knucklePrint, knuckleRadius, knuckleReach, knuckleStubStart, link, rodEndMock } from '../parts/steering';
@@ -2567,6 +2567,13 @@ function buildTank(ctx: Ctx): void {
     ];
     // the spring seats 1 mm deep in both faces
     const springId = buyPart(ctx, 'tension-spring', `Пружина натяжителя Ø${nm(ts.D)}×${nm(ts.L0)}`, 'drive', coilMock(Lw + 1.8, ts.D, ts.d), 'alu');
+    // the adjuster is the spring's guide too: it runs through the whole coil, so the spring cannot jump out.
+    // Drawn at its stock length: the clash check sees the tail behind the stop's nut
+    const xHead = frontX + TN.Lt / 2 - 1.2;
+    const xNut = xs - TN.wallT / 2 - screwSpec(3).nutH / 2;
+    const adjLen = stockScrew(xHead - xNut + 1);
+    const adjId = buyPart(ctx, 'tension-screw', `Винт натяжителя M3×${adjLen}`, 'drive', screwMock(3, adjLen), 'steel');
+    const adjNutId = buyPart(ctx, 'tension-nut', 'Гайка натяжителя M3', 'drive', nutMock(3), 'steel');
     // what the hull's lips keep off: the stop, the slider over its travel (and its screw head), the spring
     // only if a lip would reach up to it
     const zones: [number, number][] = [[xs - stop.baseL, xs], [frontX - TN.Lt / 2 - TN.back - 1, frontX + TN.Lt / 2 + TN.fwd + 4]];
@@ -2578,11 +2585,14 @@ function buildTank(ctx: Ctx): void {
       const toVeh = (sy > 0 ? T().move(0, 0, -sl.depth).rot(-90, 0, 0) : T().move(0, 0, -sl.depth).rot(90, 0, 0)).move(frontX, sy * (W / 2), hc);
       ctx.place(slIds[sy > 0 ? 1 : 0], toVeh, [0, -sy * 0.6, 0.6]);
       ctx.place(springId, T().rot(0, 90, 0).move(xs - 0.9, ySp, zSp), [0, 0, 1]);
-      ctx.fix([xs - TN.wallT - 1.5, ySp, zSp], [frontX + TN.Lt / 2 - 1.2, ySp, zSp], 3, 'натяжитель: регулировочный винт');
+      ctx.place(adjId, T().rot(0, 90, 0).move(xHead - adjLen, ySp, zSp), [0.6, 0, 1]);
+      ctx.place(adjNutId, T().rot(0, 90, 0).move(xNut, ySp, zSp), [0, 0, 1.4]);
+      ctx.fix([xHead - adjLen, ySp, zSp], [xHead, ySp, zSp], 3, 'натяжитель: регулировочный винт', { drawn: [adjId, adjNutId] });
       for (const [a, b] of zones) s.keepouts.push({ x: (a + b) / 2, y: ySp, w: b - a, h: tcd });
     }
     ctx.allow(springId, stopId, ...slIds);
-    ctx.screw(3, Math.ceil(TN.Lt + Lw + TN.wallT + 3), 2, 'натяжитель: регулировочный (через ползун и пружину в гайку упора)');
+    ctx.allow(adjId, adjNutId); // thread
+    ctx.screw(3, adjLen, 2, 'натяжитель: регулировочный (через ползун и пружину в гайку упора)');
     ctx.nut(3, 2, false); // trapped in the stop's slot: a plain nut, a locknut is too tall
     ctx.buy('hardware', 'Пружина сжатия', `Ø${nm(ts.D)}×${nm(ts.L0)} мм, проволока ${nm(ts.d, 2)} мм${ts.n > 0 ? `, ${nm(ts.n)} витк.` : ''}`, 2);
   }

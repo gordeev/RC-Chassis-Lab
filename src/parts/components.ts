@@ -722,3 +722,15 @@ export function collarMock(d: number): S3 {
   // holeZ is centred on z=0, so the bore has to be twice as tall as the ring to go through it
   return diff(cyl(od / 2, w), holeZ(d + 0.1, 2 * w + 2), move(cylX(screwM / 2, od + 2, { center: true }), 0, 0, w / 2));
 }
+
+/** Socket cap screw (DIN 912) along Z: the shank from its tip at z = 0 to `len`, the head beyond it, its hex socket open. */
+export function screwMock(m: number, len: number): S3 {
+  const sp = screwSpec(m);
+  return union(cyl(m / 2, len), move(diff(cyl(sp.headD / 2, sp.headH), move(cyl(m * 0.48, sp.headH, { seg: 6 }), 0, 0, sp.headH * 0.45)), 0, 0, len));
+}
+
+/** Plain hex nut (DIN 934): base at z = 0, axis Z, its flats across Y. */
+export function nutMock(m: number): S3 {
+  const sp = screwSpec(m);
+  return diff(cyl(sp.nutAF / Math.sqrt(3), sp.nutH, { seg: 6 }), move(cyl(m / 2 + 0.05, sp.nutH + 2), 0, 0, -1));
+}

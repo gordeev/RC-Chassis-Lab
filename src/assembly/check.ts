@@ -420,7 +420,7 @@ export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: n
         const node = cyl(r, l, { seg: 12 });
         const box: Box = { min: [0, 1, 2].map((i) => Math.min(p0[i], p1[i]) - r) as V3, max: [0, 1, 2].map((i) => Math.max(p0[i], p1[i]) + r) as V3 };
         asm.instances.forEach((inst, k) => {
-          if (!boxes[k] || !overlaps(box, boxes[k]!, 0)) return;
+          if (!boxes[k] || !overlaps(box, boxes[k]!, 0) || f.drawn?.includes(inst.part)) return;
           const key = `fix:${f.what}:${kind}:${problemId(inst.part)}`;
           if (found.has(key)) return;
           if (ops.probe!(node, tf.m, inst.part, inst.m) <= tolV) return;
