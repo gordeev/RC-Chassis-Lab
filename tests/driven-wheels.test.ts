@@ -36,10 +36,12 @@ describe('driven wheels are locked to their axle', () => {
     const asm = buildAssembly(c);
     expect(hexXs(asm).sort()).toEqual([-1, -1]);
     expect(asm.bom.some((b) => b.name === 'Штифт стальной' && b.spec.startsWith('Ø1.8'))).toBe(false);
+    // a 12 mm hex would leave no room for the spokes of so small a rim
+    expect(asm.parts.find((p) => p.id.startsWith('hex-hub'))!.name).toContain('7 мм');
     // the D bore keeps the flat: more plastic left than around a round hole of the same Ø
     const ev = new ManifoldEvaluator(await loadManifold());
     const dHub = ev.toMesh(asm.parts.find((p) => p.id.startsWith('hex-hub'))!.node).volume;
-    const roundHub = ev.toMesh(diff(hexHub({ ...c, drive: { ...c.drive, axleD: 0.1 } }), move(holeZ(c.drive.axleD + c.print.tol), 0, 0, 0))).volume;
+    const roundHub = ev.toMesh(diff(hexHub({ ...c, wheels: { ...c.wheels, hub: 'hex7' }, drive: { ...c.drive, axleD: 0.1 } }), move(holeZ(c.drive.axleD + c.print.tol), 0, 0, 0))).volume;
     expect(dHub).toBeGreaterThan(roundHub + 0.5);
   });
 });

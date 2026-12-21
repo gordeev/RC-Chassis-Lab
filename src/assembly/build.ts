@@ -28,7 +28,7 @@ import { SHOCK_NECK, WISH_IN_Y, WISH_MIN_ARM, WISH_PIN_BASE, WISH_PIN_IN, WISH_P
 import { AUGER_FOOT, AUGER_MOTOR_WALL, auger, augerBeam, augerBeamR, augerMinD, augerMinL, augerMirror, augerSnout, type AugerDrive } from '../parts/auger';
 import { countersink, holeZ, screwTap } from '../parts/common';
 import { MICRO_BRACKET_T, MICRO_COVER_SCREW, MICRO_COVER_T, MICRO_FLOOR_T, MICRO_FORK, MICRO_LINK_GAP, MICRO_LINK_T, MICRO_TAB_T, MICRO_TAB_Z, MICRO_TIE_W, TAB_OVER_HORN, microBeam, microBracketScrews, microCover, microCoverScrews, microEarM, microFloor, microLayout, microLinkBracket, microSidePlate, type MicroPlateHole } from '../parts/microaxle';
-import { beadlockRing, collarSeatDepth, hexHub, hubFlat, hubNeed, hubPinned, rim, rimPrint, tire, wheelBearing, wheelGeom, type ShaftBore } from '../parts/wheels';
+import { beadlockRing, collarSeatDepth, hexHub, hubFlat, hubNeed, hubPinned, rim, rimOpen, rimPrint, tire, wheelBearing, wheelGeom, type ShaftBore } from '../parts/wheels';
 
 type V3 = [number, number, number];
 const T = () => Tf.of();
@@ -104,7 +104,7 @@ function builtWheels(c: Config, rear: boolean, driven: boolean): Config {
   const w = wheelsOf(c, rear);
   if (!driven || w.wheels.hub !== 'bearing') return w;
   const hex12: Config = { ...w, wheels: { ...w.wheels, hub: 'hex12' } };
-  return hubNeed(hex12) <= wheelGeom(hex12).Rr - 4 ? hex12 : { ...w, wheels: { ...w.wheels, hub: 'hex7' } };
+  return hubNeed(hex12) <= wheelGeom(hex12).Rr - 4 && rimOpen(hex12) ? hex12 : { ...w, wheels: { ...w.wheels, hub: 'hex7' } };
 }
 
 function addWheels(ctx: Ctx, xs: number[], opts: { dBore?: ShaftBore; free?: boolean; boss?: number; driven?: { front: boolean; rear: boolean } } = {}): void {
@@ -151,23 +151,22 @@ function addWheelSet(ctx: Ctx, base: Config, xs: number[], opts: { dBore?: Shaft
   });
   const tyre = tire(c);
   const tyreId = c.make.tires === 'print'
-    ? printPart(ctx, 'tyre' + sfx, 'Шина (TPU)' + sideTag, 'wheels', tyre, { finish: 'tpu', material: 'TPU', note: 'TPU 95A, лёжа на внутренней стороне; поддержки не нужны (все выступы под 45°). 2 периметра, gyroid 15–20 %' })
+    ? printPart(ctx, 'tyre' + sfx, 'Шина (TPU)' + sideTag, 'wheels', tyre, { finish: 'tpu', material: 'TPU', note: 'TPU 95A, лёжа на внутренней стороне; поддержки не нужны (все выступы под 45°). 2 периметра, gyroid 15–20 %. Растянуть и надеть на диск: середина садится между бортиками; чтобы не проворачивалась — капля клея' })
     : buyPart(ctx, 'tyre' + sfx, 'Шина' + sideTag, 'wheels', tyre, 'rubber', `Ø${c.wheels.d}×${c.wheels.w} мм`);
   if (c.make.tires === 'buy') ctx.buy('drivetrain', 'Шины', `Ø${c.wheels.d}×${c.wheels.w} мм, посадка Ø${Math.round(2 * g.Rr)} мм`, xs.length * 2);
   if (opts.dBore) ctx.allow(rimId, 'motor'); // the shaft sits in the D bore
   const hexed = !opts.dBore && (c.wheels.hub === 'hex12' || c.wheels.hub === 'hex7');
   const hub = hexed ? printPart(ctx, 'hex-hub' + sfx, `Хаб-шестигранник ${c.wheels.hub === 'hex12' ? 12 : 7} мм`, 'wheels', hexHub(c), { finish: 'accent', note: hubPinned(c) ? 'Штифт Ø1.8 через ось' : `D-отверстие: сточите на оси лыску до ${hubFlat(c).toFixed(1)} мм по длине хаба` }) : null;
   if (!opts.dBore && hubNeed(c) > g.Rr - 4 + 0.01) ctx.warn('error', `Ступица (${c.wheels.hub === 'bearing' ? 'подшипник ' + bearingLabel(wheelBearing(c)) : 'шестигранник'}) не помещается в диск Ø${Math.round(2 * g.Rr)} — увеличьте колесо или долю диска`, 'wheels.rimRatio');
+  else if (!opts.dBore && !rimOpen(c)) ctx.warn('info', `Диск Ø${Math.round(2 * g.Rr)} глухой: между ступицей и ободом нет места для ${c.wheels.rim === 'spoke5' || c.wheels.rim === 'beadlock' ? 'спиц' : 'отверстий'}${c.wheels.hub === 'hex12' ? '. Со ступицей «Шестигр. 7» поместятся' : ''}`, 'wheels.hub', 'wheels.rimRatio', 'wheels.d');
   const bead = c.wheels.rim === 'beadlock' ? beadlockRing(c) : null;
   const beadId = bead ? printPart(ctx, 'beadlock-ring' + sfx, 'Кольцо бедлока' + sideTag, 'wheels', bead.node, { finish: 'dark', note: `Прижимает борт шины к диску, ${bead.bolts} винтов M2` }) : null;
-  if (beadId) ctx.allow(beadId, tyreId);
   // the axle is a plain rod: every wheel is clamped on it with a set-screw shaft collar
   const d = c.drive.axleD;
   const collarId = opts.dBore ? null : buyPart(ctx, `collar-${d}`, `Стопорное кольцо Ø${d}`, 'wheels', collarMock(d), 'steel', `Ø${d} мм, наружн. Ø${collarSize(d).od} мм`);
   // hex hubs take the collar in a recess in the show face; bearing hubs get it past the face
   const zc = collarZ(c);
-  // the tyre is stretched over the rim bead seat; the hex sits in the rim pocket
-  ctx.allow(rimId, tyreId);
+  // the hex sits in the rim pocket
   if (hub) ctx.allow(hub, rimId);
   let nCollar = 0;
   for (const x of xs) {
@@ -1408,7 +1407,7 @@ function buildBuggy(ctx: Ctx): void {
   for (const pid of printFlat(ctx, 'chassis-plate', 'Плита шасси', 'chassis', plate, { L: c.body.length, W: plateW, t, holesX: s.holes.map((h) => h.x), avoid: axleZones, span }, { note: 'Заполнение 30–40 %, 4 периметра' })) ctx.place(pid, T().move(0, 0, clear), [0, 0, -0.6]);
   ctx.fixPlate(s.holes, clear, t, 'плита шасси');
   ctx.dim('Колёсная база', [rearX, ht + g.w / 2 + 8, 0.5], [frontX, ht + g.w / 2 + 8, 0.5]);
-  ctx.dim('Клиренс', [0, -plateW / 2 - 4, 0], [0, -plateW / 2 - 4, clear]);
+  ctx.dim('Клиренс днища', [0, -plateW / 2 - 4, 0], [0, -plateW / 2 - 4, clear]);
   ctx.stats.gearRatio = fwd.ratio;
 }
 
@@ -3024,7 +3023,7 @@ function buildTank(ctx: Ctx): void {
   if (tens) ctx.screw(c.print.screw, sideT + 0.3 + tensStopW / 2 + lsp.nutH / 2 + 0.7, 2, 'борта к упорам натяжителя');
   ctx.nut(c.print.screw, 4, false);
   ctx.dim('База (звезда–ленивец)', [rearX, yTrack + tr.width / 2 + 8, hc], [frontX, yTrack + tr.width / 2 + 8, hc]);
-  ctx.dim('Клиренс', [0, 0, 0], [0, 0, clear]);
+  ctx.dim('Клиренс днища', [0, 0, 0], [0, 0, clear]);
   ctx.stats.gearRatio = c.motor.gearbox?.ratio ?? (c.drive.spur / c.drive.pinion);
 }
 
@@ -3157,7 +3156,7 @@ function buildSkid(ctx: Ctx): void {
   for (const pid of printFlat(ctx, 'chassis-plate', 'Плита шасси', 'chassis', plate, { L, W, t, holesX: s.holes.map((h) => h.x), avoid: axleZones })) ctx.place(pid, T().move(0, 0, clear), [0, 0, -0.6]);
   ctx.fixPlate(s.holes, clear, t, 'плита шасси');
   ctx.dim('Колёсная база', [-wb / 2, ht + g.w / 2 + 8, 0.5], [wb / 2, ht + g.w / 2 + 8, 0.5]);
-  ctx.dim('Клиренс', [0, -W / 2 - 4, 0], [0, -W / 2 - 4, clear]);
+  ctx.dim('Клиренс днища', [0, -W / 2 - 4, 0], [0, -W / 2 - 4, clear]);
   ctx.stats.gearRatio = tt || coax ? m.gearbox!.ratio : c.drive.spur / c.drive.pinion;
 }
 
@@ -3324,7 +3323,7 @@ function buildScrew(ctx: Ctx): void {
   for (const pid of printFlat(ctx, 'hull-plate', 'Днище корпуса', 'chassis', plate, { L, W, t, holesX: s.holes.map((h) => h.x) })) ctx.place(pid, T().move(0, 0, clear), [0, 0, -0.6]);
   ctx.fixPlate(s.holes, clear, t, 'днище корпуса');
   ctx.dim('Колея шнеков', [xIn, -yA, Rt], [xIn, yA, Rt]);
-  ctx.dim('Клиренс', [0, 0, 0], [0, 0, clear]);
+  ctx.dim('Клиренс днища', [0, 0, 0], [0, 0, clear]);
   ctx.stats.gearRatio = tt || coax ? m.gearbox!.ratio : c.drive.spur / c.drive.pinion;
 }
 
@@ -3621,7 +3620,8 @@ function buildAxleMotors(ctx: Ctx): void {
   });
   ctx.dim('Колёсная база', [-wb / 2, trackOf(c, false) / 2 + c.wheels.w / 2 + 8, 0.5], [wb / 2, trackOf(c, false) / 2 + c.wheels.w / 2 + 8, 0.5]);
   ctx.dim('Клиренс рамы', [0, -W / 2 - 6, 0], [0, -W / 2 - 6, clear]);
-  ctx.dim('Клиренс под мостом', [-wb / 2, 0, 0], [-wb / 2, 0, R - l.barZ]);
+  // the front beam's lower forks are the lowest point of both axles
+  ctx.dim('Клиренс под мостом', [wb / 2, -l.kp, 0], [wb / 2, -l.kp, R - l.gap / 2 - MICRO_FORK]);
   ctx.stats.gearRatio = d.spur / d.pinion;
 }
 

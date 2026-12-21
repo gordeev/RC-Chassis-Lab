@@ -15,6 +15,8 @@ import { Tf } from '../cad/transform';
 export interface WheelGeom {
   R: number; // tyre outer radius
   Rr: number; // rim seat radius (tyre inner radius)
+  /** height of the rim's bead lips over the seat */
+  lip: number;
   w: number;
   hubR: number;
   faceT: number;
@@ -49,43 +51,44 @@ export function wheelGeom(c: Config): WheelGeom {
   const R = c.wheels.d / 2;
   const Rr = Math.max(R * c.wheels.rimRatio, 10);
   const w = c.wheels.w;
-  return { R, Rr, w, hubR: Math.min(hubNeed(c), Rr - 4), faceT: Math.max(2.4, Math.min(4, w * 0.1)), hubInnerZ: Math.max(2, w * 0.25) };
+  return { R, Rr, lip: Math.min(1.6, (R - Rr) * 0.25), w, hubR: Math.min(hubNeed(c), Rr - 4), faceT: Math.max(2.4, Math.min(4, w * 0.1)), hubInnerZ: Math.max(2, w * 0.25) };
 }
 
+/** Barrel wall of the rim, inward from the seat. */
+const SHELL = 1.8;
+
 /**
- * Rim in the wheel frame (axis Z, inner face z=0, show face z=w). Printed show
- * face down (see `rimPrint`): spokes lie on the bed and the hub and barrel grow
- * up from them; the bead lips are 45° bevels. `dBore` makes a solid hub bored
- * for a gearmotor D-shaft from the inner side (no hex, no collar seat); `boss`
- * (mm) extends that hub inward past the inner face to meet a short motor shaft
- * (it prints on top of the hub, face down).
+ * The rim's outer surface, [radius, z] from the inner face to the show face: a bead lip with a 45° bevel at
+ * each edge, the seat between them. The tyre's bore is this same surface: its middle locks between the lips.
+ * A beadlock rim has no lip on the show side: the tyre slides on from there and the bolted ring holds it.
  */
-export function rim(c: Config, o: { dBore?: ShaftBore; boss?: number } = {}): S3 {
+function rimSeat(c: Config): [number, number][] {
+  const { Rr, lip, w } = wheelGeom(c);
+  const inner: [number, number][] = [[Rr + lip, 0], [Rr + lip, 1], [Rr, 1 + lip]];
+  return c.wheels.rim === 'beadlock' ? [...inner, [Rr, w]] : [...inner, [Rr, w - 1 - lip], [Rr + lip, w - 1], [Rr + lip, w]];
+}
+
+/** Beadlock screws: circle radius, count and the pilot for a self-tapping M2 in the rim. */
+function beadlockScrews(c: Config): { r: number; n: number; pilot: number; depth: number } {
+  const { Rr } = wheelGeom(c);
+  return { r: Rr - 1.9, n: Math.max(8, Math.round((2 * Math.PI * Rr) / 9)), pilot: 1.6, depth: 4.4 };
+}
+
+/** Openings of the rim's face for its style, between the hub and the barrel; none when they do not fit. */
+function rimOpenings(c: Config, hubR: number): S3[] {
   const g = wheelGeom(c);
-  const tol = c.print.tol;
-  const shell = 1.8;
-  const lip = Math.min(1.6, (g.R - g.Rr) * 0.25);
-  // barrel with bead lips on both edges (revolved profile, x = radius, y = z), 45° bevels
-  const barrel = revolve(poly([
-    [g.Rr - shell, 0], [g.Rr + lip, 0], [g.Rr + lip, 1], [g.Rr, 1 + lip],
-    [g.Rr, g.w - 1 - lip], [g.Rr + lip, g.w - 1], [g.Rr + lip, g.w], [g.Rr - shell, g.w],
-  ]));
   const faceZ = g.w - g.faceT;
-  const innerR = g.Rr - shell + 0.01;
-  let face: S3 = move(cyl(innerR, g.faceT), 0, 0, faceZ);
-  const hubR = o.dBore ? Math.max(g.hubR, o.dBore.d / 2 + 3) : g.hubR;
-  const hubZ0 = o.dBore ? 0 : g.hubInnerZ;
-  const boss = o.dBore && o.boss && o.boss > 0 ? o.boss : 0;
-  const hub = union(move(cyl(hubR, g.w - hubZ0), 0, 0, hubZ0), ...(boss ? [move(cyl(o.dBore!.d / 2 + 2.8, boss + 0.5), 0, 0, -boss)] : []));
+  const innerR = g.Rr - SHELL + 0.01;
+  const span = innerR - hubR;
   const cuts: S3[] = [];
   const style = c.wheels.rim;
-  const span = innerR - hubR;
   if (style === 'spoke5' || style === 'beadlock') {
     const n = style === 'spoke5' ? 5 : 6;
     const win = (i: number) => {
       const a = (360 * i) / n + 180 / n;
       const r0 = hubR + Math.max(1.6, span * 0.18);
-      const r1 = innerR - span * 0.12;
+      // a beadlock keeps a solid ring for its screws
+      const r1 = Math.min(innerR - span * 0.12, style === 'beadlock' ? beadlockScrews(c).r - 1.8 : innerR);
       const half = (Math.PI / n) * 0.62;
       const pts: (readonly [number, number])[] = [];
       for (let k = 0; k <= 6; k++) pts.push(polarArr(r1, -half + (2 * half * k) / 6));
@@ -95,8 +98,6 @@ export function rim(c: Config, o: { dBore?: ShaftBore; boss?: number } = {}): S3
     };
     if (span > 6) for (let i = 0; i < n; i++) cuts.push(win(i));
   } else if (style === 'dish') {
-    // dished face: thicker toward the hub, the slope away from the show face (prints face down without overhang)
-    face = union(face, move(cyl(hubR + 2, 1.2, { r2: innerR }), 0, 0, faceZ - 1.2));
     const hd = Math.max(3, span * 0.16);
     if (span > hd + 3.2) for (let i = 0; i < 8; i++) cuts.push(rotate(move(holeZ(hd), hubR + span * 0.55, 0, 0), 0, 0, i * 45));
   } else {
@@ -111,27 +112,64 @@ export function rim(c: Config, o: { dBore?: ShaftBore; boss?: number } = {}): S3
     const d2 = Math.min(span * 0.22, span - 3.6 - d1 - 1.2);
     ring(hubR + 1.2 + d1 + 1.2 + d2 / 2, d2, 9);
   }
-  const body = union(barrel, diff(face, ...cuts), hub);
+  return cuts;
+}
+
+/** The style's spokes or holes fit between the hub and the barrel (else the face is a blank disc). */
+export const rimOpen = (c: Config): boolean => rimOpenings(c, wheelGeom(c).hubR).length > 0;
+
+/**
+ * Rim in the wheel frame (axis Z, inner face z=0, show face z=w). Printed show
+ * face down (see `rimPrint`): spokes lie on the bed and the hub and barrel grow
+ * up from them; the bead lips are 45° bevels. `dBore` makes a solid hub bored
+ * for a gearmotor D-shaft from the inner side (no hex, no collar seat); `boss`
+ * (mm) extends that hub inward past the inner face to meet a short motor shaft
+ * (it prints on top of the hub, face down).
+ */
+export function rim(c: Config, o: { dBore?: ShaftBore; boss?: number } = {}): S3 {
+  const g = wheelGeom(c);
+  const tol = c.print.tol;
+  // barrel with the bead lips (revolved profile, x = radius, y = z)
+  const barrel = revolve(poly([[g.Rr - SHELL, 0], ...rimSeat(c), [g.Rr - SHELL, g.w]]));
+  const faceZ = g.w - g.faceT;
+  const innerR = g.Rr - SHELL + 0.01;
+  let face: S3 = move(cyl(innerR, g.faceT), 0, 0, faceZ);
+  const hubR = o.dBore ? Math.max(g.hubR, o.dBore.d / 2 + 3) : g.hubR;
+  const hubZ0 = o.dBore ? 0 : g.hubInnerZ;
+  const boss = o.dBore && o.boss && o.boss > 0 ? o.boss : 0;
+  const hub = union(move(cyl(hubR, g.w - hubZ0), 0, 0, hubZ0), ...(boss ? [move(cyl(o.dBore!.d / 2 + 2.8, boss + 0.5), 0, 0, -boss)] : []));
+  // dished face: thicker toward the hub, the slope away from the show face (prints face down without overhang)
+  if (c.wheels.rim === 'dish') face = union(face, move(cyl(hubR + 2, 1.2, { r2: innerR }), 0, 0, faceZ - 1.2));
+  const parts: S3[] = [barrel, diff(face, ...rimOpenings(c, hubR)), hub];
+  const cuts: S3[] = [];
+  if (c.wheels.rim === 'beadlock') {
+    const b = beadlockScrews(c);
+    // solid ring behind the face for the screws of the beadlock
+    parts.push(move(diff(cyl(innerR + 0.2, b.depth + 1.6), cyl(b.r - 1.8, 20, { center: true })), 0, 0, g.w - b.depth - 1.6));
+    // blind pilots, their ends pointed: printed show face down, a flat end would be a roof in the air
+    const pilot = union(cyl(b.pilot / 2, b.depth + 1), move(cyl(0.05, b.pilot / 2, { r2: b.pilot / 2 }), 0, 0, -b.pilot / 2));
+    for (let i = 0; i < b.n; i++) cuts.push(rotate(move(pilot, b.r, 0, g.w - b.depth), 0, 0, (360 * i) / b.n));
+  }
+  const body = union(...parts);
   // hub interface
-  const hubCuts: S3[] = [];
   if (o.dBore) {
-    hubCuts.push(move(extrude(poly(dShape(o.dBore.d + tol, o.dBore.flat + tol, o.dBore.single)), g.w + boss + 2), 0, 0, -boss - 1));
+    cuts.push(move(extrude(poly(dShape(o.dBore.d + tol, o.dBore.flat + tol, o.dBore.single)), g.w + boss + 2), 0, 0, -boss - 1));
     // head of the screw into the shaft end, sunk into the show face
-    hubCuts.push(move(cyl(2.4, 10), 0, 0, g.w - 2));
+    cuts.push(move(cyl(2.4, 10), 0, 0, g.w - 2));
   } else if (c.wheels.hub === 'hex12' || c.wheels.hub === 'hex7') {
     const hx = hexSize(c);
-    hubCuts.push(move(hexPrism(hx.af + tol, hx.depth + 0.01), 0, 0, g.hubInnerZ - 0.01));
-    hubCuts.push(holeZ(c.drive.axleD + 0.6 + tol));
+    cuts.push(move(hexPrism(hx.af + tol, hx.depth + 0.01), 0, 0, g.hubInnerZ - 0.01));
+    cuts.push(holeZ(c.drive.axleD + 0.6 + tol));
     // the shaft collar sits in a recess on the show face
     const seat = collarSeat(c);
-    hubCuts.push(move(cyl(seat.r, 50), 0, 0, g.w - Math.min(seat.depth, g.w - g.hubInnerZ - hx.depth - 1.2)));
+    cuts.push(move(cyl(seat.r, 50), 0, 0, g.w - Math.min(seat.depth, g.w - g.hubInnerZ - hx.depth - 1.2)));
   } else {
     const b = wheelBearing(c);
-    hubCuts.push(move(cyl((b.D + tol) / 2, b.B + 0.2), 0, 0, g.hubInnerZ - 0.01));
-    hubCuts.push(move(cyl((b.D + tol) / 2, 50), 0, 0, g.w - b.B - 0.2));
-    hubCuts.push(holeZ(b.D - 2));
+    cuts.push(move(cyl((b.D + tol) / 2, b.B + 0.2), 0, 0, g.hubInnerZ - 0.01));
+    cuts.push(move(cyl((b.D + tol) / 2, 50), 0, 0, g.w - b.B - 0.2));
+    cuts.push(holeZ(b.D - 2));
   }
-  return diff(body, ...hubCuts);
+  return diff(body, ...cuts);
 }
 
 /** Depth of the collar recess actually cut into a hex hub (the collar sits that deep). */
@@ -149,15 +187,12 @@ export function rimPrint(node: S3, c: Config): { node: S3; toWheel: Tf } {
 /** Beadlock ring bolted over the tyre bead on the show face; base z=0 against the face. */
 export function beadlockRing(c: Config): { node: S3; bolts: number } {
   const g = wheelGeom(c);
-  const shell = 1.8;
-  const lip = Math.min(1.6, (g.R - g.Rr) * 0.25);
-  const ro = g.Rr + lip + 0.6;
-  const ri = g.Rr - shell - 1.5;
-  const nb = Math.max(8, Math.round((2 * Math.PI * g.Rr) / 9));
-  const rb = (ro + ri) / 2;
+  const b = beadlockScrews(c);
+  const ro = g.Rr + g.lip + 0.6;
+  const ri = b.r - 2.6;
   const holes: S3[] = [];
-  for (let i = 0; i < nb; i++) holes.push(rotate(move(holeZ(2.2 + c.print.tol, 20), rb, 0, 0), 0, 0, (360 * i) / nb));
-  return { node: diff(cyl(ro, 2.2), cyl(ri, 10, { center: true }), ...holes), bolts: nb };
+  for (let i = 0; i < b.n; i++) holes.push(rotate(move(holeZ(2.2 + c.print.tol, 20), b.r, 0, 0), 0, 0, (360 * i) / b.n));
+  return { node: diff(cyl(ro, 2.2), cyl(ri, 10, { center: true }), ...holes), bolts: b.n };
 }
 
 /** Gearmotor shaft section for bores and keys. */
@@ -212,14 +247,17 @@ export function tire(c: Config): S3 {
   const { depth, Rc, sh, surf } = tireShape(c);
   // carcass profile (x = radius, y = z): flat bottom, 45° lower shoulder, round upper shoulder
   const prof = poly([
-    [g.Rr, 0], [Rc - sh, 0], [Rc, sh], ...arc(Rc - sh, g.w - sh, sh, 0, 90), [g.Rr, g.w],
+    [g.Rr - 1, 0], [Rc - sh, 0], [Rc, sh], ...arc(Rc - sh, g.w - sh, sh, 0, 90), [g.Rr - 1, g.w],
   ]);
-  // groove for the rim bead lip, 45° roof so it prints without a ledge
-  const carcass = diff(revolve(prof), revolve(poly([[g.Rr - 1, 2], [g.Rr + 0.6, 2], [g.Rr + 0.6, g.w - 2.6], [g.Rr - 1, g.w - 1]])));
+  // the bore is the rim's own surface: recesses over its bead lips, their 45° bevels print without a ledge
+  const lipR = g.Rr + g.lip;
+  const seat = rimSeat(c);
+  const bore = revolve(poly([[0, -1], [lipR, -1], ...seat, [seat[seat.length - 1][0], g.w + 1], [0, g.w + 1]]));
+  const carcass = revolve(prof);
   if (tread === 'slick') {
     // V grooves 1.8 deep, flanks a little steeper than 45° so the upper one prints without support
     const groove = (z: number) => revolve(poly(ensureCCW([[g.R + 1, z - 2.2], [g.R - 0.8, z - 0.2], [g.R - 0.8, z + 0.2], [g.R + 1, z + 2.2]])));
-    return diff(carcass, ...[0.33, 0.66].map((f) => groove(g.w * f)));
+    return diff(carcass, bore, ...[0.33, 0.66].map((f) => groove(g.w * f)));
   }
   // block from z0 to z1, `d` deep, `bw` wide (tangential), centred on +X; its
   // underside rises at 45° from the carcass, its roots sink 1 mm into it
@@ -280,8 +318,8 @@ export function tire(c: Config): S3 {
     tread3 = inter(tread3, revolve(shell));
   }
   const body = union(carcass, tread3);
-  // keep the tread inside the tyre width
-  return diff(body, move(box(500, 500, 50, 'xy'), 0, 0, g.w), move(box(500, 500, 50, 'xy'), 0, 0, -50));
+  // keep the tread inside the tyre width and out of the bore
+  return diff(body, bore, move(box(500, 500, 50, 'xy'), 0, 0, g.w), move(box(500, 500, 50, 'xy'), 0, 0, -50));
 }
 
 function arc(cx: number, cy: number, r: number, a0: number, a1: number, n = 6): [number, number][] {

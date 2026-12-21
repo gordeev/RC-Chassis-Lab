@@ -154,7 +154,7 @@ const smallElectronics = () => ({
 /** The small N20 buggy: Ø55 wheels, m0.4 stage on a Ø2 axle, micro servo on the plate. */
 const miniBuggy = (): ConfigPatch => ({
   body: { wheelbase: 129, track: 113, clearance: 8, length: 166, width: 63, lightening: 'none', bumpers: true },
-  wheels: { d: 55, w: 28, rim: 'spoke5', tread: 'knobby', rimRatio: 0.62, hub: 'hex12' },
+  wheels: { d: 55, w: 28, rim: 'spoke5', tread: 'knobby', rimRatio: 0.62, hub: 'hex7' },
   drive: { module: 0.4, pinion: 9, spur: 23, axleD: 2 },
   steering: { kind: 'servo', maxAngle: 30, servoMount: 'plate' },
   motor: must(getMotor('n20'), 'motor'),
@@ -263,7 +263,7 @@ export const VARIANTS: Variant[] = [
     patch: () => ({
       name: 'Микро-краулер 1:24',
       body: { wheelbase: 130, track: 104, clearance: 19, length: 170, width: 44, thickness: 3, lightening: 'slots' },
-      wheels: { d: 55, w: 18, rim: 'mesh', tread: 'crawler', rimRatio: 0.62, hub: 'hex12' },
+      wheels: { d: 55, w: 18, rim: 'mesh', tread: 'crawler', rimRatio: 0.62, hub: 'hex7' },
       drive: { motorAt: 'axle', module: 0.5, pinion: 14, spur: 24, axleD: 3 },
       steering: { maxAngle: 30 },
       suspension: { kind: 'coil', travel: 6, spring: must(getSpring('mini-24'), 'spring') },
