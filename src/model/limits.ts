@@ -1,4 +1,5 @@
-import { AUGER_BEAM_T, AUGER_GAP, axleBearing, gearSizes, hasWheels, trackOf, wheelsOf, wishboned, type Config } from './config';
+import { MICRO_FORK, microLayout } from '../parts/microaxle';
+import { AUGER_BEAM_T, AUGER_GAP, axleBearing, axleMotors, gearSizes, hasWheels, trackOf, wheelsOf, wishboned, type Config } from './config';
 
 /**
  * Allowed range of the parameters whose sensible range depends on other
@@ -46,7 +47,8 @@ export function paramLimits(c: Config): Record<string, Limit> {
   const wheeled = hasWheels(c);
   const steered = c.type === 'buggy' || c.type === 'truck' || c.type === 'crawler';
   const buggy = c.type === 'buggy';
-  const shaftAxle = c.type === 'truck' || c.type === 'crawler';
+  const motorAxle = axleMotors(c);
+  const shaftAxle = (c.type === 'truck' || c.type === 'crawler') && !motorAxle;
 
   if (wheeled) {
     const R = c.wheels.d / 2;
@@ -148,6 +150,32 @@ export function paramLimits(c: Config): Record<string, Limit> {
         setMax('body.wheelbase', c.body.length - 80, `Рессорам нужен свес рамы ≥ 40 мм за каждым мостом`);
       }
     }
+  }
+
+  // Small crawler with a gearmotor on each axle: everything follows from the axle's layout.
+  if (motorAxle) {
+    const l = microLayout(c);
+    const { module: m, pinion, spur } = c.drive;
+    setMin('body.track', l.minTrack, `На мосту не помещаются мотор ${c.motor.name} с шестернями и серво ${c.servo.name}`);
+    setMax('body.width', l.maxW, `Колёса на упоре ±${mm(c.steering.maxAngle)}° заденут тяги подвески`);
+    if (m > 0) {
+      const cd = l.cd + Math.max(0, l.short.gears);
+      if (l.short.gears > 0.05) {
+        const why = 'Мотор заденет подшипник оси: шестерни слишком малы';
+        setMin('drive.spur', Math.ceil((2 * cd) / m - pinion), why);
+        setMin('drive.pinion', Math.ceil((2 * cd) / m - spur), why);
+      }
+      // the housing: 1.3 mm over the teeth
+      for (const [half, why] of [[l.R - 5, 'Мост с такой шестернёй цепляет землю'], [l.barZ - l.short.spur, 'Балка вокруг такой шестерни не даёт кулакам повернуться']] as const) {
+        setMax('drive.spur', Math.floor((2 * (half - 1.3)) / m - 2), why);
+        setMax('drive.module', floorModule((2 * (half - 1.3)) / (spur + 2)), why);
+      }
+    }
+    // the knuckles' forks hang under the axle whatever the frame's height (cf. the ground check)
+    const fork = l.gap / 2 + MICRO_FORK;
+    const free = l.R - fork;
+    setMin('wheels.d', Math.ceil(2 * (fork + Math.max(5, Math.min(0.6 * c.body.clearance, c.body.clearance - 6)))), 'Вилки поворотных кулаков цепляют землю');
+    setMax('body.clearance', Math.floor(Math.max(free / 0.6, free + 6)), `Мосты всё равно висят в ${mm(free)} мм от земли: выше поднимется только рама`);
   }
 
   // Screw-propelled vehicle: the hull between the drums, below their axes, the drums as tall as they print.

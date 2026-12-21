@@ -28,7 +28,8 @@ function worldBox(ev: ManifoldEvaluator, asm: Assembly, k: number, cache: Map<st
 }
 
 // Every wheel is clamped on its axle by a set-screw collar: the axle has to run through the collar
-// (set screw on the shaft) and stop at its outer face, not stick out of the wheel.
+// (set screw on the shaft) and stop at its outer face, not stick out of the wheel. A collar further in,
+// which keeps an axle from sliding in its bearings, has the axle run on through it to the wheel's.
 describe('wheel axles end in their collars', () => {
   const cases: [string, Config][] = [
     ...PRESETS.map((p): [string, Config] => [p.id, presetConfig(p.id)]),
@@ -43,9 +44,8 @@ describe('wheel axles end in their collars', () => {
       const asm = buildAssembly(cfg);
       const cache = new Map<string, Float32Array>();
       const rods = asm.instances.map((i, k) => [i, k] as const).filter(([i]) => i.part.startsWith('axle-') || i.part === 'stub-axle').map(([, k]) => worldBox(ev, asm, k, cache));
-      asm.instances.forEach((inst, k) => {
-        if (!inst.part.startsWith('collar-')) return;
-        const cb = worldBox(ev, asm, k, cache);
+      const collars = asm.instances.map((i, k) => [i, k] as const).filter(([i]) => i.part.startsWith('collar-')).map(([, k]) => worldBox(ev, asm, k, cache));
+      collars.forEach((cb) => {
         const cx = (cb.min[0] + cb.max[0]) / 2;
         const cz = (cb.min[2] + cb.max[2]) / 2;
         const s = cb.min[1] + cb.max[1] > 0 ? 1 : -1;
@@ -56,7 +56,8 @@ describe('wheel axles end in their collars', () => {
         expect(ends.length, where).toBeGreaterThan(0);
         const end = Math.max(...ends);
         expect(end, `${where}: axle ends ${end.toFixed(1)}, collar ${inner.toFixed(1)}..${outer.toFixed(1)}`).toBeGreaterThan(inner + 1);
-        expect(end, `${where}: axle ends ${end.toFixed(1)}, collar ${inner.toFixed(1)}..${outer.toFixed(1)}`).toBeLessThanOrEqual(outer + 0.01);
+        const last = !collars.some((q) => q.min[0] <= cx && cx <= q.max[0] && q.min[2] <= cz && cz <= q.max[2] && (s > 0 ? q.max[1] : -q.min[1]) > outer + 0.01);
+        if (last) expect(end, `${where}: axle ends ${end.toFixed(1)}, collar ${inner.toFixed(1)}..${outer.toFixed(1)}`).toBeLessThanOrEqual(outer + 0.01);
       });
     }
   }, 120000);

@@ -48,6 +48,11 @@ export interface Config {
     axle: 'spool' | 'diff';
     /** gear directly on the axle (motor at the axle) or chassis motor + driveshafts */
     transfer: 'direct' | 'shaft';
+    /**
+     * crawler: one motor in a transmission on the frame with driveshafts to both axles, or a small gearmotor
+     * on each axle (a short car, where the driveshafts would stand too steep)
+     */
+    motorAt: 'center' | 'axle';
     /** spur stage: module, pinion and spur teeth */
     module: number;
     pinion: number;
@@ -313,6 +318,7 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   d.bevelModule = typedSize(d.bevelModule, 0.3, 3, 0.05);
   d.bevelFace = typedSize(d.bevelFace, 2, 20, 0.5);
   if (d.knuckleJoint !== 'double') d.knuckleJoint = 'single';
+  if (d.motorAt !== 'axle') d.motorAt = 'center';
   // axle diameters are typed (steel rod or a 1.7 / 2 mm bicycle spoke): a tenth is the resolution,
   // junk is the 4 mm default; bearings, collars and stop rings follow the value
   const typedAxleD = isObj(raw) && isObj(raw.drive) ? raw.drive.axleD : undefined;
@@ -394,6 +400,14 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
     }
     d.motorsPerSide = 1;
   }
+  // a gearmotor on each axle: both driven, on links with coil-overs
+  if (axleMotors(c)) {
+    d.layout = 'awd';
+    d.axle = 'spool';
+    d.knuckleJoint = 'single';
+    c.make.driveshafts = 'print';
+    c.suspension.kind = 'coil';
+  }
   if (d.layout === 'awd') d.transfer = 'shaft';
   if (d.transfer === 'shaft' && b.frame === 'plate' && c.type !== 'buggy') b.frame = 'ladder';
   if (!hasWheels(c)) c.suspension.kind = 'rigid';
@@ -420,6 +434,9 @@ export const AUGER_GAP = 1;
 
 /** Independent front suspension on double wishbones (a buggy's plate chassis only). */
 export const wishboned = (c: Config): boolean => c.type === 'buggy' && c.suspension.front === 'wishbone';
+
+/** A gearmotor on each axle instead of a centre transmission with driveshafts (crawler only). */
+export const axleMotors = (c: Config): boolean => c.type === 'crawler' && c.drive.motorAt === 'axle';
 
 /** It runs on wheels: not a tank (tracks), not a screw-propelled vehicle (helical drums). */
 export const hasWheels = (c: Config): boolean => c.type !== 'tank' && c.type !== 'screw';

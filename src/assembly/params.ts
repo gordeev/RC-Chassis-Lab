@@ -26,6 +26,8 @@ const RULES: [RegExp, string[]][] = [
   [/^(board-|electronics-deck|deck-post)/, ['boards', 'body.wheelbase', 'body.width']],
   [/^(leaf-spring|spring-hanger|shock)/, ['suspension', 'body.clearance', 'make.leafSprings', 'make.shocks']],
   [/^(track-link|sprocket|idler|road-wheel|side-plate)/, ['tracks', 'body.track', 'body.wheelbase', 'body.clearance']],
+  [/^micro-(beam|cover|bracket)/, ['drive.motorAt', 'drive.axleD', 'drive.bearing', 'drive.module', 'drive.pinion', 'drive.spur', 'drive.gearWidth', 'motor', 'servo', 'steering', 'body.track', 'body.trackRear', 'body.width', 'wheels.w', 'suspension']],
+  [/^micro-(plate|floor)/, ['body', 'suspension', 'steering.maxAngle', 'steering.armLen', 'wheels.d', 'battery', 'boards']],
   [/^wish-/, ['suspension', 'steering.maxAngle', 'steering.armLen', 'body.track', 'body.clearance', 'wheels.d', 'wheels.w', 'drive.axleD']],
   [/^auger/, ['augers', 'motor', 'body.track', 'body.length', 'body.width', 'drive.axleD', 'drive.bearing', 'drive.module', 'drive.spur', 'drive.pinion']],
   [/^(chassis-plate|bumper|hull-plate|tray|top-deck|frame-rail|rail-splice|cross-member)/, ['body']],
