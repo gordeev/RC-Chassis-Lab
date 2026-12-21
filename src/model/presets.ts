@@ -23,6 +23,7 @@ export function baseConfig(): Config {
     suspension: { kind: 'rigid', travel: 10, spring: must(getSpring('std-35-med'), 'spring'), leaves: 3, leafWidth: 10, leafThickness: 1.6 },
     wheels: { d: 80, w: 34, dRear: 0, wRear: 0, rim: 'spoke5', tread: 'knobby', rimRatio: 0.62, hub: 'hex12', bearing: '', bearingCustom: { ...DEFAULT_BEARING_CUSTOM } },
     tracks: { kind: 'links', width: 36, pitch: 12, sprocketTeeth: 11, roadWheels: 4, roadWheelD: 30, linkThickness: 4, pinD: 1.75, beltT: 2, tensioner: false, spring: { ...DEFAULT_TENSION_SPRING } },
+    augers: { d: 54, lead: 80, starts: 2, bladeH: 9 },
     motor: must(getMotor('370'), 'motor'),
     servo: must(getServo('mg996r'), 'servo'),
     linear: must(getLinear('ls5-12'), 'linear'),
@@ -112,6 +113,23 @@ export const PRESETS: Preset[] = [
       motor: cloneSpec(getMotor('tt')!),
       battery: { ...cloneSpec(getBattery('18650')!), series: 2, parallel: 1 },
       boards: boards('nano', 'l298n'),
+    }),
+  },
+  // everything that is not a car or a tank; its own preset is the screw-propelled vehicle
+  {
+    id: 'screw',
+    title: 'Разное',
+    subtitle: 'Шнекоход: два винтовых барабана вместо колёс — для снега, песка, грязи и воды',
+    tags: ['шнекоход', 'снег и грязь'],
+    patch: () => ({
+      name: 'Шнекоход',
+      type: 'screw',
+      body: { frame: 'plate', wheelbase: 180, track: 172, clearance: 18, length: 204, width: 94, lightening: 'slots', bumpers: false },
+      drive: { layout: 'dual', axle: 'spool', transfer: 'direct', axleD: 4, motorsPerSide: 1, module: 0.8, pinion: 10, spur: 60 },
+      augers: { d: 54, lead: 80, starts: 2, bladeH: 9 },
+      motor: cloneSpec(getMotor('tt')!),
+      battery: { ...cloneSpec(getBattery('18650')!), series: 2, parallel: 1 },
+      boards: boards('esp32-devkit', 'l298n'),
     }),
   },
 ];
@@ -225,6 +243,29 @@ export const VARIANTS: Variant[] = [
       wheels: { d: 50, w: 22, rim: 'mesh', tread: 'knobby', rimRatio: 0.66 },
       motor: must(getMotor('n20'), 'motor'),
       ...smallElectronics(),
+    }),
+  },
+  {
+    type: 'screw', id: 'mini-n20', title: 'Мини-шнекоход на N20',
+    hint: 'Моторы N20 спрятаны в барабанах Ø36, 1S LiPo, XIAO + TB6612',
+    patch: () => ({
+      name: 'Мини-шнекоход N20',
+      body: { track: 118, clearance: 11, length: 150, width: 64 },
+      augers: { d: 36, lead: 56, starts: 2, bladeH: 6 },
+      drive: { axleD: 3 },
+      motor: must(getMotor('n20'), 'motor'),
+      ...smallElectronics(),
+    }),
+  },
+  {
+    type: 'screw', id: 'm370', title: 'Шнекоход на 370',
+    hint: 'Два мотора 370 и венцы на барабанах 6:1 — быстрее, для снега и мокрой грязи',
+    patch: () => ({
+      name: 'Шнекоход на 370',
+      augers: { d: 58, lead: 90, starts: 2, bladeH: 10 },
+      body: { track: 184 },
+      motor: must(getMotor('370'), 'motor'),
+      battery: { ...must(getBattery('lipo-2s-1000'), 'battery'), series: 2, parallel: 1 },
     }),
   },
 ];

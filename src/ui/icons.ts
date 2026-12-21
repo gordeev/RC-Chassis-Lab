@@ -5,6 +5,7 @@ export const ICONS: Record<string, string> = {
   ruler: P('<path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/>'),
   wheel: P('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v6M12 15v6M3 12h6M15 12h6"/>'),
   track: P('<rect x="2" y="8" width="20" height="9" rx="4.5"/><circle cx="6.5" cy="12.5" r="2"/><circle cx="12" cy="12.5" r="2"/><circle cx="17.5" cy="12.5" r="2"/>'),
+  auger: P('<path d="M3 8h15l3 4-3 4H3z"/><path d="M5 18 9 6M10 18l4-12M15 18l3.5-10"/>'),
   gear: P('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M21.5 12h-3M5.5 12h-3M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1M18.7 18.7l-2.1-2.1M7.4 7.4 5.3 5.3"/><circle cx="12" cy="12" r="6.5"/>'),
   spring: P('<path d="M7 3h10M7 21h10"/><path d="M7 6l10 2-10 2 10 2-10 2 10 2-10 2"/>'),
   steer: P('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M3.5 10h6.5M14 10h6.5M12 14v7"/>'),
@@ -48,6 +49,7 @@ export const CHASSIS_ART: Record<string, string> = {
   crawler: S('<circle cx="20" cy="33" r="11"/><circle cx="76" cy="33" r="11"/><path d="M8 18h80M20 18v4M76 18v4M30 18c4 6 12 6 16 0M50 18c4 6 12 6 16 0"/><path d="M40 18V10h16v8"/><circle cx="20" cy="33" r="4"/><circle cx="76" cy="33" r="4"/>'),
   tank: S('<rect x="8" y="26" width="80" height="16" rx="8"/><circle cx="18" cy="34" r="5"/><circle cx="34" cy="36" r="4"/><circle cx="48" cy="36" r="4"/><circle cx="62" cy="36" r="4"/><circle cx="78" cy="34" r="5"/><path d="M20 26V18h52v8M44 18v-6h22"/>'),
   skid: S('<circle cx="22" cy="34" r="8"/><circle cx="74" cy="34" r="8"/><rect x="12" y="18" width="72" height="8" rx="2"/><rect x="34" y="10" width="28" height="8" rx="1.5"/><circle cx="22" cy="34" r="2.5"/><circle cx="74" cy="34" r="2.5"/>'),
+  screw: S('<path d="M10 28h62l14 7-14 7H10z"/><path d="M14 45l8-20M28 45l8-20M42 45l8-20M56 45l8-20M70 44l6-14"/><path d="M8 24h72M22 24v-8h30v8"/>'),
 };
 
 export const icon = (name: string) => ICONS[name] ?? ICONS.info;

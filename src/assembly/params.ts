@@ -24,6 +24,7 @@ const RULES: [RegExp, string[]][] = [
   [/^(board-|electronics-deck|deck-post)/, ['boards', 'body.wheelbase', 'body.width']],
   [/^(leaf-spring|spring-hanger|shock)/, ['suspension', 'body.clearance', 'make.leafSprings', 'make.shocks']],
   [/^(track-link|sprocket|idler|road-wheel|side-plate)/, ['tracks', 'body.track', 'body.wheelbase', 'body.clearance']],
+  [/^auger/, ['augers', 'motor', 'body.track', 'body.length', 'body.width', 'drive.axleD', 'drive.bearing', 'drive.module', 'drive.spur', 'drive.pinion']],
   [/^(chassis-plate|bumper|hull-plate|tray|top-deck|frame-rail|rail-splice|cross-member)/, ['body']],
 ];
 

@@ -5,10 +5,10 @@
  */
 import type { S3, V2 } from '../cad/csg';
 import { box, cyl, cylY, diff, move, rotate, mirror, union } from '../cad/csg';
-import { gearCenterDistance, gearOuterR } from '../cad/profiles';
+import { gearCenterDistance, gearOuterR, gearRootR } from '../cad/profiles';
 import { Tf } from '../cad/transform';
 import { bearingLabel, screwSpec } from '../model/catalog/hardware';
-import { axleBearing, gearSizes, trackOf, wheelsOf, type Config } from '../model/config';
+import { AUGER_BEAM_T, AUGER_GAP, axleBearing, gearSizes, trackOf, wheelsOf, type Config } from '../model/config';
 import { Ctx, LOCK_NUT_EXTRA, stockScrew } from './ctx';
 import type { Assembly, Finish, PartDef } from './types';
 import { linkageFrontX, sweepSteer, type SteerKin } from './linkage';
@@ -21,6 +21,7 @@ import { axleHousing, axleHousingGeom, bearingBlock, bevelGear, cHubGeom, cHubPl
 import { alignX, alignZ, FRONT_BEAM_W, frontBeam, hornExtension, knuckle, knuckleArm, knucklePrint, knuckleRadius, knuckleReach, knuckleStubStart, link, rodEndMock } from '../parts/steering';
 import { coilMock, leafSpring, linkHanger, printedShockBody, railBracket, shockMock, springHanger } from '../parts/suspension';
 import { TENSIONER, beltKnuckleR, beltPath, beltSpec, idlerSlider, roadWheel, sidePlate, splitBelt, springCalc, sprocket, sprocketPitchR, tensionStop, tensionerDepth, trackBelt, trackLink, type BeltSpec, type Circle2 } from '../parts/tracks';
+import { AUGER_FOOT, AUGER_MOTOR_WALL, auger, augerBeam, augerBeamR, augerMinD, augerMinL, augerMirror, augerSnout, type AugerDrive } from '../parts/auger';
 import { countersink, holeZ, screwTap } from '../parts/common';
 import { beadlockRing, collarSeatDepth, hexHub, hubFlat, hubNeed, hubPinned, rim, rimPrint, tire, wheelBearing, wheelGeom, type ShaftBore } from '../parts/wheels';
 
@@ -2841,6 +2842,173 @@ function buildSkid(ctx: Ctx): void {
   ctx.stats.gearRatio = tt || coax ? m.gearbox!.ratio : c.drive.spur / c.drive.pinion;
 }
 
+// ------------------------------------------------------------------ screw-propelled vehicle
+
+/**
+ * Two helical drums of opposite hand between two cross beams, the hull plate between them. The front
+ * beam carries each drum's nose on a stub axle screw; the rear one carries the motors: a TT behind it
+ * (its shaft straight in the drum), an N20 on a snout inside the drum, any other motor with a pinion on
+ * a gear cut on the drum's end.
+ */
+function buildScrew(ctx: Ctx): void {
+  const c = ctx.cfg;
+  const tol = c.print.tol;
+  const a = c.augers;
+  const m = c.motor;
+  const t = c.body.thickness;
+  const W = c.body.width;
+  const L = c.body.length;
+  const yA = c.body.track / 2;
+  const Rt = a.d / 2 + a.bladeH; // the blades' tips stand on the ground
+  const b = axleBearing(c);
+  const axM = c.drive.axleD < 3.5 ? 3 : 4;
+  const s: Surface = { holes: [], keepouts: [], extraCuts: [] };
+  const tt = m.kind === 'tt' && !!m.gearbox;
+  const coax = m.kind === 'n20' && !!m.gearbox;
+  const geared = !tt && !coax;
+  const cd = gearCenterDistance(c.drive.module, c.drive.pinion, c.drive.spur);
+  const gw = gearSizes(c).spurW;
+  const drive: AugerDrive = tt
+    ? { kind: 'tt', bore: { d: m.shaftD, flat: 3.7 } }
+    : coax
+      ? { kind: 'coax', bore: { d: m.shaftD, flat: m.shaftD - 0.5, single: true }, snoutR: augerSnout(m, tol).r, snoutL: augerSnout(m, tol).len }
+      : { kind: 'gear', m: c.drive.module, z: c.drive.spur, width: gw };
+  const minD = augerMinD(b, drive);
+  if (a.d < minD) {
+    ctx.warn('error', `Барабан Ø${a.d} мм тонок: внутри ${coax ? `мотор ${m.name}` : 'ступица'} и подшипник Ø${b.D} — нужен Ø от ${minD} мм`, 'augers.d', 'drive.axleD', 'motor');
+  }
+  const d = Math.max(a.d, minD);
+  // the hull hangs under the beams: its top below the drums' axes
+  const rr = augerBeamR(m, geared ? axM : 0);
+  const maxClear = Rt - t - 4;
+  let clear = c.body.clearance;
+  if (clear > maxClear) {
+    ctx.warn('info', `Клиренс уменьшен до ${Math.floor(maxClear)} мм: днище висит под осями шнеков (ось на высоте ${Math.round(Rt)} мм)`, 'body.clearance', 'augers.d', 'augers.bladeH');
+    clear = Math.max(3, Math.floor(maxClear));
+  }
+  const zTop = clear + t;
+  const xIn = L / 2 - AUGER_BEAM_T; // the beams' inner faces
+  const Ld = 2 * (xIn - AUGER_GAP);
+  const minL = augerMinL({ d, bearing: b, drive });
+  if (Ld < minL) ctx.warn('error', `Шнек ${Math.round(Ld)} мм короче, чем занимают носок, подшипник и привод (${minL} мм) — удлините шасси`, 'body.length', 'augers.d');
+  if (Ld > c.print.bedZ) ctx.warn('error', `Шнек ${Math.round(Ld)} мм печатается стоя и выше стола по Z (${c.print.bedZ} мм) — укоротите шасси до ${Math.floor(c.print.bedZ + 2 * (AUGER_BEAM_T + AUGER_GAP))} мм`, 'body.length', 'print.bedZ');
+
+  // ---- drums
+  const node = auger({ d, L: Ld, lead: a.lead, starts: a.starts, bladeH: a.bladeH, bearing: b, drive, tol });
+  const augerNote = `Печать стоя, ${geared ? 'венцом' : 'задним торцом'} на стол, 2–3 периметра, заполнение 10 %; лопасти под 45° — без поддержек. Левый и правый — разные (зеркальные)`;
+  const augerIds = [
+    printPart(ctx, 'auger-r', 'Шнек правый (левая навивка)', 'drive', augerMirror(node), { finish: 'accent', note: augerNote }),
+    printPart(ctx, 'auger-l', 'Шнек левый (правая навивка)', 'drive', node, { finish: 'accent', note: augerNote }),
+  ];
+  ctx.rolling.push(...augerIds);
+  for (const sy of [-1, 1] as const) ctx.place(augerIds[sy > 0 ? 1 : 0], T().rot(0, 90, 0).move(-xIn + AUGER_GAP, sy * yA, Rt), [0, sy * 1.2, 0]);
+
+  // ---- beams
+  const offs = (() => {
+    if (!geared) return undefined;
+    // the motor inboard of the drum at its height, higher only if the pinion would touch the hull
+    const rop = gearOuterR(c.drive.module, c.drive.pinion);
+    const room = yA - W / 2 - 1 - rop;
+    const phi = cd <= room ? 0 : Math.acos(Math.max(0, room / cd));
+    if (phi > 1.2) ctx.warn('error', `Мотор с пиньоном не помещается между шнеком и корпусом (межосевое ${cd.toFixed(1)} мм) — корпус уже или шестерни мельче`, 'body.width', 'drive.module', 'drive.spur');
+    return { dy: cd * Math.cos(phi), dz: cd * Math.sin(phi), holesAt: 90 - (phi * 180) / Math.PI };
+  })();
+  const common = { yA, zA: Rt - zTop, W, screw: c.print.screw, tol };
+  const front = augerBeam({ ...common, r: augerBeamR(null, axM), axM, motor: null });
+  const rear = augerBeam({ ...common, r: rr, axM: geared ? axM : 0, motor: m, ...(offs ? { offset: offs } : {}) });
+  const beams = [
+    { id: 'auger-beam-front', name: 'Балка шнеков передняя', o: front, tf: T().rot(90, 0, 0).rot(0, 0, -90).move(L / 2, 0, zTop), dir: 1 as const },
+    { id: 'auger-beam-rear', name: 'Балка шнеков задняя (моторы)', o: rear, tf: T().rot(90, 0, 0).rot(0, 0, 90).move(-L / 2, 0, zTop), dir: -1 as const },
+  ];
+  for (const bm of beams) {
+    const id = printPart(ctx, bm.id, bm.name, 'chassis', bm.o.node, { note: `Печать наружной гранью на стол, лапой вверх; 4 периметра${bm.dir < 0 && !coax ? '. Дно кармана мотора ложится мостом' : ''}` });
+    ctx.place(id, bm.tf, [bm.dir * 0.8, 0, 0.2]);
+    for (const [hx, hy] of bm.o.holes) s.holes.push({ x: bm.dir * (xIn - hx), y: hy, m: c.print.screw, seat: AUGER_FOOT.t, note: 'балки шнеков' });
+    s.keepouts.push({ x: bm.dir * (L / 2 - (AUGER_BEAM_T + AUGER_FOOT.len) / 2), y: 0, w: AUGER_BEAM_T + AUGER_FOOT.len, h: W });
+  }
+
+  // ---- stub axles: a screw through the beam, its nut let into the inner face, the bearing on its end
+  const washer = 0.5;
+  const stubL = stockScrew(AUGER_BEAM_T + washer + b.B + 1);
+  const stubId = buyPart(ctx, 'auger-axle', `Винт-ось шнека M${axM}×${stubL}`, 'drive', screwMock(axM, stubL), 'steel');
+  const stubNut = buyPart(ctx, 'auger-axle-nut', `Гайка оси шнека M${axM}`, 'drive', nutMock(axM), 'steel');
+  ctx.allow(stubId, stubNut); // thread
+  const ends = geared ? [1, -1] : [1];
+  for (const sx of ends) for (const sy of [-1, 1]) {
+    // tip toward the drum, the head on the beam's outer face
+    const turn = sx > 0 ? T().rot(0, 90, 0) : T().rot(0, -90, 0);
+    ctx.place(stubId, T().move(0, 0, -stubL).then(turn).move(sx * L / 2, sy * yA, Rt), [sx * 1.4, 0, 0]);
+    ctx.place(stubNut, turn.move(sx * xIn, sy * yA, Rt), [sx * 0.4, 0, 0]);
+    ctx.fix([sx * (L / 2 - stubL), sy * yA, Rt], [sx * L / 2, sy * yA, Rt], axM, 'ось шнека', { drawn: [stubId, stubNut] });
+  }
+  ctx.buy('hardware', 'Винт-ось шнека (DIN 912)', `M${axM}×${stubL}`, 2 * ends.length);
+  ctx.nut(axM, 2 * ends.length, false);
+  ctx.buy('hardware', 'Шайба регулировочная DIN 988', `${axM}×${axM === 3 ? 6 : 8}×${String(washer).replace('.', ',')}`, 2 * ends.length, undefined, 'между гайкой и подшипником шнека');
+  ctx.buy('hardware', 'Подшипник', bearingLabel(b), 2 * ends.length, undefined, 'в торцах шнеков');
+
+  // ---- motors
+  const mo = buyPart(ctx, 'motor', m.name, 'drive', motorMock(m), 'motor', motorSpecLine(c));
+  const seatX = -L / 2 + AUGER_BEAM_T - AUGER_MOTOR_WALL; // the bottom of the beam's motor pocket
+  for (const sy of [-1, 1] as const) {
+    if (tt) {
+      const gb = m.gearbox!;
+      const out = motorOutput(m).p;
+      // the shaft along X, the can inboard behind the beam
+      ctx.place(mo, T().move(0, 0, -out[2]).rot(sy > 0 ? -90 : 90, 0, 0).move(seatX - gb.h / 2, sy * yA, Rt), [-1.4, 0, 0]);
+    } else if (coax) {
+      const xf = -xIn + augerSnout(m, tol).len - AUGER_MOTOR_WALL; // its face against the snout's end wall
+      ctx.place(mo, T().rot(0, 90, 0).move(xf - m.len - m.gearbox!.len, sy * yA, Rt), [-1.4, 0, 0]);
+    } else {
+      ctx.place(mo, T().rot(0, 90, 0).move(seatX - m.len, sy * (yA - offs!.dy), Rt + offs!.dz), [-1.4, 0, 0]);
+    }
+  }
+  ctx.buy('electronics', 'Мотор', motorSpecLine(c), 2);
+  ctx.allow('auger-beam-rear', mo); // seated in its pocket, the shaft through the wall
+  ctx.allow('auger-l', mo);
+  ctx.allow('auger-r', mo);
+  if (tt) {
+    ctx.buy('material', 'Стяжка нейлоновая', '3,6×150 мм', rear.ties * 2, undefined, 'моторы к балке');
+    const reach = m.shaftLen - AUGER_MOTOR_WALL - AUGER_GAP;
+    if (reach < 4) ctx.warn('error', `Вал ${m.name} (${m.shaftLen} мм) почти не входит в шнек (${reach.toFixed(1)} мм)`, 'motor');
+  } else if (coax) {
+    if (m.holeSpacing > 0) ctx.screw(m.screw, 5, 4, 'моторы к балке: изнутри шнека, до его установки');
+  } else {
+    if (!(m.holeSpacing > 0)) ctx.warn('error', `У мотора ${m.name} нет отверстий в торце: к балке шнеков его не привернуть — возьмите 280, 370, 540 или мотор-редуктор`, 'motor');
+    ctx.screwCsk(m.screw, 6, rear.faceScrews.length, 'моторы к балке');
+    // the pinion runs in the drum-to-beam gap on the gear at the drum's end
+    const px = -xIn + AUGER_GAP;
+    const have = m.bossH + m.shaftLen - AUGER_MOTOR_WALL - AUGER_GAP;
+    const pw = Math.min(gw, Math.max(3, have));
+    if (have < Math.min(4, gw)) ctx.warn('warn', `Вал ${m.name} короток: пиньон держится на ${Math.max(0, have).toFixed(1)} мм`, 'motor');
+    const pin = spurGear({ m: c.drive.module, z: c.drive.pinion, width: pw, bore: m.shaftD + tol * 0.5 });
+    const pid = `pinion-${c.drive.pinion}`;
+    const label = `Шестерня ${c.drive.pinion}T m${c.drive.module}`;
+    if (c.make.gears === 'print') printPart(ctx, pid, label, 'drive', pin, { finish: 'accent', note: 'PETG/нейлон, 100 % заполнение; на вал с натягом и каплей клея' });
+    else {
+      buyPart(ctx, pid, label, 'drive', pin, 'brass');
+      ctx.buy('drivetrain', 'Шестерня (пиньон)', `m${c.drive.module} ${c.drive.pinion}T, вал ${m.shaftD}, ширина ${widthText(pw)}`, 2);
+    }
+    for (const sy of [-1, 1]) ctx.place(pid, T().rot(0, 90, 0).move(px, sy * (yA - offs!.dy), Rt + offs!.dz), [-0.4, 0, 0]);
+    ctx.allow(pid, ...augerIds); // teeth in mesh
+    ctx.allow(pid, mo);
+    if (gearOuterR(c.drive.module, c.drive.spur) > Rt - 3) ctx.warn('error', `Венец шнека Ø${(2 * gearOuterR(c.drive.module, c.drive.spur)).toFixed(0)} мм выше лопастей Ø${2 * Rt} — цепляет землю: меньше зубьев или модуль`, 'drive.spur', 'drive.module', 'augers.d');
+    if (gearRootR(c.drive.module, c.drive.spur) < b.D / 2 + 2.4 + 1.2) ctx.warn('error', `Венец шнека мал: внутри него подшипник Ø${b.D} мм — больше зубьев или модуль`, 'drive.spur', 'drive.module', 'drive.axleD');
+  }
+  addMixingDriver(ctx, 2, 'Повороты разностью скоростей шнеков, ход боком — оба шнека в одну сторону');
+  ctx.warn('info', `Шнекоход: ${Math.round(a.lead)} мм за оборот шнека (в рыхлом меньше — пробуксовка). Для снега, песка, грязи и воды; на твёрдом полу вперёд почти не едет, зато катится боком`);
+  if (a.lead / (Math.PI * 2 * Rt) > 0.75) ctx.warn('warn', `Шаг лопастей ${Math.round(a.lead)} мм велик для Ø${Math.round(2 * Rt)}: лопасть стоит почти вдоль шнека и гребёт вбок — шаг до ${Math.floor(0.75 * Math.PI * 2 * Rt)} мм`, 'augers.lead');
+
+  // ---- payload on the hull between the beams' feet
+  const px1 = xIn - AUGER_FOOT.len - 2;
+  addPayload(ctx, s, -px1, px1, zTop, W - 8);
+  const plate = diff(chassisPlate({ L, W, t, r: 6, pattern: c.body.lightening, holes: s.holes, keepouts: s.keepouts, tol }), ...s.extraCuts.map((cut) => move(cut, 0, 0, -clear)));
+  for (const pid of printFlat(ctx, 'hull-plate', 'Днище корпуса', 'chassis', plate, { L, W, t, holesX: s.holes.map((h) => h.x) })) ctx.place(pid, T().move(0, 0, clear), [0, 0, -0.6]);
+  ctx.fixPlate(s.holes, clear, t, 'днище корпуса');
+  ctx.dim('Колея шнеков', [xIn, -yA, Rt], [xIn, yA, Rt]);
+  ctx.dim('Клиренс', [0, 0, 0], [0, 0, clear]);
+  ctx.stats.gearRatio = tt || coax ? m.gearbox!.ratio : c.drive.spur / c.drive.pinion;
+}
+
 // ------------------------------------------------------------------ entry
 
 export function buildAssembly(cfg: Config): Assembly {
@@ -2857,6 +3025,7 @@ export function buildAssembly(cfg: Config): Assembly {
       }
       case 'tank': buildTank(ctx); break;
       case 'skid': buildSkid(ctx); break;
+      case 'screw': buildScrew(ctx); break;
     }
     checkElectrics(ctx);
   } catch (e) {
@@ -2865,15 +3034,18 @@ export function buildAssembly(cfg: Config): Assembly {
   // stats
   // speed from the driven wheels (the rear ones unless front-wheel drive)
   const rearW = wheelsOf(cfg, true).wheels;
-  const R = cfg.type === 'tank' ? sprocketPitchR(cfg.tracks.sprocketTeeth, cfg.tracks.pitch) + cfg.tracks.linkThickness : (cfg.drive.layout === 'fwd' ? cfg.wheels.d : rearW.d) / 2;
+  // (a drum advances by its lead a turn: the radius of a wheel that would)
+  const screw = cfg.type === 'screw';
+  const R = cfg.type === 'tank' ? sprocketPitchR(cfg.tracks.sprocketTeeth, cfg.tracks.pitch) + cfg.tracks.linkThickness
+    : screw ? cfg.augers.lead / (2 * Math.PI) : (cfg.drive.layout === 'fwd' ? cfg.wheels.d : rearW.d) / 2;
   const rpm = motorRpm(cfg);
   // typical load takes ~20 % off the no-load rpm
   // gear motors list rpm at the gearbox output; others at the motor shaft
   const wheelRpm = cfg.motor.gearbox ? rpm : rpm / Math.max(ctx.stats.gearRatio, 0.01);
   ctx.stats.topSpeedKmh = Math.round(((0.8 * wheelRpm) * 2 * Math.PI * R * 60) / 1e6 * 10) / 10;
   if (cfg.steering.kind !== 'skid') ctx.stats.turnRadius = Math.round(cfg.body.wheelbase / Math.tan((cfg.steering.maxAngle * Math.PI) / 180) + cfg.body.track / 2);
-  const W = cfg.type === 'tank' ? cfg.body.track + cfg.tracks.width : Math.max(trackOf(cfg, false) + cfg.wheels.w, trackOf(cfg, true) + rearW.w);
-  const L = Math.max(cfg.body.length + (cfg.body.bumpers ? 30 : 0), cfg.body.wheelbase + (cfg.type === 'tank' ? 2 * R : (cfg.wheels.d + rearW.d) / 2));
+  const W = cfg.type === 'tank' ? cfg.body.track + cfg.tracks.width : screw ? cfg.body.track + cfg.augers.d + 2 * cfg.augers.bladeH : Math.max(trackOf(cfg, false) + cfg.wheels.w, trackOf(cfg, true) + rearW.w);
+  const L = screw ? cfg.body.length : Math.max(cfg.body.length + (cfg.body.bumpers ? 30 : 0), cfg.body.wheelbase + (cfg.type === 'tank' ? 2 * R : (cfg.wheels.d + rearW.d) / 2));
   // height needs the meshes: the worker replaces this with the measured box
   ctx.stats.overall = [Math.round(L), Math.round(W), 0];
   ctx.buy('material', `Филамент ${cfg.print.material}`, 'см. объём деталей', 1, 'катушка');

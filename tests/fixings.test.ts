@@ -63,8 +63,11 @@ group('every screw goes in', () => {
       expect(asm.fixings?.length ?? 0).toBeGreaterThan(8);
       expect(res.warnings.filter((w) => w.key?.startsWith('fix:')).map((w) => w.msg)).toEqual([]);
       expect(res.passed.some((p) => p.startsWith('Винты ('))).toBe(true);
-      // each screw holds at least two parts together
-      for (const f of asm.fixings!) expect(clamped(asm, f, { ev, meshes }).length, `${f.what} at ${f.a.map((v) => v.toFixed(1))}`).toBeGreaterThanOrEqual(2);
+      // each screw holds at least two parts together; one with its own nut (an axle) stands on a single part
+      for (const f of asm.fixings!) {
+        const least = f.drawn?.some((id) => id.endsWith('-nut')) ? 1 : 2;
+        expect(clamped(asm, f, { ev, meshes }).length, `${f.what} at ${f.a.map((v) => v.toFixed(1))}`).toBeGreaterThanOrEqual(least);
+      }
     }, 120000);
   }
 });

@@ -10,7 +10,7 @@ import { normalizeBoard } from './boardSpec';
  *
  * Frame: X forward, Y left, Z up, mm.
  */
-export type ChassisType = 'buggy' | 'truck' | 'crawler' | 'tank' | 'skid';
+export type ChassisType = 'buggy' | 'truck' | 'crawler' | 'tank' | 'skid' | 'screw';
 export type Make = 'print' | 'buy';
 
 export interface Config {
@@ -145,6 +145,18 @@ export interface Config {
     tensioner: boolean;
     /** the tensioner's compression spring: free length, outer Ø, wire Ø, active coils (0 = from its pitch) */
     spring: TensionSpring;
+  };
+
+  /** screw-propelled vehicle: the two helical drums, as long as the hull (body.length) between its beams */
+  augers: {
+    /** drum outer Ø without the blades */
+    d: number;
+    /** advance per turn, mm */
+    lead: number;
+    /** blades per drum */
+    starts: number;
+    /** blade height over the drum */
+    bladeH: number;
   };
 
   motor: MotorSpec;
@@ -323,6 +335,14 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   t.tensioner = t.tensioner === true;
   t.spring = normalizeTensionSpring(t.spring);
 
+  const au = c.augers;
+  au.d = clamp(au.d, 24, 160);
+  au.lead = clamp(au.lead, 20, 300);
+  au.starts = Math.round(clamp(au.starts, 1, 4));
+  au.bladeH = clamp(au.bladeH, 2, 40);
+  // the drums turn on M3 / M4 screws: their bearing's bore
+  if (c.type === 'screw') d.axleD = d.axleD < 3.5 ? 3 : 4;
+
   // the same for the axles' own bearing
   d.bearingCustom = normalizeBearingCustom(d.bearingCustom);
   if (d.bearing !== 'custom' && (typeof d.bearing !== 'string' || bearing(d.bearing)?.d !== bearingBore(d.axleD))) d.bearing = '';
@@ -353,6 +373,11 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
     b.frame = 'plate';
   }
   if (c.type === 'skid') d.layout = 'dual';
+  if (c.type === 'screw') {
+    d.layout = 'dual';
+    b.frame = 'plate';
+    b.bumpers = false;
+  }
   if (d.layout === 'dual') {
     c.steering.kind = 'skid';
   } else {
@@ -361,10 +386,15 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   }
   if (d.layout === 'awd') d.transfer = 'shaft';
   if (d.transfer === 'shaft' && b.frame === 'plate' && c.type !== 'buggy') b.frame = 'ladder';
-  if (c.type === 'tank') c.suspension.kind = 'rigid';
+  if (!hasWheels(c)) c.suspension.kind = 'rigid';
   if (c.suspension.kind === 'leaf' && b.frame === 'plate') b.frame = 'ladder';
+  // the hull lies between the drums, the blades' tips 3 mm off it
+  if (c.type === 'screw') {
+    b.track = Math.max(b.track, au.d + 2 * au.bladeH + 36);
+    b.width = Math.min(b.width, Math.floor(b.track - au.d - 2 * au.bladeH - 6));
+  }
   // chassis must fit between the wheels (wheeled types)
-  if (c.type !== 'tank') {
+  if (hasWheels(c)) {
     const maxW = b.track - w.w - 6;
     if (b.width > maxW) b.width = Math.max(30, maxW);
   }
@@ -373,6 +403,13 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   c.boards = Array.isArray(c.boards) ? c.boards.map(normalizeBoard) : [];
   return c;
 }
+
+/** Screw-propelled vehicle: end beam thickness and the drum's gap to it — the drum fills the hull's length between them. */
+export const AUGER_BEAM_T = 7;
+export const AUGER_GAP = 1;
+
+/** It runs on wheels: not a tank (tracks), not a screw-propelled vehicle (helical drums). */
+export const hasWheels = (c: Config): boolean => c.type !== 'tank' && c.type !== 'screw';
 
 /** Gear sizes in use: typed ones for bought gears, else the automatic ones. */
 export function gearSizes(c: Config): { spurW: number; bevelM: number; bevelFace: number } {
@@ -396,7 +433,7 @@ export function axleBearing(c: Config): BearingSpec {
 }
 
 export function wheelsOf(c: Config, rear: boolean): Config {
-  if (!rear || c.type === 'skid' || c.type === 'tank') return c;
+  if (!rear || c.type === 'skid' || !hasWheels(c)) return c;
   const d = c.wheels.dRear > 0 && c.type === 'buggy' ? c.wheels.dRear : c.wheels.d;
   const w = c.wheels.wRear > 0 ? c.wheels.wRear : c.wheels.w;
   return d === c.wheels.d && w === c.wheels.w ? c : { ...c, wheels: { ...c.wheels, d, w } };
@@ -404,5 +441,5 @@ export function wheelsOf(c: Config, rear: boolean): Config {
 
 /** Track of the rear axle (x < 0) or the front one; skid and tank keep one track. */
 export function trackOf(c: Config, rear: boolean): number {
-  return rear && c.body.trackRear > 0 && c.type !== 'skid' && c.type !== 'tank' ? c.body.trackRear : c.body.track;
+  return rear && c.body.trackRear > 0 && c.type !== 'skid' && hasWheels(c) ? c.body.trackRear : c.body.track;
 }

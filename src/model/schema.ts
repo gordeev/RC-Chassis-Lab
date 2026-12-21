@@ -6,7 +6,7 @@
 import { BATTERIES, BOARDS, LINEARS, MOTORS, SERVOS, SPRINGS } from './catalog';
 import { VARIANTS } from './presets';
 import { BEARINGS, bearingBore, bearingForShaft, bearingLabel, wheelBearingFor } from './catalog/hardware';
-import { axleBearing, type Config } from './config';
+import { AUGER_BEAM_T, AUGER_GAP, axleBearing, hasWheels, type Config } from './config';
 
 type Show = (c: Config) => boolean;
 
@@ -36,7 +36,10 @@ export interface Section {
   show?: Show;
 }
 
-const wheeled: Show = (c) => c.type !== 'tank';
+const wheeled: Show = hasWheels;
+const augers: Show = (c) => c.type === 'screw';
+/** a pinion on the motor's shaft: not with a gearmotor in the screw vehicle's drum */
+const gearStage: Show = (c) => c.motor.kind !== 'tt' && !(augers(c) && !!c.motor.gearbox);
 const solidAxle: Show = (c) => c.type === 'truck' || c.type === 'crawler';
 const servoSteer: Show = (c) => c.steering.kind === 'servo';
 const linearSteer: Show = (c) => c.steering.kind === 'linear';
@@ -52,24 +55,24 @@ export const SECTIONS: Section[] = [
     icon: 'ruler',
     fields: [
       // first row: another preset of the same chassis type (picking one applies it; see variantConfig)
-      ...(['buggy', 'truck', 'crawler', 'tank', 'skid'] as const).map((t) => ({
+      ...(['buggy', 'truck', 'crawler', 'tank', 'skid', 'screw'] as const).map((t) => ({
         kind: 'select' as const,
         path: 'variant',
         label: 'Пресет',
-        options: [{ value: '', label: 'Стандарт' }, ...VARIANTS.filter((v) => v.type === t).map((v) => ({ value: v.id, label: v.title }))],
+        options: [{ value: '', label: t === 'screw' ? 'Шнекоход' : 'Стандарт' }, ...VARIANTS.filter((v) => v.type === t).map((v) => ({ value: v.id, label: v.title }))],
         hint: 'Готовая сборка этого типа: выберите и меняйте параметры дальше. Печать и стол сохраняются',
         show: (c: Config) => c.type === t,
       })),
-      { kind: 'number', path: 'body.wheelbase', label: 'Колёсная база', unit: 'мм', min: 60, max: 600, step: 1, hint: 'Между осями (танк: звезда–ленивец)' },
-      { kind: 'number', path: 'body.track', label: 'Колея', unit: 'мм', min: 50, max: 500, step: 1, hint: 'Между центрами колёс/гусениц' },
+      { kind: 'number', path: 'body.wheelbase', label: 'Колёсная база', unit: 'мм', min: 60, max: 600, step: 1, hint: 'Между осями (танк: звезда–ленивец)', show: (c) => !augers(c) },
+      { kind: 'number', path: 'body.track', label: 'Колея', unit: 'мм', min: 50, max: 500, step: 1, hint: 'Между центрами колёс, гусениц или шнеков' },
       { kind: 'toggle', path: 'body.compact', label: 'Суперкомпакт', hint: 'Площадка электроники над аккумулятором и мотором с шестернями: шасси можно сделать короче', show: (c) => c.type === 'buggy' },
-      { kind: 'number', path: 'body.trackRear', label: 'Колея сзади', unit: 'мм', min: 0, max: 500, step: 1, hint: '0 — как спереди', show: (c) => c.type !== 'skid' && c.type !== 'tank' },
+      { kind: 'number', path: 'body.trackRear', label: 'Колея сзади', unit: 'мм', min: 0, max: 500, step: 1, hint: '0 — как спереди', show: (c) => c.type !== 'skid' && hasWheels(c) },
       { kind: 'number', path: 'body.clearance', label: 'Клиренс', unit: 'мм', min: 3, max: 150, step: 1, hint: 'От земли до днища шасси/рамы' },
       { kind: 'number', path: 'body.length', label: 'Длина шасси', unit: 'мм', min: 60, max: 800, step: 1 },
       { kind: 'number', path: 'body.width', label: 'Ширина шасси', unit: 'мм', min: 30, max: 400, step: 1, hint: 'Плита или рама по наружным лонжеронам' },
       { kind: 'number', path: 'body.thickness', label: 'Толщина плиты', unit: 'мм', min: 2, max: 10, step: 0.5 },
       { kind: 'segmented', path: 'body.lightening', label: 'Облегчение', options: [{ value: 'none', label: 'Нет' }, { value: 'hex', label: 'Соты' }, { value: 'circles', label: 'Круги' }, { value: 'slots', label: 'Пазы' }] },
-      { kind: 'toggle', path: 'body.bumpers', label: 'Бамперы' },
+      { kind: 'toggle', path: 'body.bumpers', label: 'Бамперы', show: (c) => !augers(c) },
     ],
   },
   {
@@ -81,7 +84,7 @@ export const SECTIONS: Section[] = [
       { kind: 'number', path: 'wheels.d', label: 'Диаметр', unit: 'мм', min: 30, max: 250, step: 1 },
       { kind: 'number', path: 'wheels.w', label: 'Ширина', unit: 'мм', min: 8, max: 120, step: 1 },
       { kind: 'number', path: 'wheels.dRear', label: 'Диаметр сзади', unit: 'мм', min: 0, max: 250, step: 1, hint: '0 — как спереди', show: (c) => c.type === 'buggy' },
-      { kind: 'number', path: 'wheels.wRear', label: 'Ширина сзади', unit: 'мм', min: 0, max: 120, step: 1, hint: '0 — как спереди', show: (c) => c.type !== 'skid' && c.type !== 'tank' },
+      { kind: 'number', path: 'wheels.wRear', label: 'Ширина сзади', unit: 'мм', min: 0, max: 120, step: 1, hint: '0 — как спереди', show: (c) => c.type !== 'skid' && hasWheels(c) },
       { kind: 'segmented', path: 'wheels.rim', label: 'Диск', options: [{ value: 'spoke5', label: '5 спиц' }, { value: 'dish', label: 'Колпак' }, { value: 'beadlock', label: 'Бедлок' }, { value: 'mesh', label: 'Сетка' }] },
       { kind: 'segmented', path: 'wheels.tread', label: 'Протектор', options: [{ value: 'knobby', label: 'Шипы' }, { value: 'crawler', label: 'Краулер' }, { value: 'chevron', label: 'Ёлка' }, { value: 'slick', label: 'Слик' }] },
       { kind: 'number', path: 'wheels.rimRatio', label: 'Диск / шина', min: 0.4, max: 0.9, step: 0.01, hint: 'Отношение диаметра диска к диаметру шины' },
@@ -96,7 +99,7 @@ export const SECTIONS: Section[] = [
           ...BEARINGS.filter((b) => b.d === D).map((b) => ({ value: b.id, label: bearingLabel(b) })),
           { value: 'custom', label: 'Свой размер…' },
         ],
-        show: (c: Config) => c.type !== 'tank' && c.wheels.hub === 'bearing' && bearingBore(c.drive.axleD) === D,
+        show: (c: Config) => hasWheels(c) && c.wheels.hub === 'bearing' && bearingBore(c.drive.axleD) === D,
       })),
       // the typed size behind the "Свой размер…" option
       ...([
@@ -148,6 +151,19 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
+    id: 'augers',
+    title: 'Шнеки',
+    icon: 'auger',
+    show: augers,
+    fields: [
+      { kind: 'number', path: 'augers.d', label: 'Диаметр барабана', unit: 'мм', min: 24, max: 160, step: 1, hint: 'Без лопастей. Чем толще барабан, тем меньше тонет в снегу и грязи' },
+      { kind: 'number', path: 'augers.bladeH', label: 'Высота лопасти', unit: 'мм', min: 2, max: 40, step: 0.5, hint: 'Выше — цепче в рыхлом, но больше нужен момент' },
+      { kind: 'number', path: 'augers.lead', label: 'Шаг спирали', unit: 'мм', min: 20, max: 300, step: 1, hint: 'Сколько машина проходит за оборот шнека без пробуксовки. Меньше шаг — больше тяга, ниже скорость' },
+      { kind: 'number', path: 'augers.starts', label: 'Лопастей на шнек', min: 1, max: 4, step: 1 },
+      { kind: 'info', text: (c) => `Длина шнека ${Math.round(c.body.length - 2 * (AUGER_BEAM_T + AUGER_GAP))} мм — от длины шасси; печатается стоя. Левый и правый — зеркальные.` },
+    ],
+  },
+  {
     id: 'drive',
     title: 'Трансмиссия',
     icon: 'gear',
@@ -162,18 +178,19 @@ export const SECTIONS: Section[] = [
         hint: 'Одна крестовина на упоре руля крутит колесо рывками (дважды за оборот). Сдвоенный кардан — две крестовины по бокам шкворня, почти ШРУС; кулак и C-хаб крупнее',
         show: (c) => solidAxle(c) && (c.drive.layout === 'awd' || c.drive.layout === 'fwd') && c.make.driveshafts === 'print',
       },
-      { kind: 'info', text: (c) => c.drive.transfer === 'shaft' ? 'Мотор в раздатке на раме, момент на мосты через карданы.' : c.type === 'buggy' ? 'Прямой привод: шестерня мотора на ведомой шестерне сплошной оси.' : 'Независимые моторы бортов, поворот разностью скоростей.' },
+      { kind: 'info', text: (c) => c.drive.transfer === 'shaft' ? 'Мотор в раздатке на раме, момент на мосты через карданы.' : c.type === 'buggy' ? 'Прямой привод: шестерня мотора на ведомой шестерне сплошной оси.' : augers(c) ? (c.motor.gearbox ? 'Мотор-редуктор крутит шнек прямо своим валом.' : 'Пиньон мотора крутит венец на торце шнека.') : 'Независимые моторы бортов, поворот разностью скоростей.' },
       { kind: 'number', path: 'drive.motorsPerSide', label: 'Моторов на борт', min: 1, max: 2, step: 1, show: (c) => c.type === 'skid' },
       { kind: 'number', path: 'drive.mountWall', label: 'Стенка моторамы', unit: 'мм', min: 0, max: 8, step: 0.2, hint: '0 — авто (по подшипнику в стенке). Для микро-машинок 2–3 мм', show: (c) => (c.type === 'skid' || c.type === 'buggy' || c.type === 'tank') && c.motor.kind !== 'tt' },
-      { kind: 'number', path: 'drive.module', label: 'Модуль шестерён', unit: 'm', min: 0.3, max: 2, step: 0.1, show: (c) => c.motor.kind !== 'tt' },
-      { kind: 'number', path: 'drive.pinion', label: 'Пиньон', unit: 'зуб', min: 8, max: 40, step: 1, show: (c) => c.motor.kind !== 'tt' },
-      { kind: 'number', path: 'drive.spur', label: 'Ведомая', unit: 'зуб', min: 15, max: 120, step: 1, show: (c) => c.motor.kind !== 'tt' },
+      { kind: 'number', path: 'drive.module', label: 'Модуль шестерён', unit: 'm', min: 0.3, max: 2, step: 0.1, show: gearStage },
+      { kind: 'number', path: 'drive.pinion', label: 'Пиньон', unit: 'зуб', min: 8, max: 40, step: 1, show: gearStage },
+      { kind: 'number', path: 'drive.spur', label: 'Ведомая', unit: 'зуб', min: 15, max: 120, step: 1, show: gearStage },
       { kind: 'number', path: 'drive.ring', label: 'Коронная', unit: 'зуб', min: 15, max: 60, step: 1, show: solidAxle },
       { kind: 'number', path: 'drive.ringPinion', label: 'Ведущая моста', unit: 'зуб', min: 6, max: 20, step: 1, show: solidAxle },
       { kind: 'number', path: 'drive.gearWidth', label: 'Ширина шестерён', unit: 'мм', min: 0, max: 20, step: 0.5, hint: 'Ширина зуба ваших покупных шестерён; 0 — авто', show: (c) => c.make.gears === 'buy' && c.motor.kind !== 'tt' },
       { kind: 'number', path: 'drive.bevelModule', label: 'Модуль конической пары', min: 0, max: 3, step: 0.05, hint: '0 — как у редуктора', show: (c) => c.make.gears === 'buy' && solidAxle(c) },
       { kind: 'number', path: 'drive.bevelFace', label: 'Ширина зуба конической', unit: 'мм', min: 0, max: 20, step: 0.5, hint: '0 — авто', show: (c) => c.make.gears === 'buy' && solidAxle(c) },
-      { kind: 'number', path: 'drive.axleD', label: 'Диаметр осей', unit: 'мм', min: 1.5, max: 8, step: 0.1, hint: 'Стальной пруток или спица; подшипники и стопорные кольца подбираются под него' },
+      { kind: 'number', path: 'drive.axleD', label: 'Диаметр осей', unit: 'мм', min: 1.5, max: 8, step: 0.1, hint: 'Стальной пруток или спица; подшипники и стопорные кольца подбираются под него', show: (c) => !augers(c) },
+      { kind: 'segmented', path: 'drive.axleD', label: 'Винт-ось шнека', options: [{ value: 3, label: 'M3' }, { value: 4, label: 'M4' }], hint: 'Шнек крутится на подшипнике на этом винте', show: augers },
       // the bearings the axles run in: one selector per bore, as for the wheel hubs
       ...BORES.map((D) => ({
         kind: 'select' as const,
@@ -206,7 +223,7 @@ export const SECTIONS: Section[] = [
         text: (c) => {
           const b = axleBearing(c);
           const name = b.id === 'custom' ? `свой ${b.d}×${b.D}×${b.B}` : bearingLabel(b);
-          const where = solidAxle(c) ? 'в мостах и редукторе' : c.type === 'buggy' ? 'в опорах задней оси и мотораме' : 'в моторамах';
+          const where = solidAxle(c) ? 'в мостах и редукторе' : c.type === 'buggy' ? 'в опорах задней оси и мотораме' : augers(c) ? 'в торцах шнеков' : 'в моторамах';
           const smallBore = b.d < c.drive.axleD ? ' — внутренний Ø меньше оси!' : '';
           return `Оси вращаются в подшипниках ${name} (внутр. Ø${b.d}, наружн. Ø${b.D}, ширина ${b.B} мм) ${where}.${smallBore}`;
         },
@@ -316,9 +333,9 @@ export const SECTIONS: Section[] = [
     icon: 'printer',
     fields: [
       { kind: 'segmented', path: 'make.tires', label: 'Шины', options: MAKE, show: wheeled },
-      { kind: 'segmented', path: 'make.axles', label: 'Оси', options: MAKE, hint: 'Покупка = стальной пруток' },
+      { kind: 'segmented', path: 'make.axles', label: 'Оси', options: MAKE, hint: 'Покупка = стальной пруток', show: (c) => !augers(c) },
       { kind: 'segmented', path: 'make.gears', label: 'Шестерни', options: MAKE },
-      { kind: 'segmented', path: 'make.links', label: 'Тяги', options: MAKE, show: (c) => c.type !== 'tank' && c.type !== 'skid' },
+      { kind: 'segmented', path: 'make.links', label: 'Тяги', options: MAKE, show: (c) => hasWheels(c) && c.type !== 'skid' },
       { kind: 'segmented', path: 'make.leafSprings', label: 'Рессоры', options: MAKE, show: (c) => solidAxle(c) && c.suspension.kind === 'leaf' },
       { kind: 'segmented', path: 'make.shocks', label: 'Амортизаторы', options: MAKE, show: (c) => solidAxle(c) && c.suspension.kind === 'coil' },
       { kind: 'segmented', path: 'make.driveshafts', label: 'Карданы', options: MAKE, show: (c) => c.drive.transfer === 'shaft' },

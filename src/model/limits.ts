@@ -1,4 +1,4 @@
-import { axleBearing, gearSizes, trackOf, wheelsOf, type Config } from './config';
+import { AUGER_BEAM_T, AUGER_GAP, axleBearing, gearSizes, hasWheels, trackOf, wheelsOf, type Config } from './config';
 
 /**
  * Allowed range of the parameters whose sensible range depends on other
@@ -43,7 +43,7 @@ export function paramLimits(c: Config): Record<string, Limit> {
     }
   };
 
-  const wheeled = c.type !== 'tank';
+  const wheeled = hasWheels(c);
   const steered = c.type === 'buggy' || c.type === 'truck' || c.type === 'crawler';
   const buggy = c.type === 'buggy';
   const shaftAxle = c.type === 'truck' || c.type === 'crawler';
@@ -140,6 +140,17 @@ export function paramLimits(c: Config): Record<string, Limit> {
         setMax('body.wheelbase', c.body.length - 80, `Рессорам нужен свес рамы ≥ 40 мм за каждым мостом`);
       }
     }
+  }
+
+  // Screw-propelled vehicle: the hull between the drums, below their axes, the drums as tall as they print.
+  if (c.type === 'screw') {
+    const D = c.augers.d + 2 * c.augers.bladeH;
+    setMax('body.width', Math.floor(c.body.track - D - 6), `Шире пространства между шнеками (колея ${mm(c.body.track)}, шнек Ø${mm(D)} с лопастями)`);
+    setMin('body.track', D + c.body.width + 6, `Корпус ${mm(c.body.width)} мм не помещается между шнеками Ø${mm(D)}`);
+    setMax('augers.d', c.body.track - c.body.width - 6 - 2 * c.augers.bladeH, `Шнеки заденут корпус ${mm(c.body.width)} мм при колее ${mm(c.body.track)} мм`);
+    setMax('augers.bladeH', (c.body.track - c.body.width - 6 - c.augers.d) / 2, `Лопасти заденут корпус ${mm(c.body.width)} мм при колее ${mm(c.body.track)} мм`);
+    setMax('body.clearance', Math.floor(D / 2 - c.body.thickness - 4), `Днище висит под осями шнеков (ось на высоте ${mm(D / 2)} мм)`);
+    setMax('body.length', Math.floor(c.print.bedZ + 2 * (AUGER_BEAM_T + AUGER_GAP)), `Шнек печатается стоя: выше ${mm(c.print.bedZ)} мм стол по Z не даёт`);
   }
 
   return out;

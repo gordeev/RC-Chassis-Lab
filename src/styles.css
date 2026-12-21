@@ -407,12 +407,19 @@ input[type='color'] { width: 44px; height: 28px; padding: 2px; border: 1px solid
 .toast.out { opacity: 0; transform: translateY(8px); }
 
 /* ------------------------------------------------------------------ responsive */
-@media (max-width: 1560px) {
+@media (max-width: 1900px) {
   .type small { display: none; }
   .type { grid-template-rows: auto; grid-template-columns: 44px auto; padding: 6px 12px 6px 6px; }
   .type svg { grid-row: 1; width: 44px; height: 22px; }
   .brand span { display: none; }
   .brand { min-width: 0; }
+}
+/* the picture over the name: all types stay in sight */
+@media (max-width: 1440px) {
+  .types { gap: 2px; }
+  .type { grid-template-columns: auto; grid-template-rows: auto auto; justify-items: center; row-gap: 3px; padding: 4px 9px 5px; }
+  .type svg { grid-row: 1; }
+  .type b { font-size: 13px; }
 }
 @media (max-width: 1280px) {
   .app { grid-template-columns: 300px minmax(0, 1fr) 320px; }
