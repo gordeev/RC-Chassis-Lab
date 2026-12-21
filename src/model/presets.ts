@@ -195,6 +195,35 @@ export const VARIANTS: Variant[] = [
     }),
   },
   {
+    type: 'buggy', id: 'drift', title: 'Дрифт 1:10',
+    hint: 'Низкая плита, слики Ø64, вынос ±50°, спереди двойные рычаги с амортизаторами, бесколлекторный 3650',
+    patch: () => ({
+      name: 'Дрифт-кар',
+      body: { wheelbase: 257, track: 178, clearance: 10, length: 330, width: 100, lightening: 'slots' },
+      wheels: { d: 64, w: 26, rim: 'mesh', tread: 'slick', rimRatio: 0.7, hub: 'hex12' },
+      drive: { module: 0.6, pinion: 18, spur: 74 },
+      steering: { maxAngle: 50 },
+      suspension: { front: 'wishbone', travel: 8, spring: must(getSpring('buggy-16'), 'spring') },
+      motor: must(getMotor('bl3650'), 'motor'),
+      servo: must(getServo('ds3218'), 'servo'),
+      battery: { ...must(getBattery('lipo-2s-5000'), 'battery'), series: 1, parallel: 1 },
+      boards: boards('esc-bl-60a', 'rx-4ch'),
+    }),
+  },
+  {
+    type: 'buggy', id: 'prerunner', title: 'Прераннер',
+    hint: 'Высокая машина для бездорожья: колёса Ø100 с бедлоками, спереди двойные рычаги с ходом 20 мм, мотор 540',
+    patch: () => ({
+      name: 'Прераннер',
+      body: { wheelbase: 240, track: 206, clearance: 28, length: 300, width: 96, lightening: 'hex' },
+      wheels: { d: 100, w: 40, rim: 'beadlock', tread: 'crawler', rimRatio: 0.55, hub: 'hex12' },
+      drive: { module: 1, pinion: 10, spur: 56 },
+      steering: { maxAngle: 35 },
+      suspension: { front: 'wishbone', travel: 20, spring: must(getSpring('long-50'), 'spring') },
+      motor: must(getMotor('540'), 'motor'),
+    }),
+  },
+  {
     type: 'truck', id: 'short', title: 'Короткий трак',
     hint: 'База 230 мм, колёса Ø90, рама короче',
     patch: () => ({
@@ -215,6 +244,17 @@ export const VARIANTS: Variant[] = [
       name: 'Короткий краулер',
       body: { wheelbase: 220, length: 340 },
       wheels: { d: 100, w: 40 },
+    }),
+  },
+  {
+    type: 'crawler', id: 'links', title: 'Краулер на тягах',
+    hint: 'Мосты на продольных тягах с пружинными амортизаторами вместо рессор, длинная база — карданы стоят ровнее',
+    patch: () => ({
+      name: 'Краулер на тягах',
+      body: { wheelbase: 270, length: 350, track: 188, width: 76 },
+      wheels: { d: 100, w: 38 },
+      steering: { maxAngle: 30 },
+      suspension: { kind: 'coil', spring: must(getSpring('crawler-45'), 'spring') },
     }),
   },
   {

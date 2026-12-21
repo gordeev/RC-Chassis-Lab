@@ -95,10 +95,11 @@ export function dovetailSpan(w: number, pad = 5): [number, number] {
  * dovetail keys, the next one the sockets (`fit` clearance per side). Keys go
  * through the whole height (zLo..zHi) so every piece prints flat as before.
  */
-export function dovetailSplit(node: S3, cuts: number[], o: { w: number; zLo: number; zHi: number; fit: number }): S3[] {
+export function dovetailSplit(node: S3, cuts: number[], o: { w: number; zLo: number; zHi: number; fit: number; span?: number }): S3[] {
   const big = 5000;
   const h = o.zHi - o.zLo + 2;
-  const zone = (lo: number, hi: number) => move(box(hi - lo, o.w + 40, h, 'xy'), (lo + hi) / 2, 0, o.zLo - 1);
+  // `span`: full width where the part is wider than at the cuts (wings)
+  const zone = (lo: number, hi: number) => move(box(hi - lo, Math.max(o.w, o.span ?? 0) + 40, h, 'xy'), (lo + hi) / 2, 0, o.zLo - 1);
   const xs = [-big, ...cuts, big];
   const out: S3[] = [];
   for (let i = 0; i + 1 < xs.length; i++) {

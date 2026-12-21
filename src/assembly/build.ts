@@ -69,15 +69,15 @@ function printPart(ctx: Ctx, id: string, name: string, group: PartDef['group'], 
  * `avoid` x-intervals (cut-outs). Returns the piece ids; the caller places each one with
  * the transform it would give the whole part.
  */
-function printFlat(ctx: Ctx, id: string, name: string, group: PartDef['group'], node: S3, o: { L: number; W: number; t: number; holesX: number[]; avoid?: [number, number][] }, opts: { finish?: Finish; note?: string } = {}): string[] {
+function printFlat(ctx: Ctx, id: string, name: string, group: PartDef['group'], node: S3, o: { L: number; W: number; t: number; holesX: number[]; avoid?: [number, number][]; span?: number }, opts: { finish?: Finish; note?: string } = {}): string[] {
   const c = ctx.cfg;
   const [a, b] = dovetailSpan(o.W, 4 + screwSpec(c.print.screw).headD / 2);
   const avoid: [number, number][] = [...o.holesX.map((x): [number, number] => [x - b, x - a]), ...(o.avoid ?? [])];
-  const cuts = cutPlan(o.L, maxPieceLen(o.W, c.print.bedX, c.print.bedY) - KEY.depth, avoid);
+  const cuts = cutPlan(o.L, maxPieceLen(Math.max(o.W, o.span ?? 0), c.print.bedX, c.print.bedY) - KEY.depth, avoid);
   if (!cuts.length) return [printPart(ctx, id, name, group, node, opts)];
   const n = cuts.length + 1;
   const note = `${opts.note ? `${opts.note}. ` : ''}Длиннее стола: ${n} части на ласточкиных хвостах, склеить (эпоксидка или суперклей)`;
-  return dovetailSplit(node, cuts, { w: o.W, zLo: 0, zHi: o.t, fit: Math.max(0.1, c.print.tol * 0.75) })
+  return dovetailSplit(node, cuts, { w: o.W, zLo: 0, zHi: o.t, fit: Math.max(0.1, c.print.tol * 0.75), span: o.span })
     .map((piece, i) => printPart(ctx, `${id}-${i + 1}`, `${name}, часть ${i + 1} из ${n}`, group, piece, { ...opts, note }));
 }
 
@@ -185,6 +185,8 @@ function addWheelSet(ctx: Ctx, base: Config, xs: number[], opts: { dBore?: Shaft
   if (c.wheels.hub === 'bearing' && !opts.dBore) {
     ctx.buy('hardware', 'Подшипник', bearingLabel(wheelBearing(c)), xs.length * 4, undefined, 'в ступицы колёс');
   }
+  // the flat a thin axle gets by hand under the hub's D bore is not drawn on the rod
+  if (hub && !hubPinned(c)) ctx.allow(hub, 'axle-rear', 'axle-front', 'stub-axle', 'axle-stub-front');
   if (hub && hubPinned(c)) ctx.buy('hardware', 'Штифт стальной', `Ø1.8×${c.wheels.hub === 'hex12' ? 14 : 9}`, xs.length * 2);
   if (collarId) {
     const cs = collarSize(d);
@@ -575,6 +577,7 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
   const ro = gearOuterR(d.module, d.spur);
   // the spur may dip through the plate: cut a slot there
   s.extraCuts.push(move(box(ro * 2 + 6, gw + 5, 400, 'xy'), o.ax, gy + (o.side * gw) / 2, -200));
+  s.keepouts.push({ x: o.ax, y: gy + (o.side * gw) / 2, w: ro * 2 + 6, h: gw + 5 }); // no screw (of a bumper) there
   if (o.az - ro < 4) ctx.warn('error', `Ведомая шестерня (Ø${(2 * ro).toFixed(0)}) почти касается земли — уменьшите число зубьев/модуль или увеличьте колёса`);
   ctx.buy('electronics', 'Мотор', motorSpecLine(c), 1);
   // footprint of mount + motor + gears (payload planning, neighbouring parts)
@@ -779,6 +782,13 @@ function buildBuggy(ctx: Ctx): void {
     ctx.warn('info', `Плита у задней оси расширена до ${Math.round(2 * (bbY + bbT / 2 + 1))} мм: опоры подшипников стоят у колёс, мотор с шестернями (${Math.round(stageW)} мм) между ними`, 'body.width');
   }
   const fwd = addSideDrive(ctx, s, { ax: rearX, az: RR, baseZ: zTop, side: 1, yFace: -1.2 - gwDrive / 2, tag: '', forward: 1, fitBetween: [-bbY + bbT / 2 + 2, bbY - bbT / 2 - 2] });
+  // a long motor's mount reaches past the plate's side beside the blocks: the plate follows its screws
+  const outside = s.holes.filter((h) => Math.abs(h.y) > plateW / 2 - 4);
+  if (outside.length) {
+    const x1 = Math.max(...outside.map((h) => h.x)) + 7;
+    const x0 = Math.min(rearX, ...outside.map((h) => h.x - 7));
+    rearWings.push({ x: (x0 + x1) / 2, len: x1 - x0, halfW: Math.max(...outside.map((h) => Math.abs(h.y))) + 6 });
+  }
   const bbId = printPart(ctx, 'bearing-block', 'Опора подшипника', 'drive', bb.node, { note: 'Печать на боку (профилем на стол): нагрузка от оси вдоль слоёв, без поддержек' });
   let blocks = 0;
   for (const sy of [1, -1] as const) {
@@ -1391,8 +1401,9 @@ function buildBuggy(ctx: Ctx): void {
     chassisPlate({ L: c.body.length, W: plateW, t, r: 8, pattern: c.body.lightening, holes: s.holes.map((h) => ({ ...h })), keepouts: s.keepouts, tol, noseTaper: plateW * 0.16, wings: rearWings }),
     ...s.extraCuts.map((cut) => move(cut, 0, 0, -clear)),
   );
-  const axleZones: [number, number][] = [frontX, rearX].map((x) => [x - 30, x + 30]);
-  for (const pid of printFlat(ctx, 'chassis-plate', 'Плита шасси', 'chassis', plate, { L: c.body.length, W: plateW, t, holesX: s.holes.map((h) => h.x), avoid: axleZones }, { note: 'Заполнение 30–40 %, 4 периметра' })) ctx.place(pid, T().move(0, 0, clear), [0, 0, -0.6]);
+  const axleZones: [number, number][] = [...[frontX, rearX].map((x): [number, number] => [x - 30, x + 30]), ...rearWings.map((w): [number, number] => [w.x - w.len / 2 - 1, w.x + w.len / 2 + 1])];
+  const span = 2 * Math.max(0, ...rearWings.map((w) => w.halfW));
+  for (const pid of printFlat(ctx, 'chassis-plate', 'Плита шасси', 'chassis', plate, { L: c.body.length, W: plateW, t, holesX: s.holes.map((h) => h.x), avoid: axleZones, span }, { note: 'Заполнение 30–40 %, 4 периметра' })) ctx.place(pid, T().move(0, 0, clear), [0, 0, -0.6]);
   ctx.fixPlate(s.holes, clear, t, 'плита шасси');
   ctx.dim('Колёсная база', [rearX, ht + g.w / 2 + 8, 0.5], [frontX, ht + g.w / 2 + 8, 0.5]);
   ctx.dim('Клиренс', [0, -plateW / 2 - 4, 0], [0, -plateW / 2 - 4, clear]);

@@ -89,3 +89,27 @@ describe('buggy: small builds, plate servo, big steering angles, rear bearings',
     }, 60000);
   }
 });
+
+describe('any motor and thin axles', () => {
+  const car = (patch: (c: Config) => void): Config => {
+    const c = presetConfig('buggy');
+    patch(c);
+    return normalizeConfig(c, c);
+  };
+  it('brushless cans sit in their mount, the rear bumper keeps off the spur, a 3 mm axle in its D bore is no clash', async () => {
+    const cars: [string, Config][] = [
+      ...(['bl2845', 'bl3650'] as const).map((id) => [id, car((c) => { c.motor = structuredClone(getMotor(id)!); })] as [string, Config]),
+      ['narrow plate', car((c) => { c.body.width = 80; c.body.track = 143; })],
+      ['540 on a mount wider than the plate', car((c) => { c.motor = structuredClone(getMotor('540')!); c.body.track = 200; })],
+      ['3 mm axle', car((c) => { c.drive.axleD = 3; })],
+    ];
+    for (const [name, c] of cars) {
+      const r = await runChecks(c);
+      expect(r.res.clashes, `${name}\n${report(r.asm, r.res)}`).toEqual([]);
+      // every screw of the plate has plate around it
+      const plates = r.asm.instances.filter((i) => i.part.startsWith('chassis-plate')).map((i) => r.meshes.get(i.part)!);
+      const reach = Math.max(...plates.map((m) => Math.max(m.max[1], -m.min[1])));
+      for (const f of r.asm.fixings!.filter((q) => q.what === 'плита шасси')) expect(Math.abs(f.a[1]) + 3, name).toBeLessThan(reach);
+    }
+  });
+});

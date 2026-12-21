@@ -36,8 +36,9 @@ export function motorMock(m: MotorSpec): S3 {
   }
   const body = canBody(m.d, m.flat, m.len);
   // end bell ring and terminals give the can some read
-  const bell = diff(body, move(diff(cyl(m.d / 2 + 1, 0.8), cyl(m.d / 2 - 0.6, 0.8)), 0, 0, m.len * 0.22));
-  parts.push(bell);
+  const groove = (h: number, z: number) => move(diff(cyl(m.d / 2 + 1, h), cyl(m.d / 2 - 0.6, h)), 0, 0, z);
+  // (a brushless can's cooling ribs stay inside its catalogue diameter: the mount's saddle fits it)
+  parts.push(diff(body, ...(m.kind === 'brushless' ? [1, 2, 3].map((i) => groove(1.2, (m.len * i) / 4)) : [groove(0.8, m.len * 0.22)])));
   parts.push(move(box(1.2, 3, 3.5, 'xy'), 0, m.d * 0.28, -3), move(box(1.2, 3, 3.5, 'xy'), 0, -m.d * 0.28, -3));
   let z = m.len;
   if (m.kind === 'n20' && m.gearbox) {
@@ -47,9 +48,6 @@ export function motorMock(m: MotorSpec): S3 {
   parts.push(move(cyl(m.bossD / 2, m.bossH), 0, 0, z));
   z += m.bossH;
   parts.push(move(cyl(m.shaftD / 2, m.shaftLen), 0, 0, z));
-  if (m.kind === 'brushless') {
-    for (let i = 1; i < 4; i++) parts.push(move(diff(cyl(m.d / 2 + 0.3, 1.2), cyl(m.d / 2 - 0.5, 1.2)), 0, 0, (m.len * i) / 4));
-  }
   return union(...parts);
 }
 
