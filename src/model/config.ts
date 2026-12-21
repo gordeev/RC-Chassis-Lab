@@ -98,7 +98,8 @@ export interface Config {
     linkage: 'rod' | 'split';
     /**
      * plate servo: standing (spline up), or lying on its side behind the rod (spline forward, the body across
-     * the car to the left or right; the horn swings across in a vertical plane, the one-piece rod only)
+     * the car to the left or right; the horn swings across in a vertical plane: it drives the one-piece rod,
+     * or two links when the front end is on wishbones)
      */
     servoOrient: 'up' | 'side-left' | 'side-right';
     /** knuckle steering arm, kingpin to tie-rod pin (mm); 0 = auto */
@@ -395,7 +396,6 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
     if (wishboned(c)) {
       c.steering.kind = 'servo';
       c.steering.servoMount = 'plate';
-      c.steering.servoOrient = 'up';
       c.steering.linkage = 'split';
     }
     d.motorsPerSide = 1;

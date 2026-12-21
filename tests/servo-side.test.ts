@@ -63,7 +63,7 @@ describe('plate servo lying on its side', () => {
     });
   }
 
-  it('the one-piece rod only: two links are not offered and not built', () => {
+  it('on a rigid beam the one-piece rod only: two links are not offered and not built', () => {
     const c = at(presetConfig('buggy'), { servoOrient: 'side-left', linkage: 'split' });
     const asm = buildAssembly(c);
     expect(asm.parts.some((p) => p.id.startsWith('steer-link'))).toBe(false);

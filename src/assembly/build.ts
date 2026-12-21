@@ -21,7 +21,7 @@ import {
   batteryHolder, batteryMock, boardMock, boardScrewM, boardStand, collarMock, collarSize, deckPost, electronicsDeck, hornMock, hornSweepHalfW, linearCradle, linearMid, linearMock, linearSliderMock, linearTravel, motorMock, motorMount, motorOutput, nutMock, packBoards, packLayout, screwMock, servoCradleSide, servoMock, servoBridge, servoMount, axleServoSeat, earHoles,
 } from '../parts/components';
 import { axleHousing, axleHousingGeom, bearingBlock, bevelGear, cHubGeom, cHubPlate, cHubPlatePlaces, driveshaft, jointMock, jointRadius, pinionAt, pumpkinSquash, pumpkinTop, rodMock, splitHalves, spurGear, sumpHalfLen, transmissionCase, transmissionLayout, transmissionSump, ujBlock, ujCentreYoke, ujHeadLen, ujMiddle, ujShaftYoke, uJoint, type AxleHousingGeom } from '../parts/drivetrain';
-import { alignX, alignZ, DRAG_EYE_R, FRONT_BEAM_W, frontBeam, HORN_EXT_T, HORN_EYE_R, hornExtension, knuckle, knuckleArm, knucklePrint, knuckleRadius, knuckleReach, knuckleStubStart, link, rodEndMock } from '../parts/steering';
+import { HORN_LINK_R, hornLink, alignX, alignZ, DRAG_EYE_R, FRONT_BEAM_W, frontBeam, HORN_EXT_T, HORN_EYE_R, hornExtension, knuckle, knuckleArm, knucklePrint, knuckleRadius, knuckleReach, knuckleStubStart, link, rodEndMock } from '../parts/steering';
 import { SHOCK_FOOT, coilMock, leafSpring, linkHanger, printedShockBody, railBracket, shockMock, shockRodMock, springHanger } from '../parts/suspension';
 import { TENSIONER, beltKnuckleR, beltPath, beltSpec, idlerSlider, roadWheel, sidePlate, splitBelt, springCalc, sprocket, sprocketPitchR, tensionStop, tensionerDepth, trackBelt, trackLink, type BeltSpec, type Circle2 } from '../parts/tracks';
 import { SHOCK_NECK, WISH_IN_Y, WISH_MIN_ARM, WISH_PIN_BASE, WISH_PIN_IN, WISH_PIN_OUT, WISH_RISE, WISH_TAB, alongArm, bumpSteer, shockStroke, wishArm, wishBulkhead, wishGeom, wishHub, wishMirror, wishMoves, wishPinIn, wishPinZ, wishPose, wishTower } from '../parts/wishbone';
@@ -828,7 +828,13 @@ function buildBuggy(ctx: Ctx): void {
   const split = !lin && !lying && c.steering.linkage === 'split';
   // wishbones: the links tilt on their screws as the wheels travel, on washers that keep their eyes off
   // the knuckle arms and off each other
-  const washers = wish ? Math.ceil((4.5 * Math.tan(Math.min(0.5, (0.65 * c.suspension.travel) / kp)) + 0.1) / 0.5) : 0;
+  // a lying servo under wishbones: both links on its horn pin side by side, standing eyes; the pin sinks as the
+  // horn swings, so the links tilt that much more
+  const lieSplit = lying && wish;
+  const manualArm = c.steering.armLen > 0;
+  const laAuto = manualArm ? c.steering.armLen : Math.max(14, Math.min(22, wb * 0.09));
+  const sink = lieSplit ? laAuto * 0.36 : 0;
+  const washers = wish ? Math.ceil((4.5 * Math.tan(Math.min(0.5, (0.65 * c.suspension.travel + sink) / kp)) + 0.1) / 0.5) : 0;
   const lw = 0.5 * washers;
   const stack = split ? 8 + 2 * lw : 4;
   // plate servo: standing behind the beam, its horn pointing forward at the rod centre; as long as the arm
@@ -843,6 +849,18 @@ function buildBuggy(ctx: Ctx): void {
     while (split && h < 60 && h * Math.cos(Math.asin(Math.min(1, reach / h)) + (5 * Math.PI) / 180) < c.servo.shaftX + 4.5 + 1) h += 0.5;
     return h;
   };
+  // lying servo with two links: the horn as long as the arm asks and up to 1 mm more, so that arm-tip spacers of
+  // whole mm (≤ 10) bring the links level with its pin; on big wheels the servo is lifted instead
+  const lieAt = (l: number): { horn: number; spacer: number; lift: number; over: number } => {
+    const base = R + 2 + lw + HORN_LINK_R - (zTop + c.servo.bodyW / 2);
+    const h = hornLenOf(l);
+    const lift = h < base - 0.01 ? Math.max(3, base - h) : 0;
+    const sp = Math.min(10, Math.ceil(h + lift - base - 0.01));
+    const over = Math.max(0, h + lift - base - sp);
+    return { horn: over > 0 ? h : base + sp - lift, spacer: sp, lift, over };
+  };
+  const eyeT = c.make.links === 'print' ? 4 : 8; // the links' eyes on that pin, and the washers between them
+  const eyeGap = lieSplit ? 0.3 * Math.ceil((HORN_LINK_R * ((laAuto * (Math.cos(alpha) - Math.cos(Math.min(Math.PI / 2, alpha + (c.steering.maxAngle * Math.PI) / 180)))) / (kp - 12)) + 0.1) / 0.3) : 0;
   const swingOf = (l: number) => Math.min(kp - 6, knuckleReach(knuckleRadius(c.drive.axleD), l, alpha, c.steering.maxAngle) + 2.5);
   // the linkage as built for arm length l (linkage.ts solves it: arm length, slots, spacers, preview, sweep)
   const kinOf = (l: number): SteerKin => {
@@ -852,6 +870,12 @@ function buildBuggy(ctx: Ctx): void {
     if (lin) {
       const py = linearMid(lin); // the slider pin sits off the rod centre by the actuator's mid-stroke offset
       return { ...base, tie: { inst: [] }, slider: { inst: [], x: tx, y0: py, at: kp + a[1] + py } };
+    }
+    if (lieSplit) {
+      const q = lieAt(l);
+      const hx = (eyeT + eyeGap) / 2;
+      const z = q.horn - q.over;
+      return { ...base, horn: { inst: [], pivot: [tx, 0], pin: [tx, 0], aboutX: { z0: 0, pinZ: q.horn } }, links: [{ inst: -1, to: 1, z, hx: -hx }, { inst: -1, to: -1, z, hx }] };
     }
     // lying servo: its horn turns about X under the rod's middle (the top view needs no height)
     if (lying) return { ...base, tie: { inst: [] }, horn: { inst: [], pivot: [tx, 0], pin: [tx, 0], aboutX: { z0: 0, pinZ: hornLenOf(l) } }, hornAcross: kp + a[1] };
@@ -877,8 +901,7 @@ function buildBuggy(ctx: Ctx): void {
     const k = (FRONT_BEAM_W / 2 + LINK_SPACER_R + 0.5) / l;
     return k >= 1 ? 0 : Math.max(0, ((Math.acos(k) - alpha) * 180) / Math.PI);
   };
-  const manualArm = c.steering.armLen > 0;
-  let la = manualArm ? c.steering.armLen : Math.max(14, Math.min(22, wb * 0.09));
+  let la = laAuto;
   let linAngle = c.steering.maxAngle;
   let linCause: 'stroke' | 'spacer' | 'both' | 'lever' = 'stroke';
   let lever: { r1: number; r2: number } | null = null;
@@ -1034,12 +1057,14 @@ function buildBuggy(ctx: Ctx): void {
       plateLift = R + 2 + lw + spacer + stack - plateTop0;
     }
   }
+  const lie = lieSplit ? lieAt(la) : null;
+  if (lie) spacer = lie.spacer;
   const tieZ = R + 2 + lw + spacer; // tie rod / links on the knuckle arms (on spacers over the bar or up to the horn)
   const hornBot = tieZ + stack + 0.3;
   const splZb = hornBot + 4; // inverted stock horn: hub 4 mm, arm at its bottom
   const legY = sv.bodyW / 2 + 1 + 3;
   let frontBack = FRONT_BEAM_W / 2 + 1; // what holds the kingpins reaches this far behind them
-  let wishTravel: ((tieZ: number) => void) | null = null;
+  let wishTravel: ((linkZ: number, innerZ?: number) => void) | null = null;
   let nose = { x: -Infinity, z: Infinity };
   if (wish) {
     const w = addWishbones(ctx, s, { x: frontX, z: R, zTop, clear, kp, gap, r: kingR, la, alpha, linkFront: (y) => linkageFrontX(kinOf(la), c.steering.maxAngle, y, 4.7) - frontX });
@@ -1086,8 +1111,8 @@ function buildBuggy(ctx: Ctx): void {
     out.push(ctx.place(spId, T().move(frontX + arm[0], sy * (kp + arm[1]), R + 2), [0, 0, 0.6]));
   }
   if (spacer > 0) {
-    ctx.warn('info', plateStand
-      ? `${split ? 'Рулевые тяги подняты' : 'Рулевая тяга поднята'} к качалке серво на проставках ${spacer}${split ? `/${spRH}` : ''} мм`
+    ctx.warn('info', plateStand || lieSplit
+      ? `${split || lieSplit ? 'Рулевые тяги подняты' : 'Рулевая тяга поднята'} к качалке серво на проставках ${spacer}${split ? `/${spRH}` : ''} мм`
       : `${split ? 'Рулевые тяги подняты' : 'Рулевая тяга поднята'} над балкой на проставках ${spacer}${split ? `/${spRH}` : ''} мм: на полном повороте ${split ? 'они иначе упираются' : 'она иначе упирается'} в неё`);
   }
   ctx.steer.push({ label: 'левое', pivot: [frontX, kp, R], axis: [0, 0, 1], members: [kli, sli, ...spL], wheelAt: { x: frontX, side: 1 }, tip: [frontX + arm[0], kp + arm[1], tieZ] });
@@ -1235,18 +1260,20 @@ function buildBuggy(ctx: Ctx): void {
       // left or right; the horn points up and swings across in a vertical plane. Its pin, an M2 screw along
       // the car (head behind the horn arm, a nut in front of it), rides in a vertical slot of a tab on the
       // rod's middle and slides along itself as the arms' arcs carry the rod back or forth
+      // (on wishbones: two links hang on that pin instead, their eyes side by side in front of the horn arm)
       const side = c.steering.servoOrient === 'side-right' ? -1 : 1;
+      if (lie) hornLen = lie.horn;
       const sw0 = sweepSteer(kinOf(la), c.steering.maxAngle);
       const thMax = (sw0.ext.horn * Math.PI) / 180;
       const travel = Math.max(-sw0.ext.acrossLo, sw0.ext.acrossHi, 0);
       const tabT = 7; // the rod's width: the pin's bearing length in the tab
       const pinR = 1;
-      const xArm = tipX - tabT / 2 - travel - 0.8; // the horn arm's front face
+      const xArm = lie ? tipX - eyeT - 1.5 * eyeGap : tipX - tabT / 2 - travel - 0.8; // the horn arm's front face
       const xSp = xArm - 4; // the spline top (the horn's hub is 4 mm, its arm face on top)
       const x0 = xSp - sv.shaftTopZ; // the servo's bottom face
       // at full lock the pin's slot keeps 1.2 mm of rod under it: the servo is lifted on a pad if it must
       const pinLow = (lift: number) => zTop + lift + sv.bodyW / 2 + hornLen * Math.cos(thMax);
-      let lift = Math.max(0, tieZ + 1.2 + pinR + 0.3 - pinLow(0));
+      let lift = lie ? lie.lift : Math.max(0, tieZ + 1.2 + pinR + 0.3 - pinLow(0));
       if (lift > 0 && lift < 3) lift = 3;
       const cr = servoCradleSide(sv, { tol, screw: c.print.screw, lift });
       lift = cr.lift;
@@ -1263,11 +1290,11 @@ function buildBuggy(ctx: Ctx): void {
       // the stock horn's hub along +X, its arm up
       hornInst = ctx.place(hornId, T().rot(0, -90, 0).rot(0, 0, 180).move(xSp, 0, shaftZ), [1.4, 0, 0]);
       hornAbout = { z0: shaftZ, pinZ: shaftZ + hornLen };
-      tabSpec = { top: shaftZ + hornLen + pinR + 0.3 + 2.6 - tieZ, z0: pinLow(lift) - tieZ, z1: shaftZ + hornLen - tieZ, slotW: 2 * pinR + 0.4 };
-      pinLen = tipX + tabT / 2 - xArm + 2 + travel + 1;
+      if (!lie) tabSpec = { top: shaftZ + hornLen + pinR + 0.3 + 2.6 - tieZ, z0: pinLow(lift) - tieZ, z1: shaftZ + hornLen - tieZ, slotW: 2 * pinR + 0.4 };
+      pinLen = lie ? 2 + 2 * eyeT + 3 * eyeGap + 2 : tipX + tabT / 2 - xArm + 2 + travel + 1;
       servoZone0 = x0 + cr.x0 - 4;
       s.keepouts.push({ x: x0 + (cr.x0 + sv.shaftTopZ + 4) / 2, y: yc, w: sv.shaftTopZ + 4 - cr.x0 + 4, h: 2 * cr.halfW + 4 });
-      ctx.warn('info', `Серво лежит на боку ${side > 0 ? 'корпусом влево' : 'корпусом вправо'}: ${Math.round(lift + sv.bodyW)} мм над плитой${lift > 0 ? ` (на подставке ${Math.round(lift)} мм — штифт качалки остаётся над тягой)` : ''}. Качалка ${Math.round(hornLen)} мм вверх, её штифт ходит в вертикальном пазу стойки на тяге (±${Math.round(sw0.ext.horn)}° серво)`);
+      ctx.warn('info', `Серво лежит на боку ${side > 0 ? 'корпусом влево' : 'корпусом вправо'}: ${Math.round(lift + sv.bodyW)} мм над плитой${lift > 0 ? ` (на подставке ${Math.round(lift)} мм — ${lie ? 'качалка вровень с рычагами кулаков' : 'штифт качалки остаётся над тягой'})` : ''}. Качалка ${Math.round(hornLen)} мм вверх, ${lie ? 'на её штифте две тяги к кулакам' : 'её штифт ходит в вертикальном пазу стойки на тяге'} (±${Math.round(sw0.ext.horn)}° серво)`);
     } else if (!plateStand) {
       // hanging upside down on a bridge over the plate, the spline at the body's front end: legs beside the
       // body behind the spline (clear of the horn's forward swing) and at its rear end
@@ -1313,7 +1340,32 @@ function buildBuggy(ctx: Ctx): void {
     const horn = hornAbout
       ? { inst: [hornInst], pivot: [tipX, 0] as [number, number], pin: [tipX, 0] as [number, number], aboutX: hornAbout }
       : { inst: [hornInst], pivot: [xh, 0] as [number, number], pin: [tipX, 0] as [number, number] };
-    if (split) {
+    if (lie && hornAbout) {
+      // two links from the horn pin to the arm tips, side by side along the pin, on spacers of one height
+      const zPin = hornAbout.pinZ;
+      const zEnd = tieZ + HORN_LINK_R;
+      const hx = (eyeT + eyeGap) / 2;
+      const kin: SteerKin = { ...kinBase(), horn, links: [] };
+      for (const [to, dx] of [[1, -hx], [-1, hx]] as const) {
+        const ln = alignX([tipX + dx, 0, zPin], [tipX, to * (kp + arm[1]), zEnd]);
+        const L = Math.round(ln.len);
+        const id = c.make.links === 'print'
+          ? printPart(ctx, `horn-link-${L}`, `Рулевая тяга ${L} мм`, 'steering', hornLink(ln.len, { t: eyeT, pin: 2.4, screw: 3.4 }), { finish: 'accent', note: 'Печать плашмя; стоячий глазок — на винт M2 качалки, плоский — на винт M3 кулака' })
+          : buyPart(ctx, `horn-link-${L}`, 'Рулевая тяга', 'steering', rodEndMock(ln.len), 'steel');
+        if (c.make.links === 'buy') ctx.buy('drivetrain', 'Тяга M3 с шаровыми наконечниками', `${L} мм`, 1);
+        kin.links!.push({ inst: ctx.place(id, ln.tf, [0, to * 0.4, 1]), to, z: zEnd, hx: dx });
+        ctx.linkage.push(id);
+      }
+      if (washers) ctx.buy('hardware', 'Шайба M3 (DIN 125)', '3,2×7×0,5', 2 * washers, undefined, 'под глазки рулевых тяг на кулаках: они качаются вместе с подвеской');
+      ctx.buy('hardware', 'Шайба M2 (DIN 125)', '2,2×5×0,3', 3 * Math.round(eyeGap / 0.3), undefined, 'между качалкой и глазками рулевых тяг');
+      if (wishTravel) ctx.after.push(() => wishTravel(zEnd, zPin));
+      ctx.kin = kin;
+      ctx.screw(2, pinLen, 1, 'ось тяг на качалке: головка за качалкой, гайка спереди');
+      ctx.nut(2, 1);
+      ctx.screw(3, 10 + spacer, 2, 'тяги к кулакам');
+      ctx.nut(3, 2);
+      if (lie.over > 0.5) ctx.warn('warn', `Качалка лежащего серво на ${Math.round(lie.over)} мм выше рычагов кулаков (проставки уже 10 мм): тяги идут под уклон, и колёса сильнее подруливают на ходу подвески — колёса больше или клиренс меньше`, 'wheels.d', 'body.clearance');
+    } else if (split) {
       // two links from the horn pin to the arm tips, flat, each on its own screw: the left one under the right
       const kin: SteerKin = { ...kinBase(), horn, links: [] };
       for (const [to, z] of [[1, tieZ], [-1, tieZ + 4 + 2 * lw]] as const) {
@@ -1327,7 +1379,7 @@ function buildBuggy(ctx: Ctx): void {
         ctx.linkage.push(id);
       }
       if (washers) ctx.buy('hardware', 'Шайба M3 (DIN 125)', '3,2×7×0,5', 4 * washers, undefined, 'под глазки рулевых тяг: они качаются вместе с подвеской');
-      if (wishTravel) ctx.after.push(() => wishTravel(tieZ));
+      if (wishTravel) ctx.after.push(() => wishTravel(tieZ + 2));
       ctx.kin = kin;
       ctx.screw(2, 14, 1, 'ось тяг на качалке, гайка снизу');
       ctx.nut(2, 1);
@@ -1434,7 +1486,7 @@ function shockParts(ctx: Ctx, len: number, ride: number, sp: SpringSpec, neck = 
  * tower on the plate, two arms, a C-hub and a coil-over per side. `x`, `z`: the front axle. Returns how
  * far behind the axle it reaches, its foremost low point, and `travel` to record the suspension travel once the wheels are on.
  */
-function addWishbones(ctx: Ctx, s: Surface, o: { x: number; z: number; zTop: number; clear: number; kp: number; gap: number; r: number; la: number; alpha: number; linkFront: (yMax: number) => number }): { back: number; nose: { x: number; z: number }; travel: (tieZ: number) => void } {
+function addWishbones(ctx: Ctx, s: Surface, o: { x: number; z: number; zTop: number; clear: number; kp: number; gap: number; r: number; la: number; alpha: number; linkFront: (yMax: number) => number }): { back: number; nose: { x: number; z: number }; travel: (linkZ: number, innerZ?: number) => void } {
   const c = ctx.cfg;
   const tol = c.print.tol;
   const sp = c.suspension.spring;
@@ -1537,7 +1589,7 @@ function addWishbones(ctx: Ctx, s: Surface, o: { x: number; z: number; zTop: num
   if (g.short > 0.5) ctx.warn('warn', `Ход подвески ${Math.floor(g.bump + g.droop)} мм вместо ${c.suspension.travel}: амортизатор ${g.shock.len} мм сжимается только на ${Math.round(shockStroke(sp))} мм — пружина длиннее или ход меньше`, 'suspension.travel', 'suspension.spring.freeLen');
   ctx.dim('Нижний рычаг', V(g.x1 + 2, g.lowIn[0], g.lowIn[1]), V(g.x1 + 2, g.lowOut[0], g.lowOut[1]));
 
-  const travel = (tieZ: number) => {
+  const travel = (linkZ: number, innerZ = linkZ) => {
     // full bump and full droop of both wheels: everything that moves with them
     for (const [dz, label] of [[g.bump, 'Подвеска сжата'], [-g.droop, 'Подвеска вывешена']] as const) {
       if (Math.abs(dz) < 0.5) continue;
@@ -1560,7 +1612,7 @@ function addWishbones(ctx: Ctx, s: Surface, o: { x: number; z: number; zTop: num
       });
       ctx.poses.push({ label: `${label} (${dz > 0 ? '+' : '−'}${Math.round(Math.abs(dz))} мм)`, moves });
     }
-    const link = { tipY: o.kp - o.la * Math.sin(o.alpha), linkZ: tieZ + 2 - o.z, armX: o.la * Math.cos(o.alpha) };
+    const link = { tipY: o.kp - o.la * Math.sin(o.alpha), linkZ: linkZ - o.z, innerZ: innerZ - o.z, armX: o.la * Math.cos(o.alpha) };
     const toe = Math.max(Math.abs(bumpSteer(g, g.bump, link)), Math.abs(bumpSteer(g, -g.droop, link)));
     const txt = `Подвеска на двойных рычагах: ход +${Math.round(g.bump)} / −${Math.round(g.droop)} мм, колёса подруливают на нём до ${toe.toFixed(1).replace('.', ',')}°`;
     if (toe > 4) ctx.warn('warn', `${txt} — уменьшите клиренс (рычаги лягут ровнее) или ход`, 'body.clearance', 'suspension.travel');

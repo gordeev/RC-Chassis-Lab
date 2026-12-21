@@ -196,13 +196,13 @@ export const VARIANTS: Variant[] = [
   },
   {
     type: 'buggy', id: 'drift', title: 'Дрифт 1:10',
-    hint: 'Низкая плита, слики Ø64, вынос ±50°, спереди двойные рычаги с амортизаторами, бесколлекторный 3650',
+    hint: 'Низкая плита, слики Ø64, вынос ±50°, серво лежит на боку, спереди двойные рычаги с амортизаторами, бесколлекторный 3650',
     patch: () => ({
       name: 'Дрифт-кар',
       body: { wheelbase: 257, track: 178, clearance: 10, length: 330, width: 100, lightening: 'slots' },
       wheels: { d: 64, w: 26, rim: 'mesh', tread: 'slick', rimRatio: 0.7, hub: 'hex12' },
       drive: { module: 0.6, pinion: 18, spur: 74 },
-      steering: { maxAngle: 50 },
+      steering: { maxAngle: 50, servoOrient: 'side-left' },
       suspension: { front: 'wishbone', travel: 8, spring: must(getSpring('buggy-16'), 'spring') },
       motor: must(getMotor('bl3650'), 'motor'),
       servo: must(getServo('ds3218'), 'servo'),

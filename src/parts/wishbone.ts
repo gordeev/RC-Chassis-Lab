@@ -237,14 +237,15 @@ export function wishMoves(g: WishGeom, dz: number, x: number, z: number, side: 1
 }
 
 /** Toe change (deg) at `dz`: the link (inner ball `pin` y, both balls `linkZ` over the axle) against the arms' arcs. */
-export function bumpSteer(g: WishGeom, dz: number, o: { tipY: number; linkZ: number; armX: number }): number {
+export function bumpSteer(g: WishGeom, dz: number, o: { tipY: number; linkZ: number; armX: number; innerZ?: number }): number {
   const p = wishPose(g, dz);
   const c = Math.cos(p.tilt);
   const s = Math.sin(p.tilt);
   const y = p.at[0] + (o.tipY - g.lowOut[0]) * c - (o.linkZ - g.lowOut[1]) * s;
   const z = p.at[1] + (o.tipY - g.lowOut[0]) * s + (o.linkZ - g.lowOut[1]) * c;
-  const len = o.tipY;
-  const dyLink = Math.sqrt(Math.max(0, len * len - (z - o.linkZ) ** 2)) - y;
+  const inner = o.innerZ ?? o.linkZ;
+  const len = Math.hypot(o.tipY, o.linkZ - inner);
+  const dyLink = Math.sqrt(Math.max(0, len * len - (z - inner) ** 2)) - y;
   return (Math.atan2(dyLink, Math.abs(o.armX)) * 180) / Math.PI;
 }
 

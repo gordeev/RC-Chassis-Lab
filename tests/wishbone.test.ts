@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildAssembly } from '../src/assembly/build';
 import { mergeDeep, normalizeConfig, type Config } from '../src/model/config';
 import { paramLimits } from '../src/model/limits';
-import { getPath } from '../src/model/schema';
+import { SECTIONS, getPath } from '../src/model/schema';
 import { presetConfig, variantConfig } from '../src/model/presets';
 import { SPRINGS } from '../src/model/catalog/springs';
 import { WISH_MIN_ARM, bumpSteer, shockLen, shockStroke, wishGeom, wishPose, type WishIn } from '../src/parts/wishbone';
@@ -81,9 +81,13 @@ describe('double wishbones: config', () => {
     expect(buildAssembly(tw).parts.some((p) => p.id.startsWith('wish-'))).toBe(false);
   });
 
-  it('puts the servo on the plate with two links, whatever was chosen for the beam', () => {
+  it('puts the servo on the plate with two links, whatever was chosen for the beam; it stands or lies as asked', () => {
     const c = wish({ steering: { kind: 'linear', servoMount: 'bridge', servoOrient: 'side-left', linkage: 'rod' } });
-    expect(c.steering).toMatchObject({ kind: 'servo', servoMount: 'plate', servoOrient: 'up', linkage: 'split' });
+    expect(c.steering).toMatchObject({ kind: 'servo', servoMount: 'plate', servoOrient: 'side-left', linkage: 'split' });
+    expect(wish().steering.servoOrient).toBe('up');
+    const orient = SECTIONS.flatMap((s) => s.fields).find((f) => 'path' in f && f.path === 'steering.servoOrient')!;
+    expect(orient.show!(c)).toBe(true);
+    expect(orient.show!(variantConfig('buggy', 'drift'))).toBe(true);
     const ids = buildAssembly(c).parts.map((p) => p.id);
     for (const id of ['wish-hub-l', 'wish-hub-r', 'wish-arm-low-l', 'wish-arm-up-r', 'wish-bulkhead', 'wish-tower']) expect(ids).toContain(id);
     expect(ids).not.toContain('front-beam');
@@ -115,6 +119,11 @@ describe('double wishbones: the whole car', () => {
     ['low chassis, short arm', wish({ body: { clearance: 10, track: 143, width: 90 } })],
     ['long travel on big wheels', wish({ body: { track: 230, clearance: 28 }, wheels: { d: 110, w: 40 }, suspension: { travel: 24, spring: { ...getSpring('long-50')! } } })],
     ['1:10 on-road, 50° lock', wish({ steering: { maxAngle: 50 }, body: { track: 184 } }, 'onroad')],
+    ['servo on its side', wish({ steering: { servoOrient: 'side-left' } })],
+    ['servo on its side, bought links, low chassis', wish({ steering: { servoOrient: 'side-right' }, make: { links: 'buy' }, body: { clearance: 10, track: 143, width: 90 } })],
+    ['servo on its side, long travel on big wheels', wish({ steering: { servoOrient: 'side-left' }, body: { track: 230, clearance: 28 }, wheels: { d: 110, w: 40 }, suspension: { travel: 24, spring: { ...getSpring('long-50')! } } })],
+    ['drift 1:10, servo standing', wish({ steering: { servoOrient: 'up' } }, 'drift')],
+    ['prerunner, servo on its side', wish({ steering: { servoOrient: 'side-right' } }, 'prerunner')],
   ];
   for (const [name, c] of CASES) {
     it(`${name}: nothing touches at rest, in the turn, in bump and in droop`, async () => {
@@ -131,6 +140,35 @@ describe('double wishbones: the whole car', () => {
       for (const id of ['wish-hub-l', 'wish-hub-r', 'tyre', 'rim', 'wish-arm-up-l', 'wish-arm-low-r', 'wish-kingpin']) expect([...ids(0)].some((x) => x.startsWith(id)), id).toBe(true);
     });
   }
+
+  it('a servo on its side: two links on its horn pin, side by side, nearly level; no slot tab, no bridge', async () => {
+    const c = variantConfig('buggy', 'drift');
+    expect(c.steering.servoOrient).toBe('side-left');
+    const { asm, meshes } = await runChecks(c);
+    const ids = asm.parts.map((p) => p.id);
+    expect(ids.some((id) => id.startsWith('servo-cradle'))).toBe(true);
+    expect(ids.some((id) => /^(tie-rod|steer-link|servo-bridge)/.test(id))).toBe(false);
+    const { horn, links } = asm.kin!;
+    expect(horn!.aboutX).toBeDefined();
+    expect(links!.map((l) => l.to).sort()).toEqual([-1, 1]);
+    for (const l of links!) {
+      const inst = asm.instances[l.inst];
+      const P = meshes.get(inst.part)!.positions;
+      const lo = [Infinity, Infinity, Infinity];
+      const hi = [-Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < P.length; i += 3) for (let k = 0; k < 3; k++) {
+        const v = inst.m[k] * P[i] + inst.m[4 + k] * P[i + 1] + inst.m[8 + k] * P[i + 2] + inst.m[12 + k];
+        lo[k] = Math.min(lo[k], v);
+        hi[k] = Math.max(hi[k], v);
+      }
+      // reaches from the horn pin on the centre line out to its own knuckle
+      expect(l.to * (l.to > 0 ? lo[1] : hi[1])).toBeGreaterThan(-6);
+      expect(l.to * (l.to > 0 ? hi[1] : lo[1])).toBeGreaterThan(40);
+      expect(hi[2] - lo[2]).toBeLessThan(12);
+    }
+    const [a, b] = links!.map((l) => l.hx!);
+    expect(Math.abs(a - b)).toBeGreaterThanOrEqual(4); // the eyes do not share a place on the pin
+  });
 
   it('a part in the way of the travel is reported', async () => {
     const r = await runChecks(wish());

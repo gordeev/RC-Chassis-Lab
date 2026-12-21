@@ -226,6 +226,26 @@ export function link(len: number, o: {
   return diff(union(bar, eyes, ...tabs), ...cuts);
 }
 
+/** Half height of a `hornLink`: its horn eye's radius; the link lies this far under the horn pin. */
+export const HORN_LINK_R = 4.5;
+/**
+ * Steering link of a lying servo: the horn pin runs along the car, the knuckle's screw stands, so the near eye
+ * stands on edge (axis Y, `t` thick) and the far one lies flat (axis Z). Origin on the horn pin's axis, the
+ * flat bottom HORN_LINK_R under it; the bar is no wider than the eye until it is past the horn's arm. Both
+ * bores open like an hourglass: the link tilts as the pin sinks and the wheels travel.
+ */
+export function hornLink(len: number, o: { t: number; pin: number; screw: number }): S3 {
+  const r = HORN_LINK_R;
+  const near = union(cylY(r, o.t, { center: true }), move(box(2 * r, o.t, r, true), 0, 0, -r / 2));
+  const bar = extrude(poly([[0, -o.t / 2], [6.5, -o.t / 2], [11, -3.5], [len, -3.5], [len, 3.5], [11, 3.5], [6.5, o.t / 2], [0, o.t / 2]]), 4);
+  const glass = (d: number, h: number) => union(cyl(d / 2, h + 2, { center: true }), ...[1, -1].map((s) => rotate(move(cyl(d / 2, h * 0.4 + 0.01, { r2: d / 2 + 1 }), 0, 0, h * 0.1), s > 0 ? 0 : 180, 0, 0)));
+  return diff(
+    union(near, move(union(bar, move(cyl(r, 4), len, 0, 0)), 0, 0, -r)),
+    rotate(glass(o.pin, o.t), 90, 0, 0),
+    move(glass(o.screw, 4), len, 0, -r + 2),
+  );
+}
+
 /** Threaded rod with ball ends (bought), along X from 0 to len. */
 export function rodEndMock(len: number, d = 3): S3 {
   const ball = (x: number) => move(union(cyl(4, 6, { center: true }), box(9, 5, 6, true)), x, 0, 0);
