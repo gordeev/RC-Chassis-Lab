@@ -1738,6 +1738,9 @@ function buildSolidAxle(ctx: Ctx): void {
           ctx.steer.find((sg) => sg.members.includes(ki))?.members.push(so);
         }
         ctx.buy('hardware', 'Штифт стальной', `Ø${u.pin}×${u.pinL} (или винт M${u.pin})`, 4, undefined, 'шарниры в поворотных кулаках');
+        // one cross bends through the whole lock: the wheel's speed swings twice a turn
+        const [lo, hi] = hookeRange(c.steering.maxAngle);
+        ctx.warnKeyed('knuckle-joint-single', 'info', `Шарнир в кулаке — одиночная крестовина: на упоре ${c.steering.maxAngle}° колесо крутится неравномерно (${lo}…${hi} % скорости полуоси дважды за оборот), в крутом повороте под нагрузкой дёргает`, 'steering.maxAngle');
         ctx.buy('hardware', 'Установочный винт (без головки)', 'M3×4', 4, undefined, 'вилки шарниров кулаков');
       } else if (driven) {
         addAxleRod(ctx, which, ax, R, 2 * (kp - jointR - 0.5), d.axleD);
@@ -1935,6 +1938,9 @@ function buildSolidAxle(ctx: Ctx): void {
     void psId;
     const sx = Math.sign(bpt[0] - a[0]) as 1 | -1;
     const name = which === 'front' ? 'передний' : 'задний';
+    // the joints' centres: the middle shaft's line between them sets both joints' working angle
+    let j0 = a;
+    let j1 = bpt;
     if (printDs) {
       // yoke on each steel shaft end, block, telescopic middle shaft with its own yokes
       const yk = ujShaftYoke(uj, tol);
@@ -1946,6 +1952,8 @@ function buildSolidAxle(ctx: Ctx): void {
       const u0: V3 = [(pinB[0] - pinA[0]) / dl, 0, (pinB[2] - pinA[2]) / dl];
       const JA: V3 = [pinA[0] + (u0[0] * uj.off) / 2, 0, pinA[2] + (u0[2] * uj.off) / 2];
       const JB: V3 = [pinB[0] - (u0[0] * uj.off) / 2, 0, pinB[2] - (u0[2] * uj.off) / 2];
+      j0 = JA;
+      j1 = JB;
       const al = alignZ(JA, JB);
       const Lm = al.len;
       const af = d.axleD < 4 ? 4 : 5;
@@ -1973,6 +1981,13 @@ function buildSolidAxle(ctx: Ctx): void {
       ctx.allow(id, 'axle-trans');
     }
     ctx.dim(`Кардан ${which === 'front' ? 'пер.' : 'зад.'}`, a, bpt);
+    // both end shafts lie level and the middle shaft's yokes are in phase (Z layout): the axle turns
+    // evenly, the middle shaft does not, and suspension travel adds to the angle
+    const beta = (Math.atan2(Math.abs(j1[2] - j0[2]), Math.abs(j1[0] - j0[0])) * 180) / Math.PI;
+    if (beta > UJ_ANGLE_WARN) {
+      const [lo, hi] = hookeRange(beta);
+      ctx.warnKeyed(`ds-angle-${which}`, 'warn', `Кардан ${name} работает под углом ${Math.round(beta)}°: промежуточный вал крутится неравномерно (${lo}…${hi} % скорости дважды за оборот) — вибрация и износ, ход подвески угол увеличивает. Меньше угол — меньше разница высот раздатки и моста (клиренс, колёса) или длиннее вал (база)`, 'body.clearance', 'wheels.d', 'body.wheelbase');
+    }
     // slot in the tray where the shaft dips through it
     const x0 = a[0];
     const x1 = sx * 400;
@@ -2127,6 +2142,15 @@ function solidSteerArm(c: Config, kp: number, rp: number, armTop: number): { la:
     if (linkageFrontX(kin, c.steering.maxAngle, rp + 2, 4) <= -back) return { la, alpha };
   }
   return { la: base, alpha };
+}
+
+/** Above this a driveshaft joint's angle is flagged. */
+const UJ_ANGLE_WARN = 30;
+
+/** A Hooke joint bent `deg`: the driven side's speed swings between cos β and 1/cos β of the driving side's, in %. */
+function hookeRange(deg: number): [number, number] {
+  const k = Math.cos((deg * Math.PI) / 180);
+  return [Math.round(100 * k), Math.round(100 / k)];
 }
 
 function addSolidSteering(ctx: Ctx, o: { ax: number; R: number; kp: number; rt: number; rp: number; wi: number; gap: number; jointR: number; tol: number; railY: number; railT: number; frameBottom: number; railH: number; railHoles: { x: number; z: number; m: number }[]; webBusy: [number, number][]; keepX?: [number, number][]; journal?: { r: number; len: number } }): [number, number] {
