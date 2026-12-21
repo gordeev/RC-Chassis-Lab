@@ -13,3 +13,11 @@ dist/
 # scratch and verify output
 zzprobe/
 verify-logs/
+# local agent tooling and reference models: never commit
+/.ai/
+/.agents/
+/.claude/
+/refs/
+/CLAUDE.md
+/AGENTS.md
+/TASK.md
