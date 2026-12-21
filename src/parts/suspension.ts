@@ -96,16 +96,18 @@ export function railBracket(o: { bottom: number; top: number; w: number; t: numb
   );
 }
 
-/** Coil-over shock mock-up along Z, bottom eye at z=0, top eye at z=len. */
-export function shockMock(len: number, s: SpringSpec, bodyD: number): S3 {
-  const eye = (z: number) => move(union(cylY(3, 4, { center: true }), cyl(2.2, 4, { center: true })), 0, 0, z);
+/** Coil-over shock mock-up along Z, bottom eye at z=0, top eye at z=len; `neck`: longer eyes, clear of wide brackets. */
+export function shockMock(len: number, s: SpringSpec, bodyD: number, neck = 0): S3 {
+  const eye = (z: number, up: 1 | -1) => move(
+    diff(union(cylY(3, 4, { center: true }), cyl(2.2, 4, { center: true }), move(cyl(2, neck + 3), 0, 0, up > 0 ? 0 : -neck - 3)), cylY(1.6, 6, { center: true })), 0, 0, z);
   const bodyLen = len * 0.52;
-  const body = move(cyl(bodyD / 2, bodyLen), 0, 0, 3);
-  const rod = move(cyl(1.5, len - bodyLen - 3), 0, 0, 3 + bodyLen);
-  const capTop = move(cyl(s.od / 2 + 0.6, 2), 0, 0, len - 5);
-  const capBot = move(cyl(s.od / 2 + 0.6, 2), 0, 0, 5);
-  const coil = move(coilMock(len - 12, s.od, s.wireD, s.wireD * 3.2, 3), 0, 0, 7);
-  return union(eye(0), body, rod, capTop, capBot, coil, eye(len));
+  const z0 = 3.2 + neck;
+  const body = move(cyl(bodyD / 2, bodyLen), 0, 0, z0);
+  const rod = move(cyl(1.5, len - bodyLen - z0 - 2), 0, 0, z0 + bodyLen);
+  const capTop = move(cyl(s.od / 2 + 0.6, 2), 0, 0, len - 5 - neck);
+  const capBot = move(cyl(s.od / 2 + 0.6, 2), 0, 0, 5 + neck);
+  const coil = move(coilMock(len - 12 - 2 * neck, s.od, s.wireD, s.wireD * 3.2, 3), 0, 0, 7 + neck);
+  return union(eye(0, 1), body, rod, capTop, capBot, coil, eye(len, -1));
 }
 
 /** Coil spring (mock): `len` long along Z from z = 0, outer Ø `od`, wire `wireD`, about `pitch` per turn. */
@@ -118,10 +120,34 @@ function move2c(r: number, wr: number) {
   return { t: 'tr2' as const, v: [r, 0] as const, ch: { t: 'circle' as const, r: wr, seg: 8 } };
 }
 
-/** Printed shock body (spring seat + cylinder) for "print" shocks: axis Z, base z=0. */
-export function printedShockBody(len: number, s: SpringSpec): S3 {
+/** Bottom of the printed shock body below its eye: how far down it stands on the bed. */
+export const SHOCK_FOOT = 3;
+
+/**
+ * Printed shock body for "print" shocks, standing on its lower eye: the eye with its bore along Y (at
+ * z = SHOCK_FOOT), a cone up to the spring's seat, the tube the rod slides in. Same outline as `shockMock`.
+ */
+export function printedShockBody(len: number, s: SpringSpec, neck = 0): S3 {
   const bodyD = Math.max(s.od - 2 * s.wireD - 1.2, 7);
-  return diff(union(cyl(bodyD / 2, len * 0.55), move(cyl(s.od / 2 + 0.8, 2), 0, 0, 3), cyl(3.5, 6)), move(cyl(1.7, len), 0, 0, 2), move(cylY(1.7, 20, { center: true }), 0, 0, 3));
+  const seatR = s.od / 2 + 0.6;
+  const seat = 7 + neck;
+  const cone = Math.min(seatR - 2, seat - 1.2);
+  const eye = union(cylY(3, 4, { center: true }), move(box(6, 4, SHOCK_FOOT, 'xy'), 0, 0, -SHOCK_FOOT), move(box(5, 4, seat - 1, 'xy'), 0, 0, 0));
+  return move(diff(
+    union(eye, move(cyl(seatR - cone, cone, { r2: seatR }), 0, 0, seat - 1.2 - cone), move(cyl(seatR, 1.2), 0, 0, seat - 1.2), move(cyl(bodyD / 2, len * 0.52 + 3.2 + neck - seat), 0, 0, seat)),
+    move(cyl(1.7, len), 0, 0, seat - 1),
+    cylY(1.7, 20, { center: true }),
+  ), 0, 0, SHOCK_FOOT);
+}
+
+/** The bought half of a printed shock (mock): rod with its eye and spring seat, and the spring; lower eye at z=0. */
+export function shockRodMock(len: number, s: SpringSpec, neck = 0): S3 {
+  const top = diff(union(cylY(3, 4, { center: true }), move(cyl(2, neck + 3), 0, 0, -neck - 3)), cylY(1.6, 6, { center: true }));
+  const z0 = 9 + neck;
+  return union(
+    move(top, 0, 0, len), move(cyl(1.5, len - z0 - 2), 0, 0, z0), move(cyl(s.od / 2 + 0.6, 2), 0, 0, len - 5 - neck),
+    move(coilMock(len - 12 - 2 * neck, s.od, s.wireD, s.wireD * 3.2, 3), 0, 0, 7 + neck),
+  );
 }
 
 /** Shock tower: upright plate with a top pin hole, base flange with screws. Base z=0, plate in XZ. */

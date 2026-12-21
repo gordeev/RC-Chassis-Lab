@@ -6,10 +6,12 @@
 import type { S3, V2 } from '../cad/csg';
 import { box, cyl, cylY, diff, move, rotate, mirror, union } from '../cad/csg';
 import { gearCenterDistance, gearOuterR, gearRootR } from '../cad/profiles';
-import { Tf } from '../cad/transform';
+import { Tf, apply, type Mat4 } from '../cad/transform';
 import { bearingLabel, screwSpec } from '../model/catalog/hardware';
-import { AUGER_BEAM_T, AUGER_GAP, axleBearing, gearSizes, trackOf, wheelsOf, type Config } from '../model/config';
+import { AUGER_BEAM_T, AUGER_GAP, axleBearing, gearSizes, trackOf, wheelsOf, wishboned, type Config } from '../model/config';
 import { Ctx, LOCK_NUT_EXTRA, stockScrew } from './ctx';
+import { rotationAbout } from './check';
+import type { SpringSpec } from '../model/catalog/types';
 import type { Assembly, Finish, PartDef } from './types';
 import { linkageFrontX, sweepSteer, type SteerKin } from './linkage';
 import { bumper, chassisPlate, crossMember, frameRail, type BumperLugs, type Keepout, type MountHole } from '../parts/chassis';
@@ -19,8 +21,9 @@ import {
 } from '../parts/components';
 import { axleHousing, axleHousingGeom, bearingBlock, bevelGear, cHubGeom, cHubPlate, cHubPlatePlaces, driveshaft, jointMock, jointRadius, pinionAt, rodMock, splitHalves, spurGear, sumpHalfLen, transmissionCase, transmissionLayout, transmissionSump, ujBlock, ujCentreYoke, ujHeadLen, ujMiddle, ujShaftYoke, uJoint } from '../parts/drivetrain';
 import { alignX, alignZ, FRONT_BEAM_W, frontBeam, hornExtension, knuckle, knuckleArm, knucklePrint, knuckleRadius, knuckleReach, knuckleStubStart, link, rodEndMock } from '../parts/steering';
-import { coilMock, leafSpring, linkHanger, printedShockBody, railBracket, shockMock, springHanger } from '../parts/suspension';
+import { SHOCK_FOOT, coilMock, leafSpring, linkHanger, printedShockBody, railBracket, shockMock, shockRodMock, springHanger } from '../parts/suspension';
 import { TENSIONER, beltKnuckleR, beltPath, beltSpec, idlerSlider, roadWheel, sidePlate, splitBelt, springCalc, sprocket, sprocketPitchR, tensionStop, tensionerDepth, trackBelt, trackLink, type BeltSpec, type Circle2 } from '../parts/tracks';
+import { SHOCK_NECK, WISH_IN_Y, WISH_MIN_ARM, WISH_PIN_BASE, WISH_PIN_IN, WISH_PIN_OUT, WISH_RISE, WISH_TAB, alongArm, bumpSteer, shockStroke, wishArm, wishBulkhead, wishGeom, wishHub, wishMirror, wishMoves, wishPinIn, wishPinZ, wishPose, wishTower } from '../parts/wishbone';
 import { AUGER_FOOT, AUGER_MOTOR_WALL, auger, augerBeam, augerBeamR, augerMinD, augerMinL, augerMirror, augerSnout, type AugerDrive } from '../parts/auger';
 import { countersink, holeZ, screwTap } from '../parts/common';
 import { beadlockRing, collarSeatDepth, hexHub, hubFlat, hubNeed, hubPinned, rim, rimPrint, tire, wheelBearing, wheelGeom, type ShaftBore } from '../parts/wheels';
@@ -737,7 +740,11 @@ function buildBuggy(ctx: Ctx): void {
   const gap = Math.max(14, 2 * kingR + 4);
   const tab = 4;
   // effective clearance: axle above the plate, beam above the plate
-  const maxClear = Math.min(RR - t - b.D / 2 - 5, R - gap / 2 - tab - t - 2);
+  // (wishbones: the arms' inner pins above the plate, at most `WISH_RISE` of the arm higher than the outer ones)
+  const wish = wishboned(c);
+  const kpY = ht - g.w / 2 - 7;
+  const wishRise = Math.max(0, kpY - wishPinIn(kingR) - WISH_IN_Y) * WISH_RISE;
+  const maxClear = Math.min(RR - t - b.D / 2 - 5, wish ? R - wishPinZ(gap) + wishRise - WISH_PIN_BASE - t : R - gap / 2 - tab - t - 2);
   let clear = c.body.clearance;
   if (clear > maxClear) {
     ctx.warn('warn', `Клиренс ${clear} мм недостижим с колёсами Ø${Math.round(2 * Math.min(R, RR))}: используется ${Math.max(3, Math.floor(maxClear))} мм (ось должна быть выше плиты)`);
@@ -808,7 +815,11 @@ function buildBuggy(ctx: Ctx): void {
   const standing = onPlate && !lying;
   // two links from the horn pin instead of a one-piece rod: stacked on the pin (left under right)
   const split = !lin && !lying && c.steering.linkage === 'split';
-  const stack = split ? 8 : 4;
+  // wishbones: the links tilt on their screws as the wheels travel, on washers that keep their eyes off
+  // the knuckle arms and off each other
+  const washers = wish ? Math.ceil((4.5 * Math.tan(Math.min(0.5, (0.65 * c.suspension.travel) / kp)) + 0.1) / 0.5) : 0;
+  const lw = 0.5 * washers;
+  const stack = split ? 8 + 2 * lw : 4;
   // plate servo: standing behind the beam, its horn pointing forward at the rod centre; as long as the arm
   // (longer for locks past a servo's ±50°: it gears the angle up), and so long that its pin, swung, stays
   // ahead of the servo body (the links pass under the horn, beside the body's top)
@@ -847,9 +858,10 @@ function buildBuggy(ctx: Ctx): void {
   // a plate servo standing on the plate (if its arm-tip spacers stay ≤ 10 mm, see below) holds the linkage
   // up at its horn: as high as the bar's spacer or higher, it passes over the bar whatever the arm
   const plateTop0 = zTop + c.servo.shaftTopZ + 2 - 0.3;
-  const plateNeed = Math.ceil(plateTop0 - stack - (R + 2) - 1e-6);
+  const plateNeed = Math.ceil(plateTop0 - stack - lw - (R + 2) - 1e-6);
   const plateOverBar = standing && plateNeed + (split ? 4 : 0) <= 10 && plateNeed >= spacerH;
-  const hitsBar = (l: number, deg = c.steering.maxAngle) => !plateOverBar && linkageFrontX(kinOf(l), deg, kp - swingOf(l), linkageR) > frontX - FRONT_BEAM_W / 2 - 0.5;
+  // (wishbones leave no bar: the arms start ahead of whatever the links sweep, see `wishGeom`)
+  const hitsBar = (l: number, deg = c.steering.maxAngle) => !wish && !plateOverBar && linkageFrontX(kinOf(l), deg, kp - swingOf(l), linkageR) > frontX - FRONT_BEAM_W / 2 - 0.5;
   const spacerLock = (l: number) => {
     const k = (FRONT_BEAM_W / 2 + LINK_SPACER_R + 0.5) / l;
     return k >= 1 ? 0 : Math.max(0, ((Math.acos(k) - alpha) * 180) / Math.PI);
@@ -983,7 +995,7 @@ function buildBuggy(ctx: Ctx): void {
     }
   }
   // the plate servo's arm-tip spacers turn with the knuckles: a longer arm keeps them behind the bar to full lock
-  if (standing && plateNeed > 0 && !manualArm && spacerLock(la) < c.steering.maxAngle) {
+  if (standing && !wish && plateNeed > 0 && !manualArm && spacerLock(la) < c.steering.maxAngle) {
     for (let l = la; l <= 26; l += 0.5) if (spacerLock(l) >= c.steering.maxAngle) { la = l; break; }
   }
   const arm: [number, number] = [-la * Math.cos(alpha), -la * Math.sin(alpha)];
@@ -1008,23 +1020,33 @@ function buildBuggy(ctx: Ctx): void {
     plateStand = need + (split ? 4 : 0) <= 10;
     if (plateStand) {
       spacer = need;
-      plateLift = R + 2 + spacer + stack - plateTop0;
+      plateLift = R + 2 + lw + spacer + stack - plateTop0;
     }
   }
-  const tieZ = R + 2 + spacer; // tie rod / links on the knuckle arms (on spacers over the bar or up to the horn)
+  const tieZ = R + 2 + lw + spacer; // tie rod / links on the knuckle arms (on spacers over the bar or up to the horn)
   const hornBot = tieZ + stack + 0.3;
   const splZb = hornBot + 4; // inverted stock horn: hub 4 mm, arm at its bottom
   const legY = sv.bodyW / 2 + 1 + 3;
-  // the fork clearance follows the knuckle arm through the whole steering sweep (big angles)
-  const beam = frontBeam({
-    kp, gap, tab, r: kingR, padDown, padL, padW, tol, m: c.print.screw, kingpinM: 3, swing,
-    // the notch takes the horn hub and its arm root as it swings over the bar
-    ...(bridge ? { notch: { halfW: Math.max(sv.splineD / 2 + 2.2 + 1.5, sv.bodyW * 0.42 + 1.5, hornSweepHalfW(sv, la * Math.cos(alpha), sweepSteer(kinOf(la), c.steering.maxAngle).ext.horn, FRONT_BEAM_W + 1) + 0.6), top: hornBot - 0.5 - R }, topHoles: [-legY, legY], topM: c.print.screw } : {}),
-  });
-  const beamId = printPart(ctx, 'front-beam', 'Передняя балка (C-хабы)', 'steering', beam.node, { note: 'Печать задней гранью на стол: вилки и площадка растут вверх, поддержки не нужны' });
-  ctx.place(beamId, beam.toVehicle.then(T().move(frontX, 0, R)), [0, 0, -0.4]);
-  beam.holes.forEach(([hx, hy], i) => s.holes.push({ x: frontX + hx, y: hy, m: c.print.screw, seat: 4, note: 'передняя балка', ...(beam.tapped[i] ? { up: true } : {}) }));
-  s.keepouts.push({ x: frontX - beam.barW / 2 + padL / 2, y: 0, w: padL + 4, h: padW + 10 });
+  let frontBack = FRONT_BEAM_W / 2 + 1; // what holds the kingpins reaches this far behind them
+  let wishTravel: ((tieZ: number) => void) | null = null;
+  let nose = { x: -Infinity, z: Infinity };
+  if (wish) {
+    const w = addWishbones(ctx, s, { x: frontX, z: R, zTop, clear, kp, gap, r: kingR, la, alpha, linkFront: (y) => linkageFrontX(kinOf(la), c.steering.maxAngle, y, 4.7) - frontX });
+    frontBack = w.back + 1;
+    wishTravel = w.travel;
+    nose = w.nose;
+  } else {
+    // the fork clearance follows the knuckle arm through the whole steering sweep (big angles)
+    const beam = frontBeam({
+      kp, gap, tab, r: kingR, padDown, padL, padW, tol, m: c.print.screw, kingpinM: 3, swing,
+      // the notch takes the horn hub and its arm root as it swings over the bar
+      ...(bridge ? { notch: { halfW: Math.max(sv.splineD / 2 + 2.2 + 1.5, sv.bodyW * 0.42 + 1.5, hornSweepHalfW(sv, la * Math.cos(alpha), sweepSteer(kinOf(la), c.steering.maxAngle).ext.horn, FRONT_BEAM_W + 1) + 0.6), top: hornBot - 0.5 - R }, topHoles: [-legY, legY], topM: c.print.screw } : {}),
+    });
+    const beamId = printPart(ctx, 'front-beam', 'Передняя балка (C-хабы)', 'steering', beam.node, { note: 'Печать задней гранью на стол: вилки и площадка растут вверх, поддержки не нужны' });
+    ctx.place(beamId, beam.toVehicle.then(T().move(frontX, 0, R)), [0, 0, -0.4]);
+    beam.holes.forEach(([hx, hy], i) => s.holes.push({ x: frontX + hx, y: hy, m: c.print.screw, seat: 4, note: 'передняя балка', ...(beam.tapped[i] ? { up: true } : {}) }));
+    s.keepouts.push({ x: frontX - beam.barW / 2 + padL / 2, y: 0, w: padL + 4, h: padW + 10 });
+  }
   const kl = knuckle(kg, { axleD: c.drive.axleD, tol, kingpinM: 3 });
   const kpl = knucklePrint(kl, kg);
   const kpr = knucklePrint(mirror(kl, 0, 1, 0), kg);
@@ -1032,8 +1054,10 @@ function buildBuggy(ctx: Ctx): void {
   const krId = printPart(ctx, 'knuckle-r', 'Поворотный кулак правый', 'steering', kpr.node, { note: 'Печать вверх ногами, рычагом на стол (ось шкворня по Z)' });
   const kli = ctx.place(klId, kpl.toVehicle.then(T().move(frontX, kp, R)), [0, 1, 0]);
   const kri = ctx.place(krId, kpr.toVehicle.then(T().move(frontX, -kp, R)), [0, -1, 0]);
-  ctx.screw(3, gap + 2 * tab + 4, 2, 'шкворни');
-  ctx.nut(3, 2);
+  if (!wish) {
+    ctx.screw(3, gap + 2 * tab + 4, 2, 'шкворни');
+    ctx.nut(3, 2);
+  }
   // stub axles: the stub starts past the kingpin hole (blind bore), so the kingpin screw goes straight through
   const stub0 = knuckleStubStart({ axleD: c.drive.axleD, tol, kingpinM: 3 });
   const stubL = stubLen + 1 + g.w + axleReach(c) - stub0; // to the collar on the wheel's outer face
@@ -1044,7 +1068,7 @@ function buildBuggy(ctx: Ctx): void {
   const spL: number[] = [];
   const spR: number[] = [];
   // split links: the right one lies on the left one at the horn pin, so 4 mm higher on its arm too
-  const spRH = spacer + (split ? 4 : 0);
+  const spRH = spacer + (split ? 4 + 2 * lw : 0);
   for (const [h, sy, out] of [[spacer, 1, spL], [spRH, -1, spR]] as const) {
     if (h <= 0) continue;
     const spId = printPart(ctx, `link-spacer-${h}`, `Проставка тяги ${h} мм`, 'steering', diff(cyl(LINK_SPACER_R, h), holeZ(3.4)), { finish: 'accent', note: 'Втулка на винт рычага кулака под тягой' });
@@ -1169,7 +1193,7 @@ function buildBuggy(ctx: Ctx): void {
     const fwdBody = onPlate && plateStand && !split;
     if (onPlate && plateStand) {
       const off = sv.bodyL / 2 - sv.shaftX;
-      const xMax = frontX - FRONT_BEAM_W / 2 - 1 - (fwdBody ? off : -off) - servoMount(sv, { tol, screw: c.print.screw, lift: plateLift }).baseL / 2;
+      const xMax = frontX - frontBack - (fwdBody ? off : -off) - servoMount(sv, { tol, screw: c.print.screw, lift: plateLift }).baseL / 2;
       hornLen = Math.max(hornLen, tipX - xMax);
     }
     const xh = bridge ? frontX : tipX - hornLen; // the spline
@@ -1281,16 +1305,18 @@ function buildBuggy(ctx: Ctx): void {
     if (split) {
       // two links from the horn pin to the arm tips, flat, each on its own screw: the left one under the right
       const kin: SteerKin = { ...kinBase(), horn, links: [] };
-      for (const [to, z] of [[1, tieZ], [-1, tieZ + 4]] as const) {
+      for (const [to, z] of [[1, tieZ], [-1, tieZ + 4 + 2 * lw]] as const) {
         const ln = alignX([tipX, 0, z], [tipX, to * (kp + arm[1]), z]);
         const L = Math.round(ln.len);
         const id = c.make.links === 'print'
-          ? printPart(ctx, `steer-link-${L}`, `Рулевая тяга ${L} мм`, 'steering', link(ln.len, { eyeR: 4.5, hole: 2.4, hole2: 3.4, t: 4, w: 7 }), { finish: 'accent', note: 'Печать плашмя; у качалки — винт M2, у кулака — M3' })
+          ? printPart(ctx, `steer-link-${L}`, `Рулевая тяга ${L} мм`, 'steering', link(ln.len, { eyeR: 4.5, hole: 2.4, hole2: 3.4, t: 4, w: 7, tilt: wish }), { finish: 'accent', note: 'Печать плашмя; у качалки — винт M2, у кулака — M3' })
           : buyPart(ctx, `steer-link-${L}`, 'Рулевая тяга', 'steering', rodEndMock(ln.len), 'steel');
         if (c.make.links === 'buy') ctx.buy('drivetrain', 'Тяга M3 с шаровыми наконечниками', `${L} мм`, 1);
         kin.links!.push({ inst: ctx.place(id, ln.tf, [0, to * 0.4, 1]), to });
         ctx.linkage.push(id);
       }
+      if (washers) ctx.buy('hardware', 'Шайба M3 (DIN 125)', '3,2×7×0,5', 4 * washers, undefined, 'под глазки рулевых тяг: они качаются вместе с подвеской');
+      if (wishTravel) ctx.after.push(() => wishTravel(tieZ));
       ctx.kin = kin;
       ctx.screw(2, 14, 1, 'ось тяг на качалке, гайка снизу');
       ctx.nut(2, 1);
@@ -1359,7 +1385,7 @@ function buildBuggy(ctx: Ctx): void {
   if (c.body.bumpers) {
     const xb = c.body.length / 2 + 6;
     const halfW = steerSweepInnerY(xb - 1, xb + 16, frontX, kp, wi - kp + g.w / 2, R, g.w, c.steering.maxAngle + 2) - 3;
-    addBumpers(ctx, c.body.length / 2, -c.body.length / 2, clear, plateW, true, s, undefined, halfW);
+    addBumpers(ctx, c.body.length / 2, -c.body.length / 2, clear, plateW, true, s, undefined, halfW, { f: clear + 8 > nose.z ? Math.max(0, nose.x + 1 - xb) : 0 });
   }
   const plate = diff(
     chassisPlate({ L: c.body.length, W: plateW, t, r: 8, pattern: c.body.lightening, holes: s.holes.map((h) => ({ ...h })), keepouts: s.keepouts, tol, noseTaper: plateW * 0.16, wings: rearWings }),
@@ -1371,6 +1397,166 @@ function buildBuggy(ctx: Ctx): void {
   ctx.dim('Колёсная база', [rearX, ht + g.w / 2 + 8, 0.5], [frontX, ht + g.w / 2 + 8, 0.5]);
   ctx.dim('Клиренс', [0, -plateW / 2 - 4, 0], [0, -plateW / 2 - 4, clear]);
   ctx.stats.gearRatio = fwd.ratio;
+}
+
+/**
+ * A pair of coil-overs `len` between the eyes extended, `ride` as it stands: one bought shock, or a printed
+ * body and the bought rod with its spring. Each piece comes with its place from the lower eye, axis up.
+ */
+function shockParts(ctx: Ctx, len: number, ride: number, sp: SpringSpec, neck = 0): { id: string; tf: Tf }[] {
+  const at = ride < len - 0.5 ? ` (под весом ${Math.round(ride)})` : '';
+  if (ctx.cfg.make.shocks !== 'print') {
+    ctx.buy('drivetrain', 'Амортизатор масляный', `${len} мм, пружина ${sp.name}`, 2);
+    return [{ id: buyPart(ctx, `shock-${ride}`, `Амортизатор ${len} мм${at}`, 'suspension', shockMock(ride, sp, Math.max(sp.od - 2 * sp.wireD - 1, 7), neck), 'alu'), tf: T() }];
+  }
+  ctx.buy('drivetrain', 'Пружина', `${sp.name}: проволока ${sp.wireD}, Ø${sp.od}×${sp.freeLen}`, 2);
+  ctx.buy('drivetrain', 'Шток амортизатора', `пруток Ø3×${Math.round(len * 0.8)} с ушком M3 и тарелкой пружины`, 2);
+  return [
+    { id: printPart(ctx, `shock-${len}`, `Амортизатор ${len} мм (корпус)`, 'suspension', printedShockBody(len, sp, neck), { note: 'Печать стоя на ушке, с полями (brim); пружина и шток M3 покупные' }), tf: T().move(0, 0, -SHOCK_FOOT) },
+    { id: buyPart(ctx, `shock-rod-${ride}`, 'Шток амортизатора с пружиной', 'suspension', shockRodMock(ride, sp, neck), 'steel'), tf: T() },
+  ];
+}
+
+/**
+ * Independent front suspension in place of the front beam (see parts/wishbone.ts): bulkhead and shock
+ * tower on the plate, two arms, a C-hub and a coil-over per side. `x`, `z`: the front axle. Returns how
+ * far behind the axle it reaches, its foremost low point, and `travel` to record the suspension travel once the wheels are on.
+ */
+function addWishbones(ctx: Ctx, s: Surface, o: { x: number; z: number; zTop: number; clear: number; kp: number; gap: number; r: number; la: number; alpha: number; linkFront: (yMax: number) => number }): { back: number; nose: { x: number; z: number }; travel: (tieZ: number) => void } {
+  const c = ctx.cfg;
+  const tol = c.print.tol;
+  const sp = c.suspension.spring;
+  const g = wishGeom({ kp: o.kp, gap: o.gap, r: o.r, la: o.la, alpha: o.alpha, maxAngle: c.steering.maxAngle, linkFront: o.linkFront, baseZ: o.zTop - o.z, travel: c.suspension.travel, spring: sp });
+  if (g.arm < WISH_MIN_ARM) {
+    ctx.warn('error', `Нижний рычаг подвески ${Math.round(g.arm)} мм: короче ${WISH_MIN_ARM} мм подвеска не работает — расширьте колею хотя бы на ${Math.ceil(2 * (WISH_MIN_ARM - g.arm))} мм или возьмите шину уже`, 'body.track', 'wheels.w', 'suspension.front');
+  }
+  const at = T().move(o.x, 0, o.z);
+  const sides = [1, -1] as const;
+  const pair = (id: string, name: string, p: { node: S3; tf: Tf }, note: string, explode: [number, number, number]): number[] => sides.map((side) => {
+    const q = side > 0 ? p : wishMirror(p);
+    const pid = printPart(ctx, `${id}-${side > 0 ? 'l' : 'r'}`, `${name} ${side > 0 ? 'левый' : 'правый'}`, 'suspension', q.node, { note });
+    return ctx.place(pid, q.tf.then(at), [explode[0], side * explode[1], explode[2]]);
+  });
+  const hubs = pair('wish-hub', 'C-хаб', wishHub(g, { tol, kingpinM: 3 }), 'Печать передней гранью на стол: слои вдоль нагрузки от шкворня, без поддержек', [0, 0.7, 0]);
+  const lows = pair('wish-arm-low', 'Рычаг нижний', wishArm(g, 'low', { tol }), 'Печать плашмя, 4 периметра; ось в наружном конце режет резьбу в заднем ушке', [0, 0.4, -0.3]);
+  const ups = pair('wish-arm-up', 'Рычаг верхний', wishArm(g, 'up', { tol }), 'Печать плашмя, 4 периметра', [0, 0.4, 0.5]);
+
+  // ---- bulkhead and tower
+  const bh = wishBulkhead(g, { tol, screw: c.print.screw });
+  ctx.place(printPart(ctx, 'wish-bulkhead', 'Блок рычагов', 'suspension', bh.node, { note: 'Печать подошвой на стол, 4 периметра, заполнение 40 %; оси рычагов вкручиваются в заднюю стенку' }), bh.tf.then(at), [0, 0, 0.3]);
+  for (const h of bh.holes) s.holes.push({ x: o.x + h.x, y: h.y, m: c.print.screw, seat: h.up ? 9 : 3.5, note: 'блок рычагов', ...(h.up ? { up: true } : {}) });
+  s.keepouts.push({ x: o.x + (bh.foot.x0 + bh.foot.x1) / 2, y: 0, w: bh.foot.x1 - bh.foot.x0 + 2, h: 2 * bh.foot.halfW + 2 });
+  const tw = wishTower(g, bh.bolts, { tol });
+  ctx.place(printPart(ctx, 'wish-tower', 'Стойка амортизаторов', 'suspension', tw.node, { note: 'Печать плашмя, бобышками вверх' }), tw.tf.then(at), [0.8, 0, 0.3]);
+
+  // ---- pins and screws: hinge pins of the arms, tower screws, kingpins
+  const V = (x: number, y: number, z: number): [number, number, number] => [o.x + x, y, o.z + z];
+  const pinIn = buyPart(ctx, 'wish-pin-in', `Ось рычага M3×${WISH_PIN_IN}`, 'suspension', rodMock(3, WISH_PIN_IN - 0.3), 'steel');
+  const pinOut = buyPart(ctx, 'wish-pin-out', `Ось рычага M3×${WISH_PIN_OUT}`, 'suspension', rodMock(3, WISH_PIN_OUT - 0.3), 'steel');
+  const outer: [number[], number[]] = [[], []];
+  for (const side of sides) for (const [inn, out] of [[g.lowIn, g.lowOut], [g.upIn, g.upOut]] as const) {
+    ctx.place(pinIn, T().rot(0, 90, 0).move(...V(g.towerX - WISH_PIN_IN, side * inn[0], inn[1])), [1.2, 0, 0]);
+    ctx.fix(V(g.towerX - WISH_PIN_IN, side * inn[0], inn[1]), V(g.towerX, side * inn[0], inn[1]), 3, 'ось рычага подвески', { csk: true, drawn: [pinIn] });
+    outer[side > 0 ? 0 : 1].push(ctx.place(pinOut, T().rot(0, 90, 0).move(...V(g.x1 - WISH_PIN_OUT, side * out[0], out[1])), [1.2, side * 0.4, 0]));
+    ctx.fix(V(g.x1 - WISH_PIN_OUT, side * out[0], out[1]), V(g.x1, side * out[0], out[1]), 3, 'ось C-хаба', { csk: true, drawn: [pinOut] });
+  }
+  const threaded = ['wish-bulkhead', 'wish-arm-low-l', 'wish-arm-low-r', 'wish-arm-up-l', 'wish-arm-up-r'];
+  ctx.allow(pinIn, ...threaded); // the thread cut in the rear wall / rear ear
+  ctx.allow(pinOut, ...threaded);
+  ctx.screwCsk(3, WISH_PIN_IN, 4, 'оси рычагов у блока');
+  ctx.screwCsk(3, WISH_PIN_OUT, 4, 'оси рычагов у C-хабов');
+  for (const z of bh.bolts) ctx.fix(V(g.towerX - 14, 0, z), V(g.towerX, 0, z), 3, 'стойка к блоку', { csk: true });
+  ctx.screwCsk(3, 14, bh.bolts.length, 'стойка амортизаторов к блоку');
+  const kpL = stockScrew(o.gap + 2 * WISH_TAB + 4);
+  const kpId = buyPart(ctx, 'wish-kingpin', `Шкворень M3×${kpL}`, 'suspension', screwMock(3, kpL), 'steel');
+  const kpNut = buyPart(ctx, 'wish-kingpin-nut', 'Гайка шкворня M3', 'suspension', nutMock(3), 'steel');
+  ctx.allow(kpId, kpNut);
+  const kpTop = o.gap / 2 + WISH_TAB;
+  sides.forEach((side, i) => {
+    const y = side * o.kp;
+    outer[i].push(ctx.place(kpId, T().move(...V(0, y, kpTop - kpL)), [0, side * 0.7, 1]), ctx.place(kpNut, T().rot(180, 0, 0).move(...V(0, y, -kpTop)), [0, side * 0.7, -0.6]));
+  });
+  ctx.screw(3, o.gap + 2 * WISH_TAB + 4, 2, 'шкворни');
+  ctx.nut(3, 2);
+
+  // ---- coil-overs in front of the tower
+  const ride = Math.round(g.shock.ride * 10) / 10;
+  const shock = shockParts(ctx, g.shock.len, ride, sp, SHOCK_NECK);
+  const shocks = sides.map((side) => {
+    // the eyes' bores run along the car, the rod leans in to the tower
+    const lean = Math.atan2(g.shock.low[0] - g.shock.top[0], g.shock.top[1] - g.shock.low[1]);
+    const tf = T().rot(0, 0, 90).then(T().rot((side * lean * 180) / Math.PI, 0, 0)).then(T().move(...V(g.shockX, side * g.shock.low[0], g.shock.low[1])));
+    return shock.map((p) => ctx.place(p.id, p.tf.then(tf), [0.8, side * 0.3, 0.6]));
+  });
+  const shockScrew = buyPart(ctx, 'wish-shock-screw', 'Винт амортизатора M3×16', 'suspension', screwMock(3, 16), 'steel');
+  ctx.allow(shockScrew, ...shock.map((p) => p.id), 'wish-tower', ...threaded);
+  const xh = g.shockX + 2 + 0.2;
+  const feet: [number[], number[]] = [[], []];
+  sides.forEach((side, i) => {
+    ctx.place(shockScrew, T().move(0, 0, -16).rot(0, 90, 0).move(...V(xh, side * g.shock.top[0], g.shock.top[1])), [1.4, 0, 0.3]);
+    feet[i].push(ctx.place(shockScrew, T().move(0, 0, -16).rot(0, 90, 0).move(...V(xh, side * g.shock.low[0], g.shock.low[1])), [1.4, side * 0.3, 0]));
+  });
+  ctx.screw(3, 16, 4, 'амортизаторы');
+
+  // ---- the plate opens under the arms where they would touch it at full droop
+  const dropAng = wishPose(g, -g.droop).low;
+  const reach = c.body.width / 2;
+  const free = (y: number) => o.z + g.lowIn[1] + (y - g.lowIn[0]) * Math.tan(dropAng) - 3.5 / Math.cos(dropAng) - 0.6 - o.zTop;
+  let y0 = 0;
+  for (let y = g.lowIn[0] - 5; y <= reach && !y0; y += 0.5) if (free(y) < 0) y0 = y;
+  const xa = o.x + g.x0 - 1;
+  const xb = o.x + g.shockX + sp.od / 2 + 1.5;
+  // (and no screw goes in from above under them)
+  for (const side of sides) {
+    s.keepouts.push({ x: (xa + xb) / 2, y: side * (bh.foot.halfW + 100), w: xb - xa + 2, h: 200 });
+    if (y0) s.extraCuts.push(move(box(xb - xa, 200, 400, 'z'), xa, side > 0 ? y0 : -y0 - 200, 0));
+  }
+  // the steering arms swing behind them and sink with the wheels
+  if (o.z - o.gap / 2 - 1.15 * g.droop - 0.6 < o.zTop) {
+    const yk = o.kp - o.la * Math.sin(Math.min(Math.PI / 2, o.alpha + (c.steering.maxAngle * Math.PI) / 180)) - 6;
+    const x0 = o.x - o.la - 6;
+    for (const side of sides) {
+      s.extraCuts.push(move(box(xa - x0 + 0.01, 200, 400, 'z'), x0, side > 0 ? yk : -yk - 200, 0));
+      s.keepouts.push({ x: (x0 + xa) / 2, y: side * (yk + 100), w: xa - x0 + 2, h: 202 });
+    }
+  }
+  const over = o.x + bh.foot.x1 - c.body.length / 2;
+  if (over > 0.01) ctx.warn('error', `Блок рычагов свисает с переднего края плиты на ${Math.ceil(over)} мм: длина шасси нужна хотя бы ${Math.ceil(c.body.length + 2 * over)} мм`, 'body.length', 'body.wheelbase');
+  if (g.short > 0.5) ctx.warn('warn', `Ход подвески ${Math.floor(g.bump + g.droop)} мм вместо ${c.suspension.travel}: амортизатор ${g.shock.len} мм сжимается только на ${Math.round(shockStroke(sp))} мм — пружина длиннее или ход меньше`, 'suspension.travel', 'suspension.spring.freeLen');
+  ctx.dim('Нижний рычаг', V(g.x1 + 2, g.lowIn[0], g.lowIn[1]), V(g.x1 + 2, g.lowOut[0], g.lowOut[1]));
+
+  const travel = (tieZ: number) => {
+    // full bump and full droop of both wheels: everything that moves with them
+    for (const [dz, label] of [[g.bump, 'Подвеска сжата'], [-g.droop, 'Подвеска вывешена']] as const) {
+      if (Math.abs(dz) < 0.5) continue;
+      const moves: [number, Mat4][] = [];
+      sides.forEach((side, i) => {
+        const mv = wishMoves(g, dz, o.x, o.z, side);
+        // the wheel end: knuckle, stub, spacers, wheel
+        const wheelEnd = ctx.steer.filter((q) => Math.sign(q.pivot[1]) === side).flatMap((q) => q.members);
+        moves.push([lows[i], mv.low], [feet[i][0], mv.low], [ups[i], mv.up]);
+        for (const k of shocks[i]) moves.push([k, mv.shock]);
+        for (const k of [hubs[i], ...outer[i], ...wheelEnd]) moves.push([k, mv.hub]);
+        // the link tilts on the horn's pin after its knuckle's arm
+        const tip = ctx.steer.find((q) => Math.sign(q.pivot[1]) === side)?.tip;
+        const ln = ctx.kin?.links?.find((q) => q.to === side);
+        if (tip && ln) {
+          const to = apply(mv.hub, tip);
+          const m = ctx.instances[ln.inst].m;
+          moves.push([ln.inst, rotationAbout([m[12], m[13], m[14]], [1, 0, 0], (side * Math.atan2(to[2] - tip[2], Math.abs(to[1])) * 180) / Math.PI)]);
+        }
+      });
+      ctx.poses.push({ label: `${label} (${dz > 0 ? '+' : '−'}${Math.round(Math.abs(dz))} мм)`, moves });
+    }
+    const link = { tipY: o.kp - o.la * Math.sin(o.alpha), linkZ: tieZ + 2 - o.z, armX: o.la * Math.cos(o.alpha) };
+    const toe = Math.max(Math.abs(bumpSteer(g, g.bump, link)), Math.abs(bumpSteer(g, -g.droop, link)));
+    const txt = `Подвеска на двойных рычагах: ход +${Math.round(g.bump)} / −${Math.round(g.droop)} мм, колёса подруливают на нём до ${toe.toFixed(1).replace('.', ',')}°`;
+    if (toe > 4) ctx.warn('warn', `${txt} — уменьшите клиренс (рычаги лягут ровнее) или ход`, 'body.clearance', 'suspension.travel');
+    else ctx.warn('info', txt);
+  };
+  // the shocks and their screws hang ahead of the plate: how far out, how low at full droop
+  const nose = { x: o.x + Math.max(g.shockX + sp.od / 2 + 0.6, xh + 3.2), z: o.z + alongArm(g.lowIn, dropAng, g.shock.at)[1] - 4 };
+  return { back: -bh.foot.x0, nose, travel };
 }
 
 /**
@@ -1453,6 +1639,15 @@ function bumperHoles(ctx: Ctx, s: Surface, xe: number, sx: 1 | -1, bw: number, d
     for (let d = Math.max(11, Math.ceil(d0)); d <= d1; d += 1) for (const y of ys) cands.push([xe - sx * d, y]);
   }
   const pick = cands.find(([x, y]) => sideOk(x, y) && sideOk(x, -y));
+  // no room beside a part in the middle: one tab under the two screws that hold it from below
+  const mid = s.holes.filter((h) => h.up && !h.below && h.m === m && Math.abs(h.y) < 0.1 && sx * (xe - h.x) >= 5 && sx * (xe - h.x) <= depth + 20);
+  if (!pick && mid.length > 1) {
+    for (const h of mid) {
+      h.below = 3;
+      h.note = `${h.note ? h.note + ' + ' : ''}бампер`;
+    }
+    return mid.map((h) => [sx * (h.x - back), 0]);
+  }
   if (!pick) {
     // no tabs rather than tabs over another part's nut
     ctx.warn('warn', `${sx > 0 ? 'Передний' : 'Задний'} бампер: под концом плиты нет места для винтов — всё занято деталями на плите; бампер без крепления`, 'body.length', 'body.bumpers');
@@ -1813,10 +2008,8 @@ function buildSolidAxle(ctx: Ctx): void {
       const len = Math.round(sp.freeLen + 14);
       const lowZ = R + rt + 4;
       const topZ = lowZ + len;
-      const shock = c.make.shocks === 'print'
-        ? printPart(ctx, `shock-${len}`, `Амортизатор ${len} мм (корпус)`, 'suspension', printedShockBody(len, sp), { note: 'Пружина покупная' })
-        : buyPart(ctx, `shock-${len}`, `Амортизатор ${len} мм`, 'suspension', shockMock(len, sp, Math.max(sp.od - 2 * sp.wireD - 1, 7)), 'alu');
-      for (const sy of [-1, 1]) ctx.place(shock, T().move(ax, sy * shockY, lowZ), [0, sy * 0.3, 0.8]);
+      const shock = shockParts(ctx, len, len, sp);
+      for (const sy of [-1, 1]) for (const p of shock) ctx.place(p.id, p.tf.then(T().move(ax, sy * shockY, lowZ)), [0, sy * 0.3, 0.8]);
       if (steer) {
         // the shock stands outside the rail, the C-hub and the knuckle start further out
         const room = cHubGeom(geo, kingOff, gapF).padY0 - 0.5 - (shockY + sp.od / 2 + 0.6);
@@ -1824,7 +2017,6 @@ function buildSolidAxle(ctx: Ctx): void {
           ? `амортизатор не помещается между лонжероном и C-хабом, не хватает ${Math.ceil(-room)} мм: сузьте раму, расширьте колею, возьмите шину уже или пружину тоньше`
           : 'амортизатор слишком близко к C-хабу', 'body.width', 'body.track', 'wheels.w', 'suspension.spring.od');
       }
-      ctx.buy('drivetrain', c.make.shocks === 'print' ? 'Пружина' : 'Амортизатор масляный', c.make.shocks === 'print' ? `${sp.name}: проволока ${sp.wireD}, Ø${sp.od}×${sp.freeLen}` : `${len} мм, пружина ${sp.name}`, 2);
       // top eye on a flat bracket bolted to the outside of the rail web
       const pinZ = topZ - frameBottom;
       if (pinZ < railH / 2 + 8) ctx.warn('warn', 'Амортизатор слишком короткий для этой высоты рамы — выберите пружину длиннее или поднимите раму');
@@ -3027,6 +3219,7 @@ export function buildAssembly(cfg: Config): Assembly {
       case 'skid': buildSkid(ctx); break;
       case 'screw': buildScrew(ctx); break;
     }
+    for (const f of ctx.after) f();
     checkElectrics(ctx);
   } catch (e) {
     ctx.warn('error', `Ошибка построения: ${(e as Error).message}`);
@@ -3049,6 +3242,6 @@ export function buildAssembly(cfg: Config): Assembly {
   // height needs the meshes: the worker replaces this with the measured box
   ctx.stats.overall = [Math.round(L), Math.round(W), 0];
   ctx.buy('material', `Филамент ${cfg.print.material}`, 'см. объём деталей', 1, 'катушка');
-  return { parts: [...ctx.parts.values()], instances: ctx.instances, allow: ctx.allowed, explain: ctx.explained, steer: ctx.steer, linkage: ctx.linkage, ...(ctx.kin ? { kin: ctx.kin } : {}), rolling: ctx.rolling, fixings: ctx.fixings, bom: ctx.bom, warnings: ctx.warnings, dims: ctx.dims, stats: ctx.stats };
+  return { parts: [...ctx.parts.values()], instances: ctx.instances, allow: ctx.allowed, explain: ctx.explained, steer: ctx.steer, linkage: ctx.linkage, ...(ctx.kin ? { kin: ctx.kin } : {}), ...(ctx.poses.length ? { poses: ctx.poses } : {}), rolling: ctx.rolling, fixings: ctx.fixings, bom: ctx.bom, warnings: ctx.warnings, dims: ctx.dims, stats: ctx.stats };
 }
 

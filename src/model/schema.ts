@@ -6,7 +6,7 @@
 import { BATTERIES, BOARDS, LINEARS, MOTORS, SERVOS, SPRINGS } from './catalog';
 import { VARIANTS } from './presets';
 import { BEARINGS, bearingBore, bearingForShaft, bearingLabel, wheelBearingFor } from './catalog/hardware';
-import { AUGER_BEAM_T, AUGER_GAP, axleBearing, hasWheels, type Config } from './config';
+import { AUGER_BEAM_T, AUGER_GAP, axleBearing, hasWheels, wishboned, type Config } from './config';
 
 type Show = (c: Config) => boolean;
 
@@ -41,6 +41,8 @@ const augers: Show = (c) => c.type === 'screw';
 /** a pinion on the motor's shaft: not with a gearmotor in the screw vehicle's drum */
 const gearStage: Show = (c) => c.motor.kind !== 'tt' && !(augers(c) && !!c.motor.gearbox);
 const solidAxle: Show = (c) => c.type === 'truck' || c.type === 'crawler';
+/** springs on the front wishbones or on the solid axles */
+const sprung: Show = (c) => wishboned(c) || (solidAxle(c) && c.suspension.kind === 'coil');
 const servoSteer: Show = (c) => c.steering.kind === 'servo';
 const linearSteer: Show = (c) => c.steering.kind === 'linear';
 const MAKE: Opt[] = [{ value: 'print', label: 'Печать' }, { value: 'buy', label: 'Покупка' }];
@@ -235,16 +237,18 @@ export const SECTIONS: Section[] = [
     id: 'suspension',
     title: 'Подвеска',
     icon: 'spring',
-    show: solidAxle,
+    show: (c) => solidAxle(c) || c.type === 'buggy',
     fields: [
-      { kind: 'segmented', path: 'suspension.kind', label: 'Тип', options: [{ value: 'leaf', label: 'Рессоры' }, { value: 'coil', label: 'Пружины' }, { value: 'rigid', label: 'Жёсткая' }] },
-      { kind: 'number', path: 'suspension.leaves', label: 'Листов', min: 1, max: 6, step: 1, show: (c) => c.suspension.kind === 'leaf' },
-      { kind: 'number', path: 'suspension.leafWidth', label: 'Ширина листа', unit: 'мм', min: 4, max: 30, step: 0.5, show: (c) => c.suspension.kind === 'leaf' },
-      { kind: 'number', path: 'suspension.leafThickness', label: 'Толщина листа', unit: 'мм', min: 0.6, max: 4, step: 0.1, show: (c) => c.suspension.kind === 'leaf' },
-      { kind: 'catalog', path: 'suspension.spring', label: 'Пружина', items: SPRINGS, describe: (c) => `${c.suspension.spring.wireD}×Ø${c.suspension.spring.od}×${c.suspension.spring.freeLen} мм, ${c.suspension.spring.rate} Н/мм`, show: (c) => c.suspension.kind === 'coil' },
-      { kind: 'number', path: 'suspension.spring.wireD', label: 'Проволока', unit: 'мм', min: 0.3, max: 3, step: 0.05, show: (c) => c.suspension.kind === 'coil' },
-      { kind: 'number', path: 'suspension.spring.od', label: 'Наружный Ø', unit: 'мм', min: 4, max: 30, step: 0.5, show: (c) => c.suspension.kind === 'coil' },
-      { kind: 'number', path: 'suspension.spring.freeLen', label: 'Длина своб.', unit: 'мм', min: 10, max: 120, step: 1, show: (c) => c.suspension.kind === 'coil' },
+      { kind: 'segmented', path: 'suspension.front', label: 'Спереди', options: [{ value: 'beam', label: 'Балка' }, { value: 'wishbone', label: 'Двойные рычаги' }], hint: 'Двойные рычаги: каждое переднее колесо на своих двух рычагах с амортизатором, серво на плите, тяга к каждому кулаку. Нужна колея пошире и колёса от Ø60', show: (c) => c.type === 'buggy' },
+      { kind: 'segmented', path: 'suspension.kind', label: 'Тип', options: [{ value: 'leaf', label: 'Рессоры' }, { value: 'coil', label: 'Пружины' }, { value: 'rigid', label: 'Жёсткая' }], show: solidAxle },
+      { kind: 'number', path: 'suspension.travel', label: 'Ход колеса', unit: 'мм', min: 4, max: 30, step: 1, hint: 'Полный ход вверх и вниз вместе; больше, чем сжимается амортизатор, не будет', show: wishboned },
+      { kind: 'number', path: 'suspension.leaves', label: 'Листов', min: 1, max: 6, step: 1, show: (c) => solidAxle(c) && c.suspension.kind === 'leaf' },
+      { kind: 'number', path: 'suspension.leafWidth', label: 'Ширина листа', unit: 'мм', min: 4, max: 30, step: 0.5, show: (c) => solidAxle(c) && c.suspension.kind === 'leaf' },
+      { kind: 'number', path: 'suspension.leafThickness', label: 'Толщина листа', unit: 'мм', min: 0.6, max: 4, step: 0.1, show: (c) => solidAxle(c) && c.suspension.kind === 'leaf' },
+      { kind: 'catalog', path: 'suspension.spring', label: 'Пружина', items: SPRINGS, describe: (c) => `${c.suspension.spring.wireD}×Ø${c.suspension.spring.od}×${c.suspension.spring.freeLen} мм, ${c.suspension.spring.rate} Н/мм`, show: sprung },
+      { kind: 'number', path: 'suspension.spring.wireD', label: 'Проволока', unit: 'мм', min: 0.3, max: 3, step: 0.05, show: sprung },
+      { kind: 'number', path: 'suspension.spring.od', label: 'Наружный Ø', unit: 'мм', min: 4, max: 30, step: 0.5, show: sprung },
+      { kind: 'number', path: 'suspension.spring.freeLen', label: 'Длина своб.', unit: 'мм', min: 10, max: 120, step: 1, show: sprung },
     ],
   },
   {
@@ -253,13 +257,13 @@ export const SECTIONS: Section[] = [
     icon: 'steer',
     show: (c) => c.steering.kind !== 'skid',
     fields: [
-      { kind: 'segmented', path: 'steering.kind', label: 'Привод руля', options: [{ value: 'servo', label: 'Серво' }, { value: 'linear', label: 'Линейный шаговый' }], hint: 'Линейный: ползун микро-актуатора толкает цельную рулевую тягу; рычаги кулаков по ходу ползуна', show: (c) => c.type === 'buggy' },
+      { kind: 'segmented', path: 'steering.kind', label: 'Привод руля', options: [{ value: 'servo', label: 'Серво' }, { value: 'linear', label: 'Линейный шаговый' }], hint: 'Линейный: ползун микро-актуатора толкает цельную рулевую тягу; рычаги кулаков по ходу ползуна', show: (c) => c.type === 'buggy' && !wishboned(c) },
       { kind: 'number', path: 'steering.maxAngle', label: 'Угол поворота', unit: '°', min: 10, max: 60, step: 1 },
       { kind: 'toggle', path: 'steering.ackermann', label: 'Аккерман', hint: 'Рычаги кулаков направлены на центр задней оси' },
       { kind: 'number', path: 'steering.armLen', label: 'Рычаг кулака', unit: 'мм', min: 0, max: 40, step: 0.5, hint: 'От шкворня до пальца тяги; 0 — авто: без касаний на полном повороте и в пределах хода серво/ползуна. Длиннее — меньше усилие на привод, но больше ход' },
-      { kind: 'segmented', path: 'steering.servoMount', label: 'Серво', options: [{ value: 'bridge', label: 'Над балкой' }, { value: 'plate', label: 'На плите' }], hint: 'Над балкой: серво вниз качалкой, вал на линии шкворней — качалка ходит как рычаги кулаков. На плите: серво стоит за балкой, качалка вперёд; тяги поднимаются к ней на проставках', show: (c) => c.type === 'buggy' && servoSteer(c) },
-      { kind: 'segmented', path: 'steering.servoOrient', label: 'Серво на плите', options: [{ value: 'up', label: 'Стоя' }, { value: 'side-left', label: 'На боку, влево' }, { value: 'side-right', label: 'На боку, вправо' }], hint: 'Стоя: вал вверх, качалка ходит над плитой. На боку: серво лежит за тягой валом вперёд, корпус поперёк машины влево или вправо — низко, около толщины серво; качалка смотрит вверх, её штифт ходит в вертикальном пазу стойки на цельной тяге', show: (c) => c.type === 'buggy' && servoSteer(c) && c.steering.servoMount === 'plate' },
-      { kind: 'segmented', path: 'steering.linkage', label: 'Тяги', options: [{ value: 'rod', label: 'Цельная' }, { value: 'split', label: 'Две от качалки' }], hint: 'Цельная: одна тяга между кулаками, штифт качалки ходит в её пазу — жёстко, люфт только в пазу. Две от качалки: каждая тяга на своём винте к кулаку, обе на одном винте качалки; все шарниры — винты, тяги печатные', show: (c) => c.type === 'buggy' && servoSteer(c) && !(c.steering.servoMount === 'plate' && c.steering.servoOrient !== 'up') },
+      { kind: 'segmented', path: 'steering.servoMount', label: 'Серво', options: [{ value: 'bridge', label: 'Над балкой' }, { value: 'plate', label: 'На плите' }], hint: 'Над балкой: серво вниз качалкой, вал на линии шкворней — качалка ходит как рычаги кулаков. На плите: серво стоит за балкой, качалка вперёд; тяги поднимаются к ней на проставках', show: (c) => c.type === 'buggy' && !wishboned(c) && servoSteer(c) },
+      { kind: 'segmented', path: 'steering.servoOrient', label: 'Серво на плите', options: [{ value: 'up', label: 'Стоя' }, { value: 'side-left', label: 'На боку, влево' }, { value: 'side-right', label: 'На боку, вправо' }], hint: 'Стоя: вал вверх, качалка ходит над плитой. На боку: серво лежит за тягой валом вперёд, корпус поперёк машины влево или вправо — низко, около толщины серво; качалка смотрит вверх, её штифт ходит в вертикальном пазу стойки на цельной тяге', show: (c) => c.type === 'buggy' && !wishboned(c) && servoSteer(c) && c.steering.servoMount === 'plate' },
+      { kind: 'segmented', path: 'steering.linkage', label: 'Тяги', options: [{ value: 'rod', label: 'Цельная' }, { value: 'split', label: 'Две от качалки' }], hint: 'Цельная: одна тяга между кулаками, штифт качалки ходит в её пазу — жёстко, люфт только в пазу. Две от качалки: каждая тяга на своём винте к кулаку, обе на одном винте качалки; все шарниры — винты, тяги печатные', show: (c) => c.type === 'buggy' && !wishboned(c) && servoSteer(c) && !(c.steering.servoMount === 'plate' && c.steering.servoOrient !== 'up') },
       { kind: 'catalog', path: 'servo', label: 'Сервопривод', items: SERVOS, describe: (c) => `${c.servo.bodyL}×${c.servo.bodyW}×${c.servo.bodyH} мм, уши ${c.servo.flangeL} мм, ${c.servo.torque} кг·см`, show: servoSteer },
       { kind: 'catalog', path: 'linear', label: 'Актуатор', items: LINEARS, describe: (c) => `${c.linear.len}×${c.linear.frameW}×${c.linear.h} мм, ход ${c.linear.stroke} мм, ${c.linear.voltage} В, ${c.linear.ohm} Ом${c.linear.approx ? ' · размеры примерные — измерьте свой' : ''}`, show: linearSteer },
     ],
@@ -337,7 +341,7 @@ export const SECTIONS: Section[] = [
       { kind: 'segmented', path: 'make.gears', label: 'Шестерни', options: MAKE },
       { kind: 'segmented', path: 'make.links', label: 'Тяги', options: MAKE, show: (c) => hasWheels(c) && c.type !== 'skid' },
       { kind: 'segmented', path: 'make.leafSprings', label: 'Рессоры', options: MAKE, show: (c) => solidAxle(c) && c.suspension.kind === 'leaf' },
-      { kind: 'segmented', path: 'make.shocks', label: 'Амортизаторы', options: MAKE, show: (c) => solidAxle(c) && c.suspension.kind === 'coil' },
+      { kind: 'segmented', path: 'make.shocks', label: 'Амортизаторы', options: MAKE, show: sprung },
       { kind: 'segmented', path: 'make.driveshafts', label: 'Карданы', options: MAKE, show: (c) => c.drive.transfer === 'shaft' },
       {
         kind: 'segmented',

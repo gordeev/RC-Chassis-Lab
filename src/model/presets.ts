@@ -20,7 +20,7 @@ export function baseConfig(): Config {
     body: { frame: 'plate', wheelbase: 200, track: 160, trackRear: 0, clearance: 18, length: 250, width: 96, thickness: 4, lightening: 'hex', bumpers: true, compact: false },
     drive: { layout: 'rwd', axle: 'spool', transfer: 'direct', module: 1, pinion: 10, spur: 48, ring: 30, ringPinion: 10, axleD: 5, bearing: '', bearingCustom: { ...DEFAULT_BEARING_CUSTOM }, motorsPerSide: 1, mountWall: 0, gearWidth: 0, bevelModule: 0, bevelFace: 0, knuckleJoint: 'single' },
     steering: { kind: 'servo', maxAngle: 30, ackermann: true, servoMount: 'bridge', linkage: 'rod', servoOrient: 'up', armLen: 0 },
-    suspension: { kind: 'rigid', travel: 10, spring: must(getSpring('std-35-med'), 'spring'), leaves: 3, leafWidth: 10, leafThickness: 1.6 },
+    suspension: { kind: 'rigid', front: 'beam', travel: 10, spring: must(getSpring('std-35-med'), 'spring'), leaves: 3, leafWidth: 10, leafThickness: 1.6 },
     wheels: { d: 80, w: 34, dRear: 0, wRear: 0, rim: 'spoke5', tread: 'knobby', rimRatio: 0.62, hub: 'hex12', bearing: '', bearingCustom: { ...DEFAULT_BEARING_CUSTOM } },
     tracks: { kind: 'links', width: 36, pitch: 12, sprocketTeeth: 11, roadWheels: 4, roadWheelD: 30, linkThickness: 4, pinD: 1.75, beltT: 2, tensioner: false, spring: { ...DEFAULT_TENSION_SPRING } },
     augers: { d: 54, lead: 80, starts: 2, bladeH: 9 },

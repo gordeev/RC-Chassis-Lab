@@ -261,6 +261,28 @@ export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: n
   }
   if (clashes.length === 0) passed.push('Детали не пересекаются друг с другом');
 
+  // ---- suspension travel: the moved pieces against everything else
+  for (const pose of asm.poses ?? []) {
+    const m = new Map(pose.moves);
+    const at = asm.instances.map((inst, k) => (m.has(k) ? mul(m.get(k)!, inst.m) : inst.m));
+    const box = asm.instances.map((_, k) => (m.has(k) && infos[k] ? worldBox(infos[k]!, at[k]) : boxes[k]));
+    const seen = new Set<string>();
+    for (const i of m.keys()) for (let j = 0; j < asm.instances.length; j++) {
+      if (i === j || (m.has(j) && (j < i || m.get(i) === m.get(j))) || !box[i] || !box[j] || !overlaps(box[i]!, box[j]!)) continue;
+      const a = asm.instances[i].part;
+      const b = asm.instances[j].part;
+      const key = [a, b].sort().join('|');
+      // what already clashes at rest is reported there
+      if (isAllowed(a, b) || seen.has(key) || seenPair.has(key)) continue;
+      const r = ops.intersect(a, at[i], b, at[j], false);
+      if (r.volume < CLASH_MIN_VOLUME) continue;
+      seen.add(key);
+      const scope = [...new Set([...(partParams(a) ?? []), ...(partParams(b) ?? [])])];
+      warnings.push({ level: 'error', msg: `${pose.label}: «${names.get(a)}» задевает «${names.get(b)}» (${fmtVol(r.volume)})`, scope, parts: [a, b], key: `pose:${pose.label}:${[problemId(a), problemId(b)].sort().join('|')}` });
+    }
+    if (!seen.size) passed.push(`${pose.label}: ничего не задевает`);
+  }
+
   // ---- steering sweep
   let steer: SteerLimit | null = null;
   if (opts.maxAngle !== null && asm.steer.length) {

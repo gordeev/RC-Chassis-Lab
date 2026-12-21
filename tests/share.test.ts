@@ -45,7 +45,7 @@ function makeBaseConfig(): Config {
     },
     steering: { kind: 'servo', maxAngle: 35, ackermann: true, servoMount: 'bridge', linkage: 'rod', servoOrient: 'up', armLen: 0 },
     suspension: {
-      kind: 'coil',
+      kind: 'coil', front: 'beam',
       travel: 30,
       spring: { id: 'spring-12', name: '12 mm soft', wireD: 1.2, od: 12, freeLen: 42, rate: 1.8 },
       leaves: 3,

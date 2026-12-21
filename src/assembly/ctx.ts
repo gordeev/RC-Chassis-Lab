@@ -29,6 +29,9 @@ export class Ctx {
   readonly rolling: string[] = [];
   readonly fixings: Fixing[] = [];
   kin?: SteerKin;
+  readonly poses: NonNullable<Assembly['poses']> = [];
+  /** run once every part, the wheels included, stands in place */
+  readonly after: (() => void)[] = [];
 
   constructor(readonly cfg: Config) {}
 

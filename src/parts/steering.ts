@@ -179,6 +179,8 @@ export function link(len: number, o: {
   /** a tab standing up at x = len/2 the rod's width thick, `top` high, a slot through it across the rod
    * (along Y) from z0 to z1, `slotW` wide: a lying servo's horn pin rides up and down in it */
   tab?: { top: number; z0: number; z1: number; slotW: number };
+  /** the eyes' holes open both ways like an hourglass: the link tilts on its screws (independent suspension) */
+  tilt?: boolean;
 }): S3 {
   const w = o.w ?? o.eyeR * 1.3;
   const bar = move(box(len, w, o.t, 'y'), 0, 0, 0);
@@ -190,7 +192,8 @@ export function link(len: number, o: {
   const span = (n: S3) => (m ? union(move(n, (m.off ?? 0) - m.slot / 2, 0, 0), move(n, (m.off ?? 0) + m.slot / 2, 0, 0)) : n);
   const boss = !m ? [] : m.frame ? [along(union(span(cyl(m.r, o.t)), move(box(m.slot, 2 * m.r, o.t, 'xy'), m.off ?? 0, 0, 0)))] : [move(cyl(m.r, o.t), midX, 0, 0)];
   const eyes = union(cyl(o.eyeR, o.t), move(cyl(o.eyeR, o.t), len, 0, 0), ...boss);
-  const cuts = [holeZ(o.hole), move(holeZ(o.hole2 ?? o.hole), len, 0, 0)];
+  const flare = (d: number) => (o.tilt ? [cyl(d / 2 + 1, o.t * 0.4, { r2: d / 2 }), move(cyl(d / 2, o.t * 0.4 + 0.01, { r2: d / 2 + 1 }), 0, 0, o.t * 0.6)] : []);
+  const cuts = [holeZ(o.hole), move(holeZ(o.hole2 ?? o.hole), len, 0, 0), ...flare(o.hole), ...flare(o.hole2 ?? o.hole).map((n) => move(n, len, 0, 0))];
   if (m) cuts.push(along(union(span(holeZ(m.hole)), move(box(m.slot, m.hole, 100, true), m.off ?? 0, 0, 0))));
   const tabs: S3[] = [];
   if (o.tab) {

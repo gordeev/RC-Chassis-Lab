@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { S3 } from '../src/cad/csg';
 import { ManifoldEvaluator, loadManifold } from '../src/cad/evalManifold';
+import { normalizeConfig } from '../src/model/config';
 import { presetConfig } from '../src/model/presets';
 import { rim, rimPrint, tire, tireShape } from '../src/parts/wheels';
 import { diff, poly, revolve } from '../src/cad/csg';
@@ -94,5 +95,18 @@ describe('axles and knuckles print without supports', () => {
         if (p) expect(overhang(ev, p.node), `${preset} ${id}`).toBeLessThan(lim);
       }
     }
+  });
+});
+
+// Wishbone parts: hinge bores and the fork's slot are the only roofs.
+describe('double wishbones print without supports', () => {
+  it('hub, arms, bulkhead, tower, shock body', async () => {
+    const ev = new ManifoldEvaluator(await loadManifold());
+    const c = presetConfig('buggy');
+    c.suspension.front = 'wishbone';
+    c.make.shocks = 'print';
+    const parts = buildAssembly(normalizeConfig(c, c)).parts.filter((p) => p.role === 'print' && /^(wish-|shock-)/.test(p.id));
+    expect(parts.length).toBe(9);
+    for (const p of parts) expect(overhang(ev, p.node), p.id).toBeLessThan(90);
   });
 });

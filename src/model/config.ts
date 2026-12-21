@@ -102,6 +102,8 @@ export interface Config {
 
   suspension: {
     kind: 'rigid' | 'leaf' | 'coil';
+    /** front end of a buggy: a rigid beam, or independent double wishbones with coil-overs */
+    front: 'beam' | 'wishbone';
     /** usable wheel travel, mm */
     travel: number;
     spring: SpringSpec;
@@ -317,6 +319,7 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   d.axleD = axleDiameter(typedAxleD === undefined ? d.axleD : typedAxleD);
 
   const s = c.suspension;
+  if (s.front !== 'wishbone') s.front = 'beam';
   s.travel = clamp(s.travel, 0, 80);
   s.leaves = Math.round(clamp(s.leaves, 1, 6));
   s.leafWidth = clamp(s.leafWidth, 4, 30);
@@ -382,6 +385,13 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
     c.steering.kind = 'skid';
   } else {
     if (c.steering.kind !== 'linear' || c.type !== 'buggy') c.steering.kind = 'servo';
+    // wishbones take the front beam's place: the servo stands on the plate and two links follow the wheels
+    if (wishboned(c)) {
+      c.steering.kind = 'servo';
+      c.steering.servoMount = 'plate';
+      c.steering.servoOrient = 'up';
+      c.steering.linkage = 'split';
+    }
     d.motorsPerSide = 1;
   }
   if (d.layout === 'awd') d.transfer = 'shaft';
@@ -407,6 +417,9 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
 /** Screw-propelled vehicle: end beam thickness and the drum's gap to it — the drum fills the hull's length between them. */
 export const AUGER_BEAM_T = 7;
 export const AUGER_GAP = 1;
+
+/** Independent front suspension on double wishbones (a buggy's plate chassis only). */
+export const wishboned = (c: Config): boolean => c.type === 'buggy' && c.suspension.front === 'wishbone';
 
 /** It runs on wheels: not a tank (tracks), not a screw-propelled vehicle (helical drums). */
 export const hasWheels = (c: Config): boolean => c.type !== 'tank' && c.type !== 'screw';

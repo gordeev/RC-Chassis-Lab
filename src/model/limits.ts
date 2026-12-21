@@ -1,4 +1,4 @@
-import { AUGER_BEAM_T, AUGER_GAP, axleBearing, gearSizes, hasWheels, trackOf, wheelsOf, type Config } from './config';
+import { AUGER_BEAM_T, AUGER_GAP, axleBearing, gearSizes, hasWheels, trackOf, wheelsOf, wishboned, type Config } from './config';
 
 /**
  * Allowed range of the parameters whose sensible range depends on other
@@ -102,7 +102,15 @@ export function paramLimits(c: Config): Record<string, Limit> {
       const b = axleBearing(c);
       const kingR = Math.max(5, c.drive.axleD / 2 + 3.5);
       const gap = Math.max(14, 2 * kingR + 4);
-      const maxClear = Math.floor(Math.min(RR - t - b.D / 2 - 5, R - gap / 2 - 4 - t - 2));
+      let front = R - gap / 2 - 4 - t - 2;
+      if (wishboned(c)) {
+        // the arms' inner pins stand 5.2 mm over the plate and at most a fifth of the arm above the outer ones
+        // (src/parts/wishbone.ts: outer pins kingR + 4.7 inboard of the kingpins, inner ones at 11 mm)
+        const fixed = 2 * (7 + kingR + 4.7 + 11) + c.wheels.w;
+        setMin('body.track', Math.ceil(fixed + 2 * 22), 'Нижний рычаг подвески короче 22 мм: колёсам не хватит хода');
+        front = R - gap / 2 - 1 + Math.max(0, (c.body.track - fixed) / 2) * 0.2 - 5.2 - t;
+      }
+      const maxClear = Math.floor(Math.min(RR - t - b.D / 2 - 5, front));
       setMax('body.clearance', maxClear, `Колёса Ø${mm(Math.min(c.wheels.d, rw.d))}: ось должна быть выше плиты`);
     }
 

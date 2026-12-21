@@ -180,7 +180,7 @@ export function bumper(o: { W: number; depth: number; h: number; tabSpan: number
     }
     return diff(union(bar, ...lugs), ...cuts);
   }
-  const holes: [number, number][] = (o.holes ?? [[1 - o.depth, o.tabSpan / 2]]).flatMap(([x, y]) => [[x, -y], [x, y]] as [number, number][]);
+  const holes: [number, number][] = (o.holes ?? [[1 - o.depth, o.tabSpan / 2]]).flatMap(([x, y]) => (y ? [[x, -y], [x, y]] : [[x, 0]]) as [number, number][]);
   // each tab runs from 5 mm past its hole into the bar
   const tabs = holes.map(([x, y]) => move(box(back(y) + 3 - (x - 5), 12, 3, 'y'), x - 5, y, 0));
   return diff(union(bar, ...tabs), ...holes.map(([x, y]) => move(screwClear(o.m, o.tol), x, y, 0)));
