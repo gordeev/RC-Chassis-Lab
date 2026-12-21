@@ -123,6 +123,14 @@ export function axleHousingGeom(axleD: number, bearing: BearingSpec, ringOuterR:
   return { rt, rp, ringR: ringOuterR, half: halfLen, pinionDir, pinionLen: Math.max(rp + 8, pin.x1 + bearing.B + 3), pin };
 }
 
+/** The housing's ball round the diff is squashed along X by this much, but never tighter than the ring gear plus a wall. */
+export const pumpkinSquash = (g: AxleHousingGeom): number => Math.min(1, Math.max(0.85, (g.ringR + 3.4) / g.rp));
+
+/** Height of the ball round the diff over the axle centre at (x, y); 0 beside it. */
+export function pumpkinTop(g: AxleHousingGeom, x: number, y: number): number {
+  return Math.sqrt(Math.max(0, g.rp ** 2 - (x / pumpkinSquash(g)) ** 2 - y ** 2));
+}
+
 /**
  * Solid axle housing in vehicle orientation: axle along Y, axle axis at z=0,
  * pinion input along ±X. `steer` adds C-hub tabs at the ends (kingpin along Z).
@@ -196,9 +204,7 @@ function boreTipped(r: number, len: number, axis: 'y' | 'x' = 'y'): S3 {
 export function axleHousing(g: AxleHousingGeom, o: { axleD: number; bearing: BearingSpec; tol: number; steer: boolean; kingpinOff: number; mounts: S3[]; mountCuts?: S3[]; gap?: number }): S3 {
   const { rt, rp, half } = g;
   const tube = cylY(rt, 2 * half, { center: true });
-  // squashed along X, but never tighter than the ring gear plus a wall
-  const sx = Math.min(1, Math.max(0.85, (g.ringR + 3.4) / rp));
-  const pumpkin = scale(sphere(rp), sx, 1, 1);
+  const pumpkin = scale(sphere(rp), pumpkinSquash(g), 1, 1);
   const pr = Math.max(rt * 0.9, g.pin.r + 3);
   const pinionHousing = rotate(cyl(pr, g.pinionLen, { r2: Math.max(rt * 0.75, o.bearing.D / 2 + 2) }), 0, 90 * g.pinionDir, 0);
   const ends: S3[] = [];

@@ -16,6 +16,12 @@ export interface KnuckleGeom {
   armZ: number;
 }
 
+/** Radius of a solid axle's drag link eyes: at the knuckle's forward arm (and of its boss) and at the servo horn. */
+export const DRAG_EYE_R = 3.8;
+export const HORN_EYE_R = 3.5;
+/** Width of that forward arm short of its boss. */
+const DRAG_ARM_W = 5.6;
+
 /** Knuckle body radius around the kingpin; `jointR` > 0 makes room for a drive joint. */
 export function knuckleRadius(axleD: number, jointR = 0): number {
   return jointR > 0 ? jointR + 0.8 + 3 : Math.max(5, axleD / 2 + 3.5);
@@ -47,8 +53,9 @@ export function knuckleStubStart(o: { axleD: number; tol: number; kingpinM: numb
  * is a C open to the axle, with a chamber for the drive joint between the
  * upper and lower kingpin bosses (split kingpins, one screw from each side). `jointH`: the chamber's
  * half height when the joint reaches farther about the kingpin than it is thick (double cardan).
+ * `drag`: a second arm to this tip (x, y) at the steering arm's level: the servo's drag link pulls it.
  */
-export function knuckle(g: KnuckleGeom, o: { axleD: number; tol: number; kingpinM: number; jointR?: number; jointH?: number; journal?: { r: number; len: number } }): S3 {
+export function knuckle(g: KnuckleGeom, o: { axleD: number; tol: number; kingpinM: number; jointR?: number; jointH?: number; journal?: { r: number; len: number }; drag?: [number, number] }): S3 {
   const r = knuckleRadius(o.axleD, o.jointR);
   const h = g.gap - 0.6;
   const body = cyl(r, h, { center: true });
@@ -62,13 +69,21 @@ export function knuckle(g: KnuckleGeom, o: { axleD: number; tol: number; kingpin
     ? inter(rotate(move(box(2 * rs, ls, 2 * rs, 'x'), 0, 0, -rs), 0, 45, 0), move(box(4 * rs, ls, h / 2, 'x'), 0, 0, 0))
     : inter(rotate(move(box(2 * rs, ls, 2 * rs, 'x'), 0, 0, -rs), 0, 45, 0), move(box(4 * rs, ls, h / 2, 'x'), 0, 0, -h / 2));
   const stub = union(cylY(rs, ls), ridge);
-  const [ax, ay] = g.arm;
-  const len = Math.hypot(ax, ay);
-  const ang = (Math.atan2(ay, ax) * 180) / Math.PI;
   const armH = am.top - am.z0;
-  const arm = move(rotate(extrude(poly([[0, -r * 0.75], [len, -3.5], [len + 3.5, 0], [len, 3.5], [0, r * 0.75]]), armH), 0, 0, ang), 0, 0, am.z0);
-  const armBoss = move(cyl(4, armH), ax, ay, am.z0);
-  const cuts: S3[] = [holeZ(screwSpec(o.kingpinM).clearance + o.tol, 100), move(screwTap(3, 40), ax, ay, 0)];
+  const lay = (pts: [number, number][]) => move(extrude(poly(pts), armH), 0, 0, am.z0);
+  const len = Math.hypot(...g.arm);
+  const arms = [
+    rotate(lay([[0, -r * 0.75], [len, -3.5], [len + 3.5, 0], [len, 3.5], [0, r * 0.75]]), 0, 0, (Math.atan2(g.arm[1], g.arm[0]) * 180) / Math.PI),
+    move(cyl(4, armH), ...g.arm, am.z0),
+  ];
+  if (o.drag) {
+    // keeps to the wheel's side all the way, so that the C-hub's pad goes inside it when the front turns inboard
+    const [x, y] = o.drag;
+    const root = Math.min(r * 0.75, 4);
+    const out = y + DRAG_EYE_R;
+    arms.push(lay([[0, -root], [x * 0.55, out - DRAG_ARM_W], [x, out - DRAG_ARM_W], [x, out], [x * 0.2, out], [0, root]]), move(cyl(DRAG_EYE_R, armH), x, y, am.z0));
+  }
+  const cuts: S3[] = [holeZ(screwSpec(o.kingpinM).clearance + o.tol, 100), ...[g.arm, ...(o.drag ? [o.drag] : [])].map(([x, y]) => move(screwTap(3, 40), x, y, 0))];
   if (o.jointR) {
     const jr = o.jointR + 0.8;
     const jh = (o.jointH ?? o.jointR) + 0.8;
@@ -83,7 +98,7 @@ export function knuckle(g: KnuckleGeom, o: { axleD: number; tol: number; kingpin
   } else {
     cuts.push(move(cylY(o.axleD / 2 + o.tol / 2, 200), 0, knuckleStubStart(o), 0));
   }
-  return diff(union(body, stub, arm, armBoss), ...cuts);
+  return diff(union(body, stub, ...arms), ...cuts);
 }
 
 /** Knuckle turned for printing (see `knuckleArm`): the arm side on the bed. */
@@ -177,10 +192,12 @@ export function link(len: number, o: {
   eyeR: number; hole: number; t: number; w?: number; hole2?: number;
   mid?: { r: number; hole: number; slot: number; across?: boolean; at?: number; off?: number; frame?: boolean };
   /** a tab standing up at x = len/2 the rod's width thick, `top` high, a slot through it across the rod
-   * (along Y) from z0 to z1, `slotW` wide: a lying servo's horn pin rides up and down in it */
-  tab?: { top: number; z0: number; z1: number; slotW: number };
+   * (along Y) from z0 to z1, `slotW` wide: a lying servo's horn pin rides up and down in it; `at`: another x */
+  tab?: { top: number; z0: number; z1: number; slotW: number; at?: number };
   /** the eyes' holes open both ways like an hourglass: the link tilts on its screws (independent suspension) */
   tilt?: boolean;
+  /** the far eye: its own radius, standing on a foot this high over the link's top */
+  foot?: { r: number; h: number };
 }): S3 {
   const w = o.w ?? o.eyeR * 1.3;
   const bar = move(box(len, w, o.t, 'y'), 0, 0, 0);
@@ -191,7 +208,7 @@ export function link(len: number, o: {
   const along = (n: S3) => move(m?.across ? rotate(n, 0, 0, 90) : n, midX, 0, 0);
   const span = (n: S3) => (m ? union(move(n, (m.off ?? 0) - m.slot / 2, 0, 0), move(n, (m.off ?? 0) + m.slot / 2, 0, 0)) : n);
   const boss = !m ? [] : m.frame ? [along(union(span(cyl(m.r, o.t)), move(box(m.slot, 2 * m.r, o.t, 'xy'), m.off ?? 0, 0, 0)))] : [move(cyl(m.r, o.t), midX, 0, 0)];
-  const eyes = union(cyl(o.eyeR, o.t), move(cyl(o.eyeR, o.t), len, 0, 0), ...boss);
+  const eyes = union(cyl(o.eyeR, o.t), move(o.foot ? cyl(o.foot.r, o.t + o.foot.h) : cyl(o.eyeR, o.t), len, 0, 0), ...boss);
   const flare = (d: number) => (o.tilt ? [cyl(d / 2 + 1, o.t * 0.4, { r2: d / 2 }), move(cyl(d / 2, o.t * 0.4 + 0.01, { r2: d / 2 + 1 }), 0, 0, o.t * 0.6)] : []);
   const cuts = [holeZ(o.hole), move(holeZ(o.hole2 ?? o.hole), len, 0, 0), ...flare(o.hole), ...flare(o.hole2 ?? o.hole).map((n) => move(n, len, 0, 0))];
   if (m) cuts.push(along(union(span(holeZ(m.hole)), move(box(m.slot, m.hole, 100, true), m.off ?? 0, 0, 0))));
@@ -199,11 +216,12 @@ export function link(len: number, o: {
   if (o.tab) {
     // profile in XZ (a wide foot tapering up), extruded across the rod's width
     const tw = o.tab.slotW + 2 * 2.6;
+    const tx = o.tab.at ?? len / 2;
     const foot = Math.min(tw + 8, tw + o.tab.top * 0.6);
     const prof = poly([[-foot / 2, 0], [foot / 2, 0], [tw / 2, Math.min(o.tab.top - 2, Math.max(o.t, o.tab.z0))], [tw / 2, o.tab.top - tw / 2], [0, o.tab.top], [-tw / 2, o.tab.top - tw / 2], [-tw / 2, Math.min(o.tab.top - 2, Math.max(o.t, o.tab.z0))]]);
-    tabs.push(move(rotate(extrude(prof, w), 90, 0, 0), len / 2, w / 2, 0));
+    tabs.push(move(rotate(extrude(prof, w), 90, 0, 0), tx, w / 2, 0));
     const sr = o.tab.slotW / 2;
-    cuts.push(move(rotate(extrude(union2(rect(o.tab.slotW, Math.max(0.01, o.tab.z1 - o.tab.z0), 0), move2(circle(sr), 0, (o.tab.z1 - o.tab.z0) / 2), move2(circle(sr), 0, -(o.tab.z1 - o.tab.z0) / 2)), w + 2), 90, 0, 0), len / 2, w / 2 + 1, (o.tab.z0 + o.tab.z1) / 2));
+    cuts.push(move(rotate(extrude(union2(rect(o.tab.slotW, Math.max(0.01, o.tab.z1 - o.tab.z0), 0), move2(circle(sr), 0, (o.tab.z1 - o.tab.z0) / 2), move2(circle(sr), 0, -(o.tab.z1 - o.tab.z0) / 2)), w + 2), 90, 0, 0), tx, w / 2 + 1, (o.tab.z0 + o.tab.z1) / 2));
   }
   return diff(union(bar, eyes, ...tabs), ...cuts);
 }
@@ -229,7 +247,16 @@ export function alignZ(a: V3, b: V3): { tf: Tf; len: number } {
   return { tf: Tf.of().rot(0, 90, 0).then(tf), len };
 }
 
-/** Servo saver / horn adapter plate with a link pin hole (printed). */
-export function hornExtension(len: number): S3 {
-  return diff(union(cyl(6, 3), move(extrude(rect(len, 6, 3), 3), len / 2, 0, 0), move(cyl(3.5, 3), len, 0, 0)), holeZ(2.5), move(holeZ(1.6), len, 0, 0), move(holeZ(1.6), len * 0.45, 0, 0));
+/**
+ * Horn extension for the servo of a solid axle (printed): a plate along +X from the spline (origin) to the
+ * link pin at `len`, z ∈ [0, HORN_EXT_T]; its end stands on a boss `drop` high over the plate, which holds a link
+ * that runs lower than the spline (turned over in the vehicle: the boss hangs down).
+ */
+export const HORN_EXT_T = 3;
+export function hornExtension(len: number, drop = 0): S3 {
+  const t = HORN_EXT_T;
+  return diff(
+    union(cyl(6, t), move(extrude(rect(len, 6, 3), t), len / 2, 0, 0), move(cyl(HORN_EYE_R, t + drop), len, 0, 0)),
+    holeZ(2.5), move(holeZ(1.6), len, 0, 0), move(holeZ(1.6), len * 0.45, 0, 0),
+  );
 }

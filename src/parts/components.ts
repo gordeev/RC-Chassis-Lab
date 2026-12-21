@@ -259,32 +259,19 @@ export function servoCradleSide(s: ServoSpec, o: { tol: number; screw: number; l
 }
 
 /**
- * Shelf that hangs a servo upside down beside a frame rail (chassis-mounted
- * steering servo). Vehicle frame of the shelf (`toShelf` maps the print node
- * into it): rail web outer face at y=0 with the shelf growing toward +y, ear
- * plane z=0 (ears under the shelf, body up through the window), servo on x=0,
- * centre line `bodyY` from the web. The back plate runs down the web to
- * z = -drop with two screws at x = ±`holeX`, z = `holeZ`. Printed shelf face
- * down: the ear seat is the flat first layer, gussets rise without supports.
+ * Seat of the steering servo on a solid axle: the servo stands in front of the housing, spline up, across the
+ * car (spline end toward -Y), its ears on two arms that grow forward from the housing's top half. Axle frame
+ * (axle centre at the origin): the body's rear face at x = `x0`, centred on y = `cy`, ear undersides at `earZ`.
+ * The arms start at the housing's split plane, so they lie on the bed in print. `cuts`: tapped ear holes.
  */
-export function servoShelf(s: ServoSpec, o: { tol: number; screw: number; drop: number; holeZ: number }): { node: S3; toShelf: Tf; bodyY: number; holeX: number; L: number; out: number } {
-  const T = 3;
-  const bodyY = T + 0.6 + s.bodyW / 2;
-  const L = s.flangeL + 8;
-  const out = T + 0.6 + s.bodyW + 4;
-  const holeX = L / 2 - 9;
-  const shelf = box(L, out, T, 'x');
-  const plate = move(box(L, T, o.drop + T, 'x'), 0, 0, -o.drop);
-  // gusset profile drawn as (-z, y), extruded along x
-  const gd = Math.min(o.drop, 14);
-  const gusset = (x: number) => move(rotate(extrude(poly([[0, T], [0, out - 2], [gd, T]]), 3), 0, 90, 0), x, 0, 0);
-  const node = diff(
-    union(shelf, plate, gusset(-L / 2), gusset(L / 2 - 3)),
-    move(box(s.bodyL + 2 * o.tol + 1, s.bodyW + 2 * o.tol + 1, 20, true), 0, bodyY, 0),
-    ...earHoles(s).map(([x, y]) => move(screwTap(s.holeD >= 2.4 ? 3 : 2, 12), x, bodyY + y, 0)),
-    ...[-holeX, holeX].map((x) => move(cylY(screwSpec(o.screw).clearance / 2 + o.tol / 2, 20, { center: true }), x, 0, o.holeZ)),
-  );
-  return { node: move(rotate(node, 180, 0, 0), 0, 0, T), toShelf: Tf.of().move(0, 0, -T).rot(180, 0, 0), bodyY, holeX, L, out };
+export function axleServoSeat(s: ServoSpec, o: { tol: number; x0: number; cy: number; earZ: number }): { arms: S3[]; cuts: S3[] } {
+  const y0 = s.bodyL / 2 + o.tol + 0.3;
+  const y1 = s.flangeL / 2 + 1.2;
+  const xc = o.x0 + s.bodyW / 2;
+  return {
+    arms: [-1, 1].map((k) => move(box(o.x0 + s.bodyW + 1, y1 - y0, o.earZ, 'xy'), (o.x0 + s.bodyW + 1) / 2, o.cy + (k * (y0 + y1)) / 2, 0)),
+    cuts: earHoles(s).map(([x, y]) => move(screwTap(s.holeD >= 2.4 ? 3 : 2, 2 * o.earZ - 2), xc - y, o.cy + x, o.earZ)),
+  };
 }
 
 /**

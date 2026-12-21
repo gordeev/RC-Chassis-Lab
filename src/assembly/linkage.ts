@@ -32,9 +32,10 @@ export interface SteerKin {
   hornAcross?: number;
   /**
    * links from the horn pin to an arm tip (`to` = side): two on a plate servo, one drag link on a solid
-   * axle; `arm` = the knuckle's own steering arm for it (kingpin to tip, at rest) instead of the tie-rod arm
+   * axle; `arm` = the knuckle's own steering arm for it (kingpin to tip, at rest) instead of the tie-rod arm.
+   * A drag link's ends keep their heights, so a sloped one turns about Z like a level one
    */
-  links?: { inst: number; to: 1 | -1; arm?: P2; soft?: boolean; z?: number; hx?: number }[];
+  links?: { inst: number; to: 1 | -1; arm?: P2; z?: number; hx?: number }[];
   /**
    * linear actuator: a pin at fixed `x` slides along Y and rides in a slot across the rod, `at` mm from its
    * right eye; `travel`: how far it may slide each way from rest before the actuator's end stop.
@@ -61,11 +62,6 @@ export interface SteerState {
    */
   along: number;
   across: number;
-  /**
-   * a `soft` drag link's dead point: the inner-wheel angle (deg, signed) past which its servo no longer
-   * drives the knuckle (the tie rod still closes; the horn stays at its last angle)
-   */
-  driverJam?: number;
   /** largest |horn|, |slide|, |along|, |across| on the way from straight ahead; `acrossLo`/`acrossHi`: the
    * signed range of `across` (with 0): the arms' arcs carry the rod one way whichever way the wheels turn */
   ext: { horn: number; slide: number; along: number; across: number; acrossLo: number; acrossHi: number };
@@ -208,8 +204,6 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
   // or actuator pushes the linkage through its dead point and cannot steer further
   let drv = 0;
   let drvDir = 0;
-  const soft = k.links?.length === 1 && !!k.links[0].soft;
-  let driverJam: number | undefined;
   const steps = Math.max(1, Math.ceil(Math.abs(deg) / step));
   for (let i = 1; i <= steps && Math.abs(deg) > 1e-9; i++) {
     const a = (deg * i) / steps;
@@ -271,14 +265,12 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
         ac = dot(sub(H(tt), f.R), f.n);
       } else if (horn && k.links?.length === 1) {
         const to = k.links[0].to;
-        const tt = driverJam === undefined ? near((x) => span(to, to > 0 ? pl : pr, x) - dragLen(to), th, 12 * D) : null;
+        const tt = near((x) => span(to, to > 0 ? pl : pr, x) - dragLen(to), th, 12 * D);
         if (tt === null) {
-          if (!soft) {
-            ok = false;
-            break;
-          }
-          driverJam ??= reached;
-        } else t = tt;
+          ok = false;
+          break;
+        }
+        t = tt;
       }
       if (k.slider?.lever) {
         // the lever pin on the rod's slot line sets the lever; the lever line through the slider pin's x
@@ -310,17 +302,14 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
     }
     const d = k.slider ? sl : t;
     const dd = d - drv;
-    if (Math.abs(dd) > 1e-7 && driverJam === undefined) {
+    if (Math.abs(dd) > 1e-7) {
       if (drvDir !== 0 && Math.sign(dd) !== drvDir) {
-        if (!soft) {
-          ok = false;
-          break;
-        }
-        driverJam = reached;
-        t = th;
-      } else drvDir = Math.sign(dd);
+        ok = false;
+        break;
+      }
+      drvDir = Math.sign(dd);
     }
-    drv = driverJam === undefined ? d : drv;
+    drv = d;
     phiL = pl;
     phiR = pr;
     th = t;
@@ -337,7 +326,7 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
     ext.acrossHi = Math.max(ext.acrossHi, across);
     if (visit) {
       const pinS: P2 | undefined = k.slider ? [k.slider.x, k.slider.y0 + slide] : undefined;
-      visit({ L: A(1, phiL), R: A(-1, phiR), ...(horn ? { H: H(th) } : {}), ...(pinS ? { S: pinS } : {}) });
+      visit({ L: A(1, phiL), R: A(-1, phiR), ...(horn ? { H: H(th) } : {}), ...(dragArm ? { D: Ad(k.links![0].to, k.links![0].to > 0 ? phiL : phiR) } : {}), ...(pinS ? { S: pinS } : {}) });
     }
   }
 
@@ -367,14 +356,15 @@ export function solveSteer(k: SteerKin, deg: number, step = 1, visit?: (p: Linka
   }
   if (k.slider) for (const i of k.slider.inst) poses.set(i, translation(0, slide, 0));
   if (k.slider?.lever) for (const i of k.slider.lever.inst) poses.set(i, turnAbout(k.slider.lever.pivot, lev));
-  return { ok, reached, left: phiL / D, right: phiR / D, horn: th / D, slide, along, across, ...(driverJam !== undefined ? { driverJam } : {}), ext, poses };
+  return { ok, reached, left: phiL / D, right: phiR / D, horn: th / D, slide, along, across, ext, poses };
 }
 
-/** Joint positions of one pose: arm tips, horn pin, slider pin. */
+/** Joint positions of one pose: arm tips, horn pin, tip of the drag link's own arm, slider pin. */
 export interface LinkagePoints {
   L: P2;
   R: P2;
   H?: P2;
+  D?: P2;
   S?: P2;
 }
 
@@ -402,15 +392,13 @@ export function linkageFrontX(k: SteerKin, maxDeg: number, yMax: number, r: numb
 }
 
 /** Largest horn turn, slider travel and slot offsets over ±`maxDeg`, and how far the linkage closes each way. */
-export function sweepSteer(k: SteerKin, maxDeg: number): { ok: boolean; left: number; right: number; jamLeft?: number; jamRight?: number; ext: SteerState['ext'] } {
+export function sweepSteer(k: SteerKin, maxDeg: number): { ok: boolean; left: number; right: number; ext: SteerState['ext'] } {
   const l = solveSteer(k, maxDeg);
   const r = solveSteer(k, -maxDeg);
   return {
     ok: l.ok && r.ok,
     left: l.reached,
     right: -r.reached,
-    ...(l.driverJam !== undefined ? { jamLeft: l.driverJam } : {}),
-    ...(r.driverJam !== undefined ? { jamRight: -r.driverJam } : {}),
     ext: {
       horn: Math.max(l.ext.horn, r.ext.horn),
       slide: Math.max(l.ext.slide, r.ext.slide),

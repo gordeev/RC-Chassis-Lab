@@ -111,14 +111,16 @@ describe('steering linkage kinematics', () => {
     }
   });
 
-  it('a soft drag link along the car reports where it stops driving the rearward arm, the tie rod still closes', () => {
+  it('a drag link along the car lines up with the rearward arm early; one across the car on a forward arm drives the whole lock', () => {
     // the link runs straight back from the tip: a right turn swings the rearward arm into its line
-    const k: SteerKin = { ...trapezoid(25, 15, 60), horn: { inst: [1], pivot: [-80, 40], pin: [-80, 54] }, links: [{ inst: 2, to: 1, soft: true }] };
-    const sw = sweepSteer(k, 35);
-    expect(sw.ok).toBe(true);
-    expect(sw.jamRight).toBeDefined();
-    expect(sw.jamRight!).toBeLessThan(25);
-    expect(sw.jamLeft).toBeUndefined();
+    const along: SteerKin = { ...trapezoid(25, 15, 60), horn: { inst: [1], pivot: [-80, 40], pin: [-80, 54] }, links: [{ inst: 2, to: 1 }] };
+    const sw = sweepSteer(along, 35);
+    expect(sw.ok).toBe(false);
+    expect(sw.right).toBeLessThan(25);
+    expect(sw.left).toBe(35);
+    const across: SteerKin = { ...trapezoid(25, 15, 60), horn: { inst: [1], pivot: [28, 10], pin: [8, 10] }, links: [{ inst: 2, to: -1, arm: [23, -3] }] };
+    const sx = sweepSteer(across, 35);
+    expect([sx.ok, sx.left, sx.right]).toEqual([true, 35, 35]);
   });
 
   it('a slider pin: its travel and its offset across the rod come from the solved rod', () => {
@@ -169,10 +171,5 @@ describe('linkage as built', () => {
     const spIdx = asm.instances.map((i, k) => [i, k] as const).filter(([i]) => i.part === spacer!.id).map(([, k]) => k);
     expect(spIdx.length).toBe(2);
     for (const k of spIdx) expect(asm.steer.some((g) => g.members.includes(k))).toBe(true);
-  });
-
-  it('truck: the drag link along the car is reported where it reaches dead centre', () => {
-    const asm = buildAssembly(presetConfig('truck'));
-    expect(asm.warnings.find((w) => w.msg.includes('продольную тягу'))?.paths).toContain('steering.maxAngle');
   });
 });

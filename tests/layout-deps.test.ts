@@ -16,7 +16,7 @@ group('layout follows its dependencies', () => {
     ['crawler rwd, spur 48', 'crawler', { drive: { layout: 'rwd', spur: 48 } }],
     // a thick axle moves the C-hubs in: the leaf pads stop short of them
     ['crawler, axle 6 mm', 'crawler', { drive: { axleD: 6 } }],
-    // a high frame or small wheels: the servo shelf moves behind the leaf hangers, the tray stays flush with the rails
+    // a high frame or small wheels: the leaf hangers grow or shrink with it, the tray stays flush with the rails
     ['crawler, clearance 100', 'crawler', { body: { clearance: 100 } }],
     ['crawler, wheels 90', 'crawler', { wheels: { d: 90 } }],
   ];
