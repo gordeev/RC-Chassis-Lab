@@ -9,7 +9,7 @@ import { gearCenterDistance, gearOuterR, gearRootR } from '../cad/profiles';
 import { Tf, apply, type Mat4 } from '../cad/transform';
 import { getMotor } from '../model/catalog';
 import { bearingLabel, screwSpec } from '../model/catalog/hardware';
-import { AUGER_BEAM_T, AUGER_GAP, axleBearing, axleMotors, gearSizes, trackOf, wheelsOf, wishboned, type Config } from '../model/config';
+import { AUGER_BEAM_T, AUGER_GAP, axleBearing, axleMotors, gearSizes, sideShaftMotor, trackOf, wheelsOf, wishboned, type Config } from '../model/config';
 import { Ctx, LOCK_NUT_EXTRA, stockScrew } from './ctx';
 import { rotationAbout } from './check';
 import type { SpringSpec } from '../model/catalog/types';
@@ -19,6 +19,7 @@ import { bumper, chassisPlate, crossMember, frameRail, type BumperLugs, type Kee
 import { KEY, buttSplit, cutPlan, dovetailSpan, dovetailSplit, maxPieceLen, railSplice, spliceScrews } from '../parts/split';
 import {
   batteryHolder, batteryMock, boardMock, boardScrewM, boardStand, collarMock, collarSize, deckPost, electronicsDeck, hornMock, hornSweepHalfW, linearCradle, linearMid, linearMock, linearSliderMock, linearTravel, motorMock, motorMount, motorOutput, nutMock, packBoards, packLayout, screwMock, servoCradleSide, servoMock, servoBridge, servoMount, axleServoSeat, earHoles,
+  SIDE_MOUNT, TT_FLATS, sideShaftGears, sideShaftMount, sideShaftReach,
 } from '../parts/components';
 import { axleHousing, axleHousingGeom, bearingBlock, bevelGear, cHubGeom, cHubPlate, cHubPlatePlaces, driveshaft, jointMock, jointRadius, pinionAt, pumpkinSquash, pumpkinTop, rodMock, splitHalves, spurGear, sumpHalfLen, transmissionCase, transmissionLayout, transmissionSump, ujBlock, ujCentreYoke, ujHeadLen, ujMiddle, ujShaftYoke, uJoint, type AxleHousingGeom } from '../parts/drivetrain';
 import { HORN_LINK_R, hornLink, alignX, alignZ, DRAG_EYE_R, FRONT_BEAM_W, frontBeam, HORN_EXT_T, HORN_EYE_R, hornExtension, knuckle, knuckleArm, knucklePrint, knuckleRadius, knuckleReach, knuckleStubStart, link, rodEndMock } from '../parts/steering';
@@ -495,6 +496,7 @@ function freeIntervals(lo: number, hi: number, busy: [number, number][]): [numbe
 function sideDriveWidth(c: Config): number {
   const m = c.motor;
   const b = axleBearing(c);
+  if (sideShaftMotor(c)) return SIDE_MOUNT.wall + m.gearbox!.h + m.shaftLen + 1 + 1.2 + gearSizes(c).spurW + 6 + 1;
   const wall = c.drive.mountWall > 0 ? Math.max(c.drive.mountWall, b.B + 0.8) : Math.max(4, b.B + 1.5);
   const back = wall + Math.max(motorOutput(m).p[2] - m.bossH + 4, Math.max(m.len + 4, Math.min(m.len * 0.75, 40) + 8));
   return back + 1.2 + gearSizes(c).spurW + 6 + 1;
@@ -515,7 +517,10 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
   const r = m.d / 2;
   const gw = gearSizes(c).spurW;
   // the face plate carries the axle bearing: never thinner than the bearing plus a lip
-  const wall = d.mountWall > 0 ? Math.max(d.mountWall, b.B + 0.8) : Math.max(4, b.B + 1.5);
+  // (a TT's shaft leaves the side of its gearbox: its own mount, no bearing in it)
+  const side = sideShaftMotor(c) ? sideShaftReach(m, d.motorTurn, tol) : null;
+  if (side && d.motorTurn === 'back') o = { ...o, forward: o.forward > 0 ? -1 : 1 };
+  const wall = side ? SIDE_MOUNT.wall : d.mountWall > 0 ? Math.max(d.mountWall, b.B + 0.8) : Math.max(4, b.B + 1.5);
   // inboard: wall + motor (can + gearbox + terminals) or the mount's cradle; outboard: gap + gear + 6 mm hub + 1
   const farExt = 1.2 + gw + 6 + 1;
   const back = sideDriveWidth(c) - farExt;
@@ -527,9 +532,15 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
     if (yMinF <= yMaxF) o = { ...o, yFace: Math.max(yMinF, Math.min(yMaxF, o.yFace)) };
   }
   // motor centre height: above the base with clearance, as close to the axle height as possible
-  const minZ = o.baseZ + r + 2.5;
+  const minZ = o.baseZ + (side ? side.low + SIDE_MOUNT.under : r + 2.5);
   let dz = Math.max(0, minZ - o.az);
-  if (dz > C * 0.95) {
+  if (side) {
+    const need = sideShaftGears(m, { turn: d.motorTurn, tol, axleD: d.axleD, module: d.module, axleZ: o.az, baseZ: o.baseZ });
+    if (C < need.C - 0.01) {
+      ctx.warn('error', `${m.name} задевает ось: между осями шестерён ${C.toFixed(1)} мм, нужно от ${need.C.toFixed(1)} — пиньон и ведомая вместе от ${need.teeth} зубьев или модуль крупнее`, 'drive.spur', 'drive.pinion', 'drive.module', 'drive.motorTurn');
+      dz = Math.min(dz, C * 0.95);
+    }
+  } else if (dz > C * 0.95) {
     ctx.warn('warn', `Мотор не помещается над плитой при межосевом ${C.toFixed(1)} мм — увеличьте модуль/число зубьев или уменьшите клиренс`);
     dz = C * 0.95;
   }
@@ -540,39 +551,47 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
   // local mount frame: motor axis +Y (face at y=0, gears at y>wall), motor at local x=0
   // local x points to vehicle -forward*side... we pick rotation so local +Y -> vehicle side*Y (outboard)
   const bearingLocalX = -o.forward * dxm * (o.side > 0 ? 1 : -1);
-  const mm = motorMount(m, { axisZ, tol, wall, screw: c.print.screw, bearingD: b.D, bearingB: b.B, bearingAt: [bearingLocalX, o.az - o.baseZ] });
+  const sm = side ? sideShaftMount(m, { axisZ, turn: d.motorTurn, tol, screw: c.print.screw }) : null;
+  const mm = sm ?? motorMount(m, { axisZ, tol, wall, screw: c.print.screw, bearingD: b.D, bearingB: b.B, bearingAt: [bearingLocalX, o.az - o.baseZ] });
   const rotZ = o.side > 0 ? 0 : 180;
   const placeMount = T().rot(0, 0, rotZ).move(mx, o.yFace - o.side * wall, o.baseZ);
-  const mid = printPart(ctx, `motor-mount-${o.tag}`, `Моторама ${m.name}${o.tag ? ' (' + o.tag + ')' : ''}`, 'mounts', mm.node, { note: 'Печать плитой вниз: нагрузка от оси и мотора вдоль слоёв. Межосевое задаётся этой деталью' });
+  const mid = printPart(ctx, `motor-mount-${o.tag}`, `Моторама ${m.name}${o.tag ? ' (' + o.tag + ')' : ''}`, 'mounts', mm.node, { note: sm ? 'Печать щекой вниз. Редуктор ложится между бортиками боком к щеке, бобышкой на корпусе — наружу; держат две стяжки через прорези' : 'Печать плитой вниз: нагрузка от оси и мотора вдоль слоёв. Межосевое задаётся этой деталью' });
   ctx.place(mid, mm.toMount.then(placeMount), [0, 0, 0.8]);
   for (const [hx, hy] of mm.baseHoles) {
     const p = placeMount.point([hx, hy, 0]);
     s.holes.push({ x: p[0], y: p[1], m: c.print.screw, seat: mm.baseT, note: 'моторама' });
   }
   s.keepouts.push(footKeepout(placeMount, mm.foot));
-  ctx.buy('hardware', 'Подшипник', bearingLabel(b), 1, undefined, 'в мотораме');
+  if (!sm) ctx.buy('hardware', 'Подшипник', bearingLabel(b), 1, undefined, 'в мотораме');
+  else ctx.buy('material', 'Стяжка нейлоновая', '3,6×150 мм', 2, undefined, 'мотор к мотораме');
   // motor: local +Z (shaft) -> vehicle side*Y; face at the mount face plane
   const out = motorOutput(m);
   const yMotorFace = o.yFace - o.side * wall;
-  const motorTf = (o.side > 0 ? T().rot(-90, 0, 0) : T().rot(90, 0, 0)).move(mx, yMotorFace - o.side * (out.p[2] - m.bossH), mz);
+  const motorTf = sm ? sm.motorTf.then(placeMount) : (o.side > 0 ? T().rot(-90, 0, 0) : T().rot(90, 0, 0)).move(mx, yMotorFace - o.side * (out.p[2] - m.bossH), mz);
   const mo = buyPart(ctx, `motor`, m.name, 'drive', motorMock(m), 'motor', motorSpecLine(c));
   ctx.place(mo, motorTf, [0, -o.side * 1.4, 0.6]);
   ctx.screw(m.screw, 6, m.holeSpacing > 0 ? 2 : 0);
   // gears: pinion on the motor shaft, spur on the axle, both just outboard of the face plate
   const gy = o.yFace + o.side * 1.2;
-  const pin = spurGear({ m: d.module, z: d.pinion, width: gw, bore: m.shaftD + tol * 0.5, hubLen: 4, hubD: Math.max(m.shaftD + 6, 8), dFlat: false });
+  const pin = spurGear({ m: d.module, z: d.pinion, width: gw, bore: m.shaftD + tol * 0.5, hubLen: 4, hubD: Math.max(m.shaftD + 6, 8), ...(sm ? { flats: TT_FLATS + tol * 0.5 } : {}) });
   const spur = spurGear({ m: d.module, z: d.spur, width: gw, bore: d.axleD + tol, hubLen: 6, setScrew: true, lighten: true });
+  // (the shaft's flats lie across the motor's body: the pinion turns with them)
+  const flatsZ = sm && d.motorTurn !== 'up' ? 90 : 0;
+  const pinTf = () => T().rot(0, 0, flatsZ).then(gearTf(mx, mz));
   const gearTf = (x: number, z: number) => (o.side > 0 ? T().rot(-90, 0, 0) : T().rot(90, 0, 0)).move(x, gy, z);
   ctx.allow(`pinion-${d.pinion}`, `spur-${d.spur}`);
   if (c.make.gears === 'print') {
-    ctx.place(printPart(ctx, `pinion-${d.pinion}`, `Шестерня ${d.pinion}T m${d.module}`, 'drive', pin, { finish: 'accent', note: 'PETG/нейлон, 100 % заполнение' }), gearTf(mx, mz), [0, o.side * 2.4, 0]);
+    ctx.place(printPart(ctx, `pinion-${d.pinion}`, `Шестерня ${d.pinion}T m${d.module}`, 'drive', pin, { finish: 'accent', note: 'PETG/нейлон, 100 % заполнение' }), pinTf(), [0, o.side * 2.4, 0]);
     ctx.place(printPart(ctx, `spur-${d.spur}`, `Шестерня ${d.spur}T m${d.module}`, 'drive', spur, { finish: 'accent', note: 'Стопорный винт M3 с гайкой в ступице' }), gearTf(o.ax, o.az), [0, o.side * 2.4, 0]);
     ctx.screw(3, 4, 1);
     ctx.nut(3, 1, false);
   } else {
-    ctx.place(buyPart(ctx, `pinion-${d.pinion}`, `Шестерня ${d.pinion}T`, 'drive', pin, 'brass'), gearTf(mx, mz), [0, o.side * 2.4, 0]);
+    // nobody sells a pinion for the TT's flat-sided shaft: that one is printed
+    ctx.place(sm
+      ? printPart(ctx, `pinion-${d.pinion}`, `Шестерня ${d.pinion}T m${d.module}`, 'drive', pin, { finish: 'accent', note: 'Под вал TT с лысками готовых нет. PETG/нейлон, 100 % заполнение' })
+      : buyPart(ctx, `pinion-${d.pinion}`, `Шестерня ${d.pinion}T`, 'drive', pin, 'brass'), pinTf(), [0, o.side * 2.4, 0]);
     ctx.place(buyPart(ctx, `spur-${d.spur}`, `Шестерня ${d.spur}T`, 'drive', spur, 'dark'), gearTf(o.ax, o.az), [0, o.side * 2.4, 0]);
-    ctx.buy('drivetrain', 'Шестерня (пиньон)', `m${d.module} ${d.pinion}T, вал ${m.shaftD}, ширина ${widthText(gw)}`, 1);
+    if (!sm) ctx.buy('drivetrain', 'Шестерня (пиньон)', `m${d.module} ${d.pinion}T, вал ${m.shaftD}, ширина ${widthText(gw)}`, 1);
     ctx.buy('drivetrain', 'Шестерня ведомая', `m${d.module} ${d.spur}T, вал ${d.axleD}, ширина ${widthText(gw)}`, 1);
   }
   const ro = gearOuterR(d.module, d.spur);
@@ -585,16 +604,17 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
   const half = Math.max(Math.max(m.d + 16, 30) / 2, r);
   const far = o.yFace + o.side * farExt;
   const near = o.yFace - o.side * back;
+  const [rear, ahead] = !side ? [half, half] : o.forward > 0 ? [side.toAxle, side.far] : [side.far, side.toAxle];
   return {
-    x0: Math.min(mx - half, o.ax - ro) - 3,
-    x1: Math.max(mx + half, o.ax + ro) + 3,
+    x0: Math.min(mx - rear, o.ax - ro) - 3,
+    x1: Math.max(mx + ahead, o.ax + ro) + 3,
     yMin: Math.min(far, near),
     yMax: Math.max(far, near),
     ratio: d.spur / d.pinion,
     stageW: back + farExt,
     yFace: o.yFace,
     // highest point of the stage: spur, motor (+ mount strap) or the bearing boss
-    top: Math.max(o.az + gearOuterR(d.module, d.spur), mz + Math.max(r, (m.gearbox?.h ?? 0) / 2, (m.gearbox?.w ?? 0) / 2) + 3, o.az + b.D / 2 + 3),
+    top: Math.max(o.az + gearOuterR(d.module, d.spur), mz + (side ? side.high : Math.max(r, (m.gearbox?.h ?? 0) / 2, (m.gearbox?.w ?? 0) / 2)) + 3, o.az + b.D / 2 + 3),
   };
 }
 
@@ -783,6 +803,11 @@ function buildBuggy(ctx: Ctx): void {
     ctx.warn('info', `Плита у задней оси расширена до ${Math.round(2 * (bbY + bbT / 2 + 1))} мм: опоры подшипников стоят у колёс, мотор с шестернями (${Math.round(stageW)} мм) между ними`, 'body.width');
   }
   const fwd = addSideDrive(ctx, s, { ax: rearX, az: RR, baseZ: zTop, side: 1, yFace: -1.2 - gwDrive / 2, tag: '', forward: 1, fitBetween: [-bbY + bbT / 2 + 2, bbY - bbT / 2 - 2] });
+  if (sideShaftMotor(c)) {
+    const need = Math.ceil(-2 * (fwd.x0 + 2));
+    if (c.drive.motorTurn === 'back' && need > c.body.length) ctx.warn('error', `Мотор за осью торчит из плиты: длина шасси от ${need} мм, либо поверните мотор вперёд или вверх`, 'body.length', 'drive.motorTurn');
+    if (c.drive.spur > c.drive.pinion) ctx.warn('warn', `В редукторе ${c.motor.name} уже 1:${c.motor.gearbox!.ratio}, а пара ${c.drive.pinion}/${c.drive.spur} замедляет ещё в ${(c.drive.spur / c.drive.pinion).toFixed(1)} раза: машинка еле ползёт. Поставьте поровну зубьев или пиньон больше ведомой`, 'drive.pinion', 'drive.spur');
+  }
   // a long motor's mount reaches past the plate's side beside the blocks: the plate follows its screws
   const outside = s.holes.filter((h) => Math.abs(h.y) > plateW / 2 - 4);
   if (outside.length) {
@@ -798,7 +823,8 @@ function buildBuggy(ctx: Ctx): void {
       // the whole stage (motor tail … spur hub) is wider than the room between the blocks
       const overhang = wiR - Math.abs(fwd.yFace);
       const wNeed = Math.ceil(fwd.stageW + 2 * bbT + 8);
-      ctx.warn('warn', `Правое заднее колесо держится только на подшипнике моторамы (вылет оси ${Math.round(overhang)} мм): мотор с шестернями (${Math.round(fwd.stageW)} мм) не помещается между опорами — шасси шириной от ${wNeed} мм даст опору у колеса`, 'body.width', 'motor');
+      if (sideShaftMotor(c)) ctx.warn('error', `Правому заднему колесу не на что опереться: мотор с шестернями (${Math.round(fwd.stageW)} мм) не помещается между опорами оси — шасси шириной от ${wNeed} мм`, 'body.width', 'motor');
+      else ctx.warn('warn', `Правое заднее колесо держится только на подшипнике моторамы (вылет оси ${Math.round(overhang)} мм): мотор с шестернями (${Math.round(fwd.stageW)} мм) не помещается между опорами — шасси шириной от ${wNeed} мм даст опору у колеса`, 'body.width', 'motor');
       continue;
     }
     ctx.place(bbId, bb.toBlock.then(T().rot(0, 0, sy > 0 ? 0 : 180).move(rearX, sy * bbY, zTop)), [0, sy * 0.5, 0.5]);
@@ -1460,7 +1486,7 @@ function buildBuggy(ctx: Ctx): void {
   ctx.fixPlate(s.holes, clear, t, 'плита шасси');
   ctx.dim('Колёсная база', [rearX, ht + g.w / 2 + 8, 0.5], [frontX, ht + g.w / 2 + 8, 0.5]);
   ctx.dim('Клиренс днища', [0, -plateW / 2 - 4, 0], [0, -plateW / 2 - 4, clear]);
-  ctx.stats.gearRatio = fwd.ratio;
+  ctx.stats.gearRatio = fwd.ratio * (c.motor.gearbox?.ratio ?? 1);
 }
 
 /**
@@ -3711,8 +3737,8 @@ export function buildAssembly(cfg: Config): Assembly {
   const rpm = motorRpm(cfg);
   // typical load takes ~20 % off the no-load rpm
   // gear motors list rpm at the gearbox output; others at the motor shaft
-  // (a gearmotor on an axle turns it through a gear pair)
-  const wheelRpm = cfg.motor.gearbox && !axleMotors(cfg) ? rpm : rpm / Math.max(ctx.stats.gearRatio, 0.01);
+  // (a gearmotor on an axle, or beside a buggy's, turns it through a gear pair)
+  const wheelRpm = cfg.motor.gearbox && cfg.type === 'buggy' ? (rpm * cfg.drive.pinion) / cfg.drive.spur : cfg.motor.gearbox && !axleMotors(cfg) ? rpm : rpm / Math.max(ctx.stats.gearRatio, 0.01);
   ctx.stats.topSpeedKmh = Math.round(((0.8 * wheelRpm) * 2 * Math.PI * R * 60) / 1e6 * 10) / 10;
   if (cfg.steering.kind !== 'skid') ctx.stats.turnRadius = Math.round(cfg.body.wheelbase / Math.tan((cfg.steering.maxAngle * Math.PI) / 180) + cfg.body.track / 2);
   const W = cfg.type === 'tank' ? cfg.body.track + cfg.tracks.width : screw ? cfg.body.track + cfg.augers.d + 2 * cfg.augers.bladeH : Math.max(trackOf(cfg, false) + cfg.wheels.w, trackOf(cfg, true) + rearW.w);

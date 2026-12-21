@@ -1,5 +1,6 @@
 import { MICRO_FORK, microLayout } from '../parts/microaxle';
-import { AUGER_BEAM_T, AUGER_GAP, axleBearing, axleMotors, gearSizes, hasWheels, trackOf, wheelsOf, wishboned, type Config } from './config';
+import { sideShaftGears, sideShaftReach } from '../parts/components';
+import { AUGER_BEAM_T, AUGER_GAP, axleBearing, axleMotors, gearSizes, hasWheels, sideShaftMotor, trackOf, wheelsOf, wishboned, type Config } from './config';
 
 /**
  * Allowed range of the parameters whose sensible range depends on other
@@ -98,6 +99,18 @@ export function paramLimits(c: Config): Record<string, Limit> {
       const whyGear = `Ведомая шестерня больше колеса: её край опустится ниже ${mm(g)} мм над землёй`;
       if (c.drive.module > 0) setMax('drive.spur', Math.floor((2 * (RR - g)) / c.drive.module - 2), whyGear);
       if (c.drive.spur + 2 > 0) setMax('drive.module', floorModule((2 * (RR - g)) / (c.drive.spur + 2)), whyGear);
+
+      // 5b. A TT gearmotor beside the axle: its gearbox needs room between pinion and axle
+      if (sideShaftMotor(c) && c.drive.module > 0) {
+        const { module: m, pinion, spur, motorTurn: turn } = c.drive;
+        const need = sideShaftGears(c.motor, { turn, tol: c.print.tol, axleD: c.drive.axleD, module: m, axleZ: RR, baseZ: c.body.clearance + c.body.thickness });
+        const why = `${c.motor.name} заденет ось: шестерни слишком малы`;
+        setMin('drive.spur', need.teeth - pinion, why);
+        setMin('drive.pinion', need.teeth - spur, why);
+        setMin('drive.module', Math.ceil((20 * need.C) / (pinion + spur)) / 10, why);
+        const C = Math.max(need.C, (m * (pinion + spur)) / 2);
+        if (turn === 'back') setMin('body.length', Math.ceil(wb + 2 * (Math.sqrt(C * C - need.dz * need.dz) + sideShaftReach(c.motor, turn, c.print.tol).far + 1)), 'Мотор за осью торчит из плиты');
+      }
 
       // 6. The axle (on its bearing/kingpin carrier) must stay above the plate.
       const t = c.body.thickness;

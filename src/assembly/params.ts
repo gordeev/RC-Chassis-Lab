@@ -18,7 +18,7 @@ const RULES: [RegExp, string[]][] = [
   [/^(susp-link|link-hanger)/, ['suspension', 'body.clearance', 'body.wheelbase', 'body.width', 'make.links']],
   [/^(tie-rod|link|drag-link)/, ['steering', 'servo', 'body.track', 'make.links']],
   [/^(servo|horn-ext)/, ['steering', 'servo']],
-  [/^(motor|tt-cradle|bearing-block)/, ['motor', 'drive.mountWall', 'drive.motorsPerSide', 'drive.axleD', 'drive.module', 'drive.pinion', 'drive.spur', 'drive.gearWidth', 'body.clearance']],
+  [/^(motor|tt-cradle|bearing-block)/, ['motor', 'drive.mountWall', 'drive.motorTurn', 'drive.motorsPerSide', 'drive.axleD', 'drive.module', 'drive.pinion', 'drive.spur', 'drive.gearWidth', 'body.clearance']],
   [/^(pinion|spur|ring|bevel-pinion)/, ['drive.module', 'drive.pinion', 'drive.spur', 'drive.ring', 'drive.ringPinion', 'drive.gearWidth', 'drive.bevelModule', 'drive.bevelFace', 'drive.axleD', 'motor.shaftD', 'make.gears']],
   [/^(transmission|gear-guard)/, ['drive', 'motor', 'make.gears']],
   [/^(driveshaft|ds-|uj-|drive-joint)/, ['drive.layout', 'drive.axleD', 'body.wheelbase', 'make.driveshafts']],

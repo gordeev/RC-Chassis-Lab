@@ -53,6 +53,11 @@ export interface Config {
      * on each axle (a short car, where the driveshafts would stand too steep)
      */
     motorAt: 'center' | 'axle';
+    /**
+     * buggy with a gearmotor whose shaft leaves its side (TT): where its body points from the pinion —
+     * ahead over the plate, standing up, or behind the rear axle
+     */
+    motorTurn: 'front' | 'up' | 'back';
     /** spur stage: module, pinion and spur teeth */
     module: number;
     pinion: number;
@@ -320,6 +325,10 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   d.bevelFace = typedSize(d.bevelFace, 2, 20, 0.5);
   if (d.knuckleJoint !== 'double') d.knuckleJoint = 'single';
   if (d.motorAt !== 'axle') d.motorAt = 'center';
+  if (d.motorTurn !== 'up' && d.motorTurn !== 'back') d.motorTurn = 'front';
+  // only brushless motors are rated in kv: one left over from the motor chosen before (it is an optional field,
+  // so the merge keeps it) made a gearmotor spin at its speed
+  if (c.motor.kind !== 'brushless') delete c.motor.kv;
   // axle diameters are typed (steel rod or a 1.7 / 2 mm bicycle spoke): a tenth is the resolution,
   // junk is the 4 mm default; bearings, collars and stop rings follow the value
   const typedAxleD = isObj(raw) && isObj(raw.drive) ? raw.drive.axleD : undefined;
@@ -434,6 +443,9 @@ export const AUGER_GAP = 1;
 
 /** Independent front suspension on double wishbones (a buggy's plate chassis only). */
 export const wishboned = (c: Config): boolean => c.type === 'buggy' && c.suspension.front === 'wishbone';
+
+/** A buggy driven by a gearmotor with its shaft out of the side (TT): it can point its body three ways. */
+export const sideShaftMotor = (c: Config): boolean => c.type === 'buggy' && c.motor.kind === 'tt' && !!c.motor.gearbox;
 
 /** A gearmotor on each axle instead of a centre transmission with driveshafts (crawler only). */
 export const axleMotors = (c: Config): boolean => c.type === 'crawler' && c.drive.motorAt === 'axle';

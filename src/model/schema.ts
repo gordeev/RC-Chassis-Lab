@@ -6,7 +6,7 @@
 import { BATTERIES, BOARDS, LINEARS, MOTORS, SERVOS, SPRINGS } from './catalog';
 import { VARIANTS } from './presets';
 import { BEARINGS, bearingBore, bearingForShaft, bearingLabel, wheelBearingFor } from './catalog/hardware';
-import { AUGER_BEAM_T, AUGER_GAP, axleBearing, axleMotors, hasWheels, wishboned, type Config } from './config';
+import { AUGER_BEAM_T, AUGER_GAP, axleBearing, axleMotors, hasWheels, sideShaftMotor, wishboned, type Config } from './config';
 
 type Show = (c: Config) => boolean;
 
@@ -39,7 +39,7 @@ export interface Section {
 const wheeled: Show = hasWheels;
 const augers: Show = (c) => c.type === 'screw';
 /** a pinion on the motor's shaft: not with a gearmotor in the screw vehicle's drum */
-const gearStage: Show = (c) => c.motor.kind !== 'tt' && !(augers(c) && !!c.motor.gearbox);
+const gearStage: Show = (c) => (c.motor.kind !== 'tt' || sideShaftMotor(c)) && !(augers(c) && !!c.motor.gearbox);
 const solidAxle: Show = (c) => c.type === 'truck' || c.type === 'crawler';
 /** a solid axle turned by a driveshaft from the frame: housing with a bevel pair, no motor of its own */
 const shaftDriven: Show = (c) => solidAxle(c) && !axleMotors(c);
@@ -191,7 +191,7 @@ export const SECTIONS: Section[] = [
       { kind: 'number', path: 'drive.spur', label: 'Ведомая', unit: 'зуб', min: 15, max: 120, step: 1, show: gearStage },
       { kind: 'number', path: 'drive.ring', label: 'Коронная', unit: 'зуб', min: 15, max: 60, step: 1, show: shaftDriven },
       { kind: 'number', path: 'drive.ringPinion', label: 'Ведущая моста', unit: 'зуб', min: 6, max: 20, step: 1, show: shaftDriven },
-      { kind: 'number', path: 'drive.gearWidth', label: 'Ширина шестерён', unit: 'мм', min: 0, max: 20, step: 0.5, hint: 'Ширина зуба ваших покупных шестерён; 0 — авто', show: (c) => c.make.gears === 'buy' && c.motor.kind !== 'tt' },
+      { kind: 'number', path: 'drive.gearWidth', label: 'Ширина шестерён', unit: 'мм', min: 0, max: 20, step: 0.5, hint: 'Ширина зуба ваших покупных шестерён; 0 — авто', show: (c) => c.make.gears === 'buy' && (c.motor.kind !== 'tt' || sideShaftMotor(c)) },
       { kind: 'number', path: 'drive.bevelModule', label: 'Модуль конической пары', min: 0, max: 3, step: 0.05, hint: '0 — как у редуктора', show: (c) => c.make.gears === 'buy' && shaftDriven(c) },
       { kind: 'number', path: 'drive.bevelFace', label: 'Ширина зуба конической', unit: 'мм', min: 0, max: 20, step: 0.5, hint: '0 — авто', show: (c) => c.make.gears === 'buy' && shaftDriven(c) },
       { kind: 'number', path: 'drive.axleD', label: 'Диаметр осей', unit: 'мм', min: 1.5, max: 8, step: 0.1, hint: 'Стальной пруток или спица; подшипники и стопорные кольца подбираются под него', show: (c) => !augers(c) },
@@ -297,6 +297,7 @@ export const SECTIONS: Section[] = [
     icon: 'motor',
     fields: [
       { kind: 'catalog', path: 'motor', label: 'Модель', items: MOTORS, describe: (c) => `Ø${c.motor.d}${c.motor.flat ? ` / срез ${c.motor.flat}` : ''} × ${c.motor.len} мм, вал ${c.motor.shaftD} мм${c.motor.holeSpacing ? `, крепёж M${c.motor.screw} шаг ${c.motor.holeSpacing}` : ''}` },
+      { kind: 'segmented', path: 'drive.motorTurn', label: 'Куда смотрит мотор', options: [{ value: 'front', label: 'Вперёд' }, { value: 'up', label: 'Вверх' }, { value: 'back', label: 'Назад' }], hint: 'Вал у TT сбоку, корпус поворачивается вокруг него. Вперёд — лежит на плите перед осью; вверх — стоит, занимает меньше длины; назад — лежит за задней осью, нужен хвост плиты', show: sideShaftMotor },
     ],
     advanced: [
       { kind: 'number', path: 'motor.d', label: 'Диаметр', unit: 'мм', min: 6, max: 60, step: 0.1 },

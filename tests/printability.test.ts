@@ -6,6 +6,9 @@ import { presetConfig } from '../src/model/presets';
 import { rim, rimPrint, tire, tireShape } from '../src/parts/wheels';
 import { diff, poly, revolve } from '../src/cad/csg';
 import { buildAssembly } from '../src/assembly/build';
+import { getMotor } from '../src/model/catalog';
+import { sideShaftMount } from '../src/parts/components';
+import { hornLink } from '../src/parts/steering';
 
 /** Area (mm²) of faces that overhang more than 45° and are not on the bed. */
 function overhang(ev: ManifoldEvaluator, node: S3): number {
@@ -94,6 +97,21 @@ describe('axles and knuckles print without supports', () => {
         const p = asm.parts.find((x) => x.id === id);
         if (p) expect(overhang(ev, p.node), `${preset} ${id}`).toBeLessThan(lim);
       }
+    }
+  });
+});
+
+// The lying servo's link stands on its flat bar; the side-shaft motor mount lies on its plate, its only roofs
+// the two tie grooves (4.4 mm bridges) and the screw bores.
+describe('steering link and side-shaft motor mount print without supports', () => {
+  it('horn link, mount in its three positions', async () => {
+    const ev = new ManifoldEvaluator(await loadManifold());
+    expect(overhang(ev, hornLink(70, { t: 4, pin: 2.4, screw: 3.4 }))).toBeLessThan(40);
+    const tt = getMotor('tt')!;
+    const grooves = 2 * 4.4 * (tt.gearbox!.w + 0.4 + 4);
+    for (const turn of ['front', 'up', 'back'] as const) {
+      const { node } = sideShaftMount(tt, { axisZ: 24, turn, tol: 0.2, screw: 3 });
+      expect(overhang(ev, node), turn).toBeLessThan(grooves + 40);
     }
   });
 });

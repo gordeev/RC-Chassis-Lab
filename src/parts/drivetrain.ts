@@ -11,7 +11,7 @@ import type { BearingSpec } from '../model/catalog/types';
 import { holeZ, screwClear, screwTap, nutTrap, hexPrism } from './common';
 
 /** Spur gear, axis Z, base z=0. Bore with optional set-screw boss and D-flat. */
-export function spurGear(o: { m: number; z: number; width: number; bore: number; hubD?: number; hubLen?: number; setScrew?: boolean; dFlat?: boolean; lighten?: boolean }): S3 {
+export function spurGear(o: { m: number; z: number; width: number; bore: number; hubD?: number; hubLen?: number; setScrew?: boolean; dFlat?: boolean; /** double-D bore: across the flats */ flats?: number; lighten?: boolean }): S3 {
   const body = extrude(involuteGear(o.m, o.z, { backlash: 0.08 * o.m + 0.05 }), o.width);
   const parts: S3[] = [body];
   const hubD = o.hubD ?? Math.max(o.bore + 6, o.bore * 2.2);
@@ -31,6 +31,7 @@ export function spurGear(o: { m: number; z: number; width: number; bore: number;
     cuts.push(move(diff(cyl(rOut, o.width), cyl(rIn, o.width)), 0, 0, o.width * 0.6));
   }
   let bore: S3 = holeZ(o.bore, 400);
+  if (o.flats) bore = inter(bore, box(o.bore + 1, o.flats, 400, true));
   if (o.dFlat) bore = inter(bore, move(box(o.bore, o.bore * 2, 400, true), -o.bore * 0.1, 0, 0));
   cuts.push(bore);
   if (o.setScrew && hubLen > 0) {

@@ -28,7 +28,7 @@ function makeBaseConfig(): Config {
       layout: 'rwd',
       axle: 'diff',
       transfer: 'direct',
-      motorAt: 'center',
+      motorAt: 'center', motorTurn: 'front',
       module: 0.5,
       pinion: 11,
       spur: 55,

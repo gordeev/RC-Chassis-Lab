@@ -21,6 +21,9 @@ function canBody(d: number, flat: number, len: number): S3 {
   return flat > 0 && flat < d ? inter(c, box(flat, d + 2, len + 2, 'xy')) : c;
 }
 
+/** A TT gearmotor's double-D output shaft, across the flats. */
+export const TT_FLATS = 3.7;
+
 export function motorMock(m: MotorSpec): S3 {
   const parts: S3[] = [];
   if (m.kind === 'tt' && m.gearbox) {
@@ -28,8 +31,8 @@ export function motorMock(m: MotorSpec): S3 {
     parts.push(canBody(m.d, m.flat, m.len));
     parts.push(move(box(g.h, g.w, g.len, 'xy'), 0, 0, m.len));
     const zo = m.len + g.len - g.outX;
-    // double-D output shaft (3.7 across the flats), flats facing local ±Z, through both gearbox faces
-    const shaft = inter(cylX(m.shaftD / 2, g.h + 2 * m.shaftLen + 0.01, { center: true }), box(g.h + 2 * m.shaftLen + 2, m.shaftD + 1, 3.7, true));
+    // double-D output shaft, flats facing local ±Z, through both gearbox faces
+    const shaft = inter(cylX(m.shaftD / 2, g.h + 2 * m.shaftLen + 0.01, { center: true }), box(g.h + 2 * m.shaftLen + 2, m.shaftD + 1, TT_FLATS, true));
     parts.push(move(shaft, 0, 0, zo));
     parts.push(move(cylX(3.2, g.h + 1, { center: true }), 0, 0, zo));
     return union(...parts);
@@ -143,6 +146,83 @@ export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: 
   // printed face plate down: motor and axle loads stay in the plane of the layers,
   // cradle and base rise from the plate without supports
   return { node: move(rotate(node, -90, 0, 0), 0, 0, w), toMount: Tf.of().move(0, 0, -w).rot(90, 0, 0), baseHoles: holes, baseT, foot: [pcx - plateL / 2, baseY0, pcx + plateL / 2, w] };
+}
+
+// ------------------------------------------------------------------ gearmotor with its shaft out of the side
+
+/** Face plate of a `sideShaftMount`; its lips round the gearbox; the room under the gearbox for the base screws. */
+export const SIDE_MOUNT = { wall: 3.4, lip: 1.6, lipH: 4, foot: 3, under: 6.5 };
+
+export type MotorTurn = 'front' | 'up' | 'back';
+
+/**
+ * How such a gearmotor (TT) lies round its shaft: `low` below the shaft to the bottom of the gearbox, `toAxle`
+ * from the shaft to the mount's edge on the axle's side, `far` from the shaft to the motor's other end.
+ */
+export function sideShaftReach(m: MotorSpec, turn: MotorTurn, tol: number): { low: number; toAxle: number; far: number; high: number } {
+  const g = m.gearbox!;
+  const half = g.w / 2;
+  const tail = g.len - g.outX + m.len;
+  return turn === 'up'
+    ? { low: g.outX, toAxle: half + tol + SIDE_MOUNT.lip, far: half + tol + SIDE_MOUNT.lip, high: tail }
+    : { low: half, toAxle: g.outX, far: tail, high: half + tol + SIDE_MOUNT.lip };
+}
+
+/**
+ * The least distance between pinion and axle with such a motor beside an axle `axleD` thick (`dz`: how far the
+ * shaft must stand above the axle so that the gearbox clears the foot's screws), and the teeth it takes.
+ */
+export function sideShaftGears(m: MotorSpec, o: { turn: MotorTurn; tol: number; axleD: number; module: number; axleZ: number; baseZ: number }): { C: number; teeth: number; dz: number } {
+  const r = sideShaftReach(m, o.turn, o.tol);
+  const dz = Math.max(0, o.baseZ + r.low + SIDE_MOUNT.under - o.axleZ);
+  const C = Math.hypot(r.toAxle + o.axleD / 2 + 1, dz);
+  return { C, teeth: Math.ceil((2 * C) / o.module - 0.01), dz };
+}
+
+/**
+ * Mount for a gearmotor whose shaft leaves the side of its gearbox (TT): a plate against that side, the shaft
+ * through it, lips round the gearbox and two zip ties — no use of the holes in the gearbox, their places differ
+ * between makers. The foot runs under the gearbox. Local frame as `motorMount`: plate at y ∈ [0, wall], gears
+ * at +Y, the shaft at x = 0 and `axisZ` above the foot; the body points to +X, up or -X. Printed plate down.
+ */
+export function sideShaftMount(m: MotorSpec, o: { axisZ: number; turn: MotorTurn; tol: number; screw: number }): { node: S3; toMount: Tf; baseHoles: [number, number][]; baseT: number; foot: [number, number, number, number]; motorTf: Tf } {
+  const g = m.gearbox!;
+  const { wall: w, lip, lipH, foot: ft } = SIDE_MOUNT;
+  const half = g.w / 2 + o.tol;
+  const u0 = -g.outX;
+  const u1 = g.len - g.outX;
+  // plate and lips are drawn in (u, v): u from the shaft along the body, v across it; then turned
+  const deg = o.turn === 'front' ? 0 : o.turn === 'up' ? 90 : 180;
+  const turned = (n: S3) => move(rotate(rotate(n, 0, 0, deg), 90, 0, 0), 0, 0, o.axisZ); // z -> -y (inboard)
+  const uBox = (ua: number, ub: number, va: number, vb: number, za: number, zb: number) => move(box(ub - ua, vb - va, zb - za), ua, va, za);
+  const x0 = o.turn === 'up' ? -half - lip : o.turn === 'front' ? u0 : -u1;
+  const x1 = o.turn === 'up' ? half + lip : o.turn === 'front' ? u1 : -u0;
+  const depth = Math.min(g.h, 17);
+  const plate = turned(uBox(u0, u1, -half - lip, half + lip, -w, 0));
+  const lips = [-1, 1].map((s) => turned(uBox(u0, u1, s > 0 ? half : -half - lip, s > 0 ? half + lip : -half, -0.01, lipH)));
+  const stem = move(box(x1 - x0, w, o.axisZ), x0, 0, 0);
+  const foot = move(box(x1 - x0, depth + w, ft), x0, -depth, 0);
+  // a 45° bead along the foot's root
+  const bead = move(rotate(extrude(poly([[0, 0], [3, 0], [0, 3]]), x1 - x0), 90, 0, -90), x1, 0.01, ft - 0.01);
+  const head = screwSpec(o.screw).headD;
+  const hy = -Math.min(depth - head / 2 - 1.2, 3 + head / 2 + 3);
+  const holes: [number, number][] = [[x0 + head / 2 + 2, hy], [x1 - head / 2 - 2, hy]];
+  // ties: through a slot on each side of the gearbox, sunk into the plate's gear side
+  const tieU = [u1 - 14.5, u1 - 5];
+  const ties = tieU.flatMap((u) => [
+    ...[-1, 1].map((s) => turned(uBox(u - 2.2, u + 2.2, s > 0 ? half - 0.2 : -half - 2, s > 0 ? half + 2 : -half + 0.2, -w - 1, lipH + 1))),
+    turned(uBox(u - 2.2, u + 2.2, -half - 2, half + 2, -w - 1, -w + 1.5)),
+  ]);
+  const node = diff(
+    union(plate, stem, foot, bead, ...lips),
+    move(cylY(m.shaftD / 2 + 1.4 + o.tol, 40, { center: true }), 0, 0, o.axisZ),
+    ...ties,
+    ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)),
+  );
+  const out = motorOutput(m);
+  const [rx, ry] = o.turn === 'up' ? [180, 0] : [0, o.turn === 'front' ? -90 : 90];
+  const motorTf = Tf.of().move(0, 0, -out.p[2]).rot(0, 0, 90).rot(rx, ry, 0).move(0, -g.h / 2, o.axisZ);
+  return { node: move(rotate(node, -90, 0, 0), 0, 0, w), toMount: Tf.of().move(0, 0, -w).rot(90, 0, 0), baseHoles: holes, baseT: ft, foot: [x0, -depth, x1, w], motorTf };
 }
 
 // ------------------------------------------------------------------ servo
