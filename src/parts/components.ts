@@ -679,6 +679,12 @@ export function packBoards(boards: BoardSpec[], maxW: number, gap = 4, screw = 3
   return { slots, l: totalL, w: maxRowW };
 }
 
+/** The same boards moved by (dx, dy) on the deck. */
+export const shiftSlots = (slots: DeckSlot[], dx: number, dy: number): DeckSlot[] => slots.map((s) => ({
+  ...s, x: s.x + dx, y: s.y + dy, tf: mul(translation(dx, dy, 0), s.tf),
+  ...(s.stand ? { stand: { ...s.stand, tf: mul(translation(dx, dy, 0), s.stand.tf), screws: s.stand.screws.map(([x, y]) => [x + dx, y + dy] as [number, number]) } } : {}),
+}));
+
 /** A board's mounting holes in the deck frame (z = 0 at the deck top). */
 export const boardHoles = (s: DeckSlot): V3[] => s.board.holes.map((h) => apply(s.tf, [h.x - s.board.l / 2, h.y - s.board.w / 2, 0]));
 

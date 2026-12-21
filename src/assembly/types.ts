@@ -65,6 +65,20 @@ export interface Explain {
   paths: string[];
 }
 
+/**
+ * A block the 3D view lets the user drag: its instances, where it stands (its centre, vehicle frame), how far
+ * that may go, and whether that place was set by hand.
+ */
+export interface Block {
+  id: 'battery' | 'deck' | 'servo';
+  inst: number[];
+  at: [number, number];
+  range: { x0: number; x1: number; y0: number; y1: number };
+  pinned: boolean;
+  /** the servo on the plate: the knuckle arm it stands with, and how far it moves per mm of that (see drag.ts) */
+  arm?: { len: number; perMm: number };
+}
+
 export interface Dimension {
   label: string;
   a: [number, number, number];
@@ -119,6 +133,8 @@ export interface Assembly {
   steer: SteerGroup[];
   /** part ids moved by the steering linkage (tie rod, drag link, horn): not obstacles for the sweep */
   linkage: string[];
+  /** what the 3D view lets the user drag */
+  blocks?: Block[];
   /** other positions of the assembly to look for clashes in (suspension travel): moved instances */
   poses?: { label: string; moves: [number, Mat4][] }[];
   /** the front steering linkage as built: the preview and the sweep solve it (see linkage.ts) */

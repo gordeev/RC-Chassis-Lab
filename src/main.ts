@@ -8,12 +8,13 @@ import { decodeConfig, encodeConfig } from './model/share';
 import { download, h, svgEl, toast } from './ui/dom';
 import { CHASSIS_ART, icon } from './ui/icons';
 import { partParams } from './assembly/params';
+import { autoBlock, dragBlock } from './assembly/drag';
 import { ParamPanel } from './ui/panel';
 import { SidePanels, partCard, statsStrip, type BuildView, type RemedyState } from './ui/sidepanels';
 import { Viewer } from './viewer/viewer';
 import type { FromWorker, ToWorker } from './worker/protocol';
 import { problemKey } from './assembly/remedies';
-import type { Warning } from './assembly/types';
+import type { Block, Warning } from './assembly/types';
 
 const STORE_KEY = 'rc-chassis-lab:last';
 
@@ -42,6 +43,9 @@ let dragging = false;
 let last: BuildView | null = null;
 let resultSeq = 0;
 let selected: string | null = null;
+/** what the last build lets the user drag, and the block just dropped (told if it could not stand there) */
+let blocks: Block[] = [];
+let dropped: Block['id'] | null = null;
 
 // ------------------------------------------------------------------ DOM shell
 
@@ -102,6 +106,7 @@ const viewBtn = (k: 'iso' | 'front' | 'side' | 'top', label: string) => h('butto
 const xrayBtn = h('button', { type: 'button', 'aria-pressed': 'false', title: 'Рентген: полупрозрачный пластик', 'aria-label': 'Рентген' }, svgEl(icon('xray')), h('span', { class: 'lbl' }, 'Рентген'));
 const printedBtn = h('button', { type: 'button', 'aria-pressed': 'false', title: 'Только печать: скрыть покупные узлы', 'aria-label': 'Только печать' }, svgEl(icon('printer')), h('span', { class: 'lbl' }, 'Только печать'));
 const dimsBtn = h('button', { type: 'button', 'aria-pressed': 'true', title: 'Размерные линии', 'aria-label': 'Размеры' }, svgEl(icon('dims')), h('span', { class: 'lbl' }, 'Размеры'));
+const moveBtn = h('button', { type: 'button', 'aria-pressed': 'false', title: 'Двигать: тяните аккумулятор, электронику или серво руля — остальное подстроится. Двойной щелчок — вернуть авто', 'aria-label': 'Двигать блоки' }, svgEl(icon('move')), h('span', {}, 'Двигать'));
 const explode = h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: 0, 'aria-label': 'Разнести детали' });
 // steering preview: turn the wheels (inner wheel angle), parts they touch light up red; red track = beyond the reachable lock
 const steerRange = h('input', { type: 'range', min: -30, max: 30, step: 1, value: 0, 'aria-label': 'Повернуть руль' });
@@ -118,16 +123,43 @@ const tools = h('div', { class: 'tools' },
   h('div', { class: 'toolgroup', role: 'group', 'aria-label': 'Отображение' },
     h('label', { class: 'explode', title: 'Разнести детали' }, svgEl(icon('explode')), h('span', { class: 'lbl' }, 'Разнести'), explode),
     h('span', { class: 'sep' }), xrayBtn, printedBtn, dimsBtn));
-// the steering slider sits under the view buttons (the toolbar row has no room for a third group)
+// moving blocks and the steering slider sit under the view buttons (the toolbar row has no room for a third group)
 const viewGroup = tools.firstElementChild!;
 const toolcol = h('div', { class: 'toolcol' });
 tools.replaceChild(toolcol, viewGroup);
-toolcol.append(viewGroup, steerGroup);
+toolcol.append(viewGroup, h('div', { class: 'toolrow' }, h('div', { class: 'toolgroup', role: 'group', 'aria-label': 'Раскладка' }, moveBtn), steerGroup));
 stage.append(busy, tools, stats, card, status, empty);
 
 const viewer = new Viewer(stage);
 viewer.setColors(cfg.print.color, cfg.print.accent);
+function setMoveMode(on: boolean) {
+  pressed(moveBtn, on);
+  viewer.setMoveMode(on);
+  if (on && +explode.value > 0) {
+    explode.value = '0';
+    explode.dispatchEvent(new Event('input'));
+  }
+}
+moveBtn.addEventListener('click', () => {
+  const on = moveBtn.getAttribute('aria-pressed') !== 'true';
+  setMoveMode(on);
+  if (on) toast(blocks.length ? `Тяните ${blocks.map((b) => ({ battery: 'аккумулятор', deck: 'электронику', servo: 'серво руля' })[b.id]).join(', ')} — остальное подстроится` : 'В этой сборке двигать нечего');
+});
+viewer.onDrag = (id, to, done) => {
+  const b = blocks.find((x) => x.id === id);
+  if (!b) return;
+  const next = dragBlock(cfg, b, to);
+  const same = JSON.stringify(next) === JSON.stringify(cfg);
+  if (same && !(done && dragging)) return; // (the release of a drag that changed something still closes it)
+  if (done) dropped = id;
+  apply(next, done);
+};
+viewer.onAutoPlace = (id) => {
+  const next = autoBlock(cfg, id);
+  if (JSON.stringify(next) !== JSON.stringify(cfg)) apply(next, true);
+};
 explode.addEventListener('input', () => {
+  if (+explode.value > 0) setMoveMode(false);
   viewer.setOptions({ explode: +explode.value });
   explode.style.setProperty('--fill', `${+explode.value * 100}%`);
 });
@@ -191,7 +223,8 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
       for (const i of m.asm.instances) counts.set(i.part, (counts.get(i.part) ?? 0) + 1);
       last = { parts: m.parts, counts, bom: m.asm.bom, warnings: m.asm.warnings, stats: m.asm.stats, checks: null };
       resultSeq = m.seq;
-      viewer.setAssembly(m.parts, m.meshes, m.asm.instances, m.asm.dims);
+      blocks = m.asm.blocks ?? [];
+      viewer.setAssembly(m.parts, m.meshes, m.asm.instances, m.asm.dims, blocks);
       viewer.markClashesStale();
       steerReset(m.asm.steer.length > 0);
       sidePanels.render(last, cfg);
@@ -203,7 +236,10 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
       if (pending) {
         pending = false;
         build();
-      } else busy.classList.remove('on');
+      } else {
+        busy.classList.remove('on');
+        tellDropped();
+      }
       break;
     }
     case 'steer':
@@ -367,6 +403,16 @@ steerPlay.addEventListener('click', () => {
   steerRaf = requestAnimationFrame(step);
 });
 
+/** A block dropped where something stands went to the nearest room: say so. */
+function tellDropped() {
+  const id = dropped;
+  dropped = null;
+  if (!id || id === 'servo') return;
+  const b = blocks.find((x) => x.id === id);
+  const want = cfg.place[id];
+  if (b && want.on && Math.hypot(b.at[0] - want.x, b.at[1] - want.y) > 4) toast(`Там занято: ${id === 'battery' ? 'аккумулятор встал' : 'площадка встала'} в ближайшее свободное место`, 'warn');
+}
+
 function build() {
   stopFix();
   steerStop();
@@ -406,6 +452,10 @@ function apply(next: Config, commit: boolean) {
 
 function change(path: string, value: unknown, commit: boolean) {
   if (path === 'variant') return pickVariant(String(value));
+  // a place set by hand starts where the block stands
+  const on = /^place\.(battery|deck)\.on$/.exec(path);
+  const now = on && value === true ? blocks.find((b) => b.id === on[1]) : undefined;
+  if (now) return apply(dragBlock(cfg, now, now.at), commit);
   apply(normalizeConfig(editPath(cfg, path, value), cfg), commit);
 }
 

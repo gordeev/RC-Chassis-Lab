@@ -319,6 +319,8 @@ input[type='color'] { width: 44px; height: 28px; padding: 2px; border: 1px solid
 .explode input { width: 110px; }
 .toolcol { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
 .toolcol > * { pointer-events: auto; }
+.toolrow { display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
+.toolrow > * { pointer-events: auto; }
 .steer input { width: 130px; }
 .steer-val { min-width: 36px; font: 600 13px var(--f-tech); color: var(--ink); font-variant-numeric: tabular-nums; text-align: right; }
 @container (max-width: 1060px) {

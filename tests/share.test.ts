@@ -24,6 +24,7 @@ function makeBaseConfig(): Config {
       bumpers: true,
       compact: false,
     },
+    place: { battery: { on: false, x: 0, y: 0 }, deck: { on: false, x: 0, y: 0 } },
     drive: {
       layout: 'rwd',
       axle: 'diff',

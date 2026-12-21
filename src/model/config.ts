@@ -13,6 +13,8 @@ import { normalizeBoard } from './boardSpec';
 export type ChassisType = 'buggy' | 'truck' | 'crawler' | 'tank' | 'skid' | 'screw';
 export type Make = 'print' | 'buy';
 
+export interface HandPlace { on: boolean; x: number; y: number }
+
 export interface Config {
   v: 1;
   name: string;
@@ -90,6 +92,12 @@ export interface Config {
      */
     knuckleJoint: 'single' | 'double';
   };
+
+  /**
+   * places set by hand (dragged in the 3D view), mm in the vehicle frame: the battery holder's centre and the
+   * centre of the boards; `on: false` = laid out automatically
+   */
+  place: { battery: HandPlace; deck: HandPlace };
 
   steering: {
     /** linear: a micro linear stepper pushes the one-piece tie rod (buggy) */
@@ -333,6 +341,12 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   // junk is the 4 mm default; bearings, collars and stop rings follow the value
   const typedAxleD = isObj(raw) && isObj(raw.drive) ? raw.drive.axleD : undefined;
   d.axleD = axleDiameter(typedAxleD === undefined ? d.axleD : typedAxleD);
+
+  for (const k of ['battery', 'deck'] as const) {
+    const at = c.place[k];
+    const mm = (v: number) => (Number.isFinite(v) ? Math.round(clamp(v, -400, 400) * 2) / 2 : 0);
+    c.place[k] = { on: at.on === true, x: mm(at.x), y: mm(at.y) };
+  }
 
   const s = c.suspension;
   if (s.front !== 'wishbone') s.front = 'beam';

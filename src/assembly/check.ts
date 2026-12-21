@@ -142,7 +142,7 @@ function jointPose(g: SteerGroup, deg: number): Mat4 {
  * where the linkage jams (or without it) the outer wheel follows ideal Ackermann and the linkage the
  * mean displacement of the arm tips.
  */
-export function steerPose(asm: Assembly, deg: number, o: { wheelbase: number; ackermann: boolean }): Map<number, Mat4> {
+export function steerPose(asm: Pick<Assembly, 'kin' | 'steer' | 'instances' | 'linkage'>, deg: number, o: { wheelbase: number; ackermann: boolean }): Map<number, Mat4> {
   if (asm.kin) {
     const st = solveSteer(asm.kin, deg);
     if (st.ok) {

@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Dimension, Finish, Instance } from '../assembly/types';
+import type { Block, Dimension, Finish, Instance } from '../assembly/types';
 import type { MeshPayload, PartMeta } from '../worker/protocol';
 
 export interface ViewOptions {
@@ -51,6 +51,14 @@ export class Viewer {
   private explodeScale = 60;
   onPick: (id: string | null) => void = () => {};
   onHover: (id: string | null) => void = () => {};
+  /** moving blocks by hand (`setMoveMode`): the block's centre is wanted at `to`; `done` on release */
+  onDrag: (id: Block['id'], to: [number, number], done: boolean) => void = () => {};
+  /** a block double-clicked in that mode */
+  onAutoPlace: (id: Block['id']) => void = () => {};
+  private blocks: Block[] = [];
+  private moveMode = false;
+  private hoverBlock = new Set<string>();
+  private drag: { id: Block['id']; pointer: number; at: [number, number]; range: Block['range'] | null; plane: THREE.Plane; from: THREE.Vector3; ghost: THREE.Group; label: HTMLElement; to: [number, number]; moved: boolean } | null = null;
 
   constructor(private readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
@@ -121,6 +129,14 @@ export class Viewer {
     this.renderer.domElement.addEventListener('pointerup', (e) => {
       if (Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) this.pick(e);
     });
+    // before the orbit controls see it: a press on a block takes the block, not the camera
+    host.addEventListener('pointerdown', (e) => this.grab(e), { capture: true });
+    host.addEventListener('pointermove', (e) => this.dragTo(e), { capture: true });
+    for (const t of ['pointerup', 'pointercancel'] as const) host.addEventListener(t, (e) => this.drop(e), { capture: true });
+    this.renderer.domElement.addEventListener('dblclick', (e) => {
+      const b = this.moveMode ? this.blockAt(e) : null;
+      if (b) this.onAutoPlace(b.b.id);
+    });
     const loop = () => {
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
@@ -178,8 +194,9 @@ export class Viewer {
     this.applyTransforms();
   }
 
-  setAssembly(parts: PartMeta[], meshes: MeshPayload[], instances: Instance[], dims: Dimension[]) {
+  setAssembly(parts: PartMeta[], meshes: MeshPayload[], instances: Instance[], dims: Dimension[], blocks: Block[] = []) {
     this.instList = instances;
+    this.blocks = blocks;
     this.pose = new Map();
     const byId = new Map(meshes.map((m) => [m.id, m]));
     const inst = new Map<string, Instance[]>();
@@ -410,17 +427,133 @@ export class Viewer {
   // ---------------------------------------------------------------- picking
 
   private hit(e: PointerEvent): string | null {
+    const h = this.rayHit(e);
+    return h ? (h.object.userData.partId as string) : null;
+  }
+
+  private rayHit(e: MouseEvent): THREE.Intersection | null {
     const r = this.renderer.domElement.getBoundingClientRect();
     this.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const objs = [...this.parts.values()].filter((v) => v.obj.visible).map((v) => v.obj);
     const hits = this.raycaster.intersectObjects(objs, false);
-    return hits.length ? (hits[0].object.userData.partId as string) : null;
+    return hits[0] ?? null;
   }
 
   private onPointerMove(e: PointerEvent) {
-    if (e.buttons) return;
+    if (e.buttons || this.drag) return;
+    if (this.moveMode) {
+      const b = this.blockAt(e)?.b;
+      this.markBlock(b ? b.inst.map((k) => this.instList[k].part) : []);
+      this.setHover(b ? null : this.hit(e));
+      this.renderer.domElement.style.cursor = b ? 'grab' : '';
+      return;
+    }
     this.setHover(this.hit(e));
+  }
+
+  // ---------------------------------------------------------------- moving blocks by hand
+
+  setMoveMode(on: boolean) {
+    this.moveMode = on;
+    this.endDrag();
+    this.markBlock([]);
+    this.renderer.domElement.style.cursor = '';
+  }
+
+  private markBlock(parts: string[]) {
+    if (parts.length === this.hoverBlock.size && parts.every((p) => this.hoverBlock.has(p))) return;
+    this.hoverBlock = new Set(parts);
+    this.refreshHighlight();
+  }
+
+  /** The block under the pointer, and where on it. */
+  private blockAt(e: MouseEvent): { b: Block; p: THREE.Vector3 } | null {
+    const h = this.rayHit(e);
+    const view = h && this.parts.get(h.object.userData.partId as string);
+    if (!h || !view) return null;
+    const k = this.instList.indexOf(view.instances[h.instanceId ?? 0]);
+    const b = this.blocks.find((x) => x.inst.includes(k));
+    return b ? { b, p: h.point } : null;
+  }
+
+  private grab(e: PointerEvent) {
+    if (!this.moveMode || this.drag || e.button !== 0 || e.target !== this.renderer.domElement) return;
+    const at = this.blockAt(e);
+    if (!at) return;
+    e.stopPropagation();
+    e.preventDefault();
+    this.renderer.domElement.setPointerCapture(e.pointerId);
+    this.renderer.domElement.style.cursor = 'grabbing';
+    const box = new THREE.Box3();
+    for (const k of at.b.inst) {
+      const v = this.parts.get(this.instList[k].part);
+      if (!v) continue;
+      v.geo.computeBoundingBox();
+      box.union(v.geo.boundingBox!.clone().applyMatrix4(this.instMatrix(this.instList[k])));
+    }
+    const size = box.getSize(new THREE.Vector3());
+    const ghost = new THREE.Group();
+    const solid = new THREE.BoxGeometry(size.x, size.y, size.z);
+    const frame = new THREE.LineSegments(new THREE.EdgesGeometry(solid), new THREE.LineBasicMaterial({ color: 0x7cc4ff, transparent: true, depthTest: false }));
+    const glass = new THREE.Mesh(solid, new THREE.MeshBasicMaterial({ color: 0x7cc4ff, transparent: true, opacity: 0.16, depthTest: false }));
+    box.getCenter(frame.position);
+    glass.position.copy(frame.position);
+    frame.renderOrder = 12;
+    glass.renderOrder = 11;
+    const label = document.createElement('div');
+    label.className = 'dim-label';
+    const tag = new CSS2DObject(label);
+    tag.position.set(frame.position.x, frame.position.y, box.max.z + 6);
+    ghost.add(frame, glass, tag);
+    this.root.add(ghost);
+    // the pointer slides over the level it took the block at
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -at.p.y);
+    this.drag = { id: at.b.id, pointer: e.pointerId, at: at.b.at, range: at.b.id === 'servo' ? null : at.b.range, plane, from: this.root.worldToLocal(at.p.clone()), ghost, label, to: at.b.at, moved: false };
+    this.markBlock(at.b.inst.map((k) => this.instList[k].part));
+  }
+
+  private dragTo(e: PointerEvent) {
+    const d = this.drag;
+    if (!d || e.pointerId !== d.pointer) return;
+    e.stopPropagation();
+    const r = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hit = this.raycaster.ray.intersectPlane(d.plane, new THREE.Vector3());
+    if (!hit) return; // above the horizon
+    const p = this.root.worldToLocal(hit);
+    let to: [number, number] = [d.at[0] + p.x - d.from.x, d.at[1] + p.y - d.from.y];
+    if (d.range) to = [Math.max(d.range.x0, Math.min(d.range.x1, to[0])), Math.max(d.range.y0, Math.min(d.range.y1, to[1]))];
+    if (!d.moved && Math.hypot(to[0] - d.at[0], to[1] - d.at[1]) < 1) return;
+    d.moved = true;
+    d.to = to;
+    d.ghost.position.set(to[0] - d.at[0], to[1] - d.at[1], 0);
+    d.label.innerHTML = `<span>вперёд</span><b>${Math.round(to[0])}</b> <span>влево</span><b>${Math.round(to[1])}</b>`;
+    this.onDrag(d.id, to, false);
+  }
+
+  private drop(e: PointerEvent) {
+    const d = this.drag;
+    if (!d || e.pointerId !== d.pointer) return;
+    if (d.moved) {
+      e.stopPropagation(); // (a press without a move still selects the part)
+      this.onDrag(d.id, d.to, true);
+    }
+    this.endDrag();
+    this.renderer.domElement.style.cursor = 'grab';
+  }
+
+  private endDrag() {
+    const d = this.drag;
+    if (!d) return;
+    this.drag = null;
+    d.label.remove();
+    this.root.remove(d.ghost);
+    for (const o of d.ghost.children) if (o instanceof THREE.LineSegments || o instanceof THREE.Mesh) {
+      o.geometry.dispose();
+      (o.material as THREE.Material).dispose();
+    }
   }
 
   setHover(id: string | null) {
@@ -445,7 +578,7 @@ export class Viewer {
   private refreshHighlight() {
     for (const v of this.parts.values()) {
       const base = this.material(v.meta.finish);
-      const on = v.meta.id === this.selected || v.meta.id === this.hovered;
+      const on = v.meta.id === this.selected || v.meta.id === this.hovered || this.hoverBlock.has(v.meta.id);
       const bad = this.clashParts.has(v.meta.id);
       if (on || bad) {
         const m = base.clone();

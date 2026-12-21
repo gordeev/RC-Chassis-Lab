@@ -49,6 +49,13 @@ const servoSteer: Show = (c) => c.steering.kind === 'servo';
 const linearSteer: Show = (c) => c.steering.kind === 'linear';
 const MAKE: Opt[] = [{ value: 'print', label: 'Печать' }, { value: 'buy', label: 'Покупка' }];
 
+/** The place of the battery or the boards set by hand (`Config.place`), also dragged in the 3D view. */
+const handPlace = (id: 'battery' | 'deck', of: string, show: Show): Field[] => [
+  { kind: 'toggle', path: `place.${id}.on`, label: `Место ${of} вручную`, hint: 'Выключено — подбирается само. Проще всего перетащить мышью: кнопка «Двигать» над моделью', show },
+  { kind: 'number', path: `place.${id}.x`, label: 'Вперёд от середины', unit: 'мм', min: -400, max: 400, step: 1, hint: 'Середина — между осями; минус — назад. Встанет в ближайшее свободное место', show: (c) => show(c) && c.place[id].on },
+  { kind: 'number', path: `place.${id}.y`, label: 'Влево от середины', unit: 'мм', min: -200, max: 200, step: 1, hint: 'Минус — вправо', show: (c) => show(c) && c.place[id].on },
+];
+
 /** Bores the hub-bearing selectors are grouped by, ascending (1 … 6). */
 const BORES = [...new Set(BEARINGS.map((b) => b.d))].sort((a, b) => a - b);
 
@@ -320,6 +327,7 @@ export const SECTIONS: Section[] = [
       { kind: 'number', path: 'battery.series', label: 'Последовательно (S)', min: 1, max: 6, step: 1, show: (c) => c.battery.kind === 'cyl' },
       { kind: 'number', path: 'battery.parallel', label: 'Параллельно (P)', min: 1, max: 4, step: 1, show: (c) => c.battery.kind === 'cyl' },
       { kind: 'turn', path: 'battery', label: 'Положение', hint: 'Поворот на 90°: вокруг вертикали — вдоль или поперёк машины, вокруг длинной стороны — на бок (ячейки стопкой), вокруг короткой — на торец. Держатель и площадка над ним подстраиваются' },
+      ...handPlace('battery', 'аккумулятора', () => true),
     ],
     advanced: [
       { kind: 'number', path: 'battery.d', label: 'Ячейка Ø', unit: 'мм', min: 8, max: 40, step: 0.1, show: (c) => c.battery.kind === 'cyl' },
@@ -333,7 +341,7 @@ export const SECTIONS: Section[] = [
     id: 'electronics',
     title: 'Электроника',
     icon: 'chip',
-    fields: [{ kind: 'boards', path: 'boards', label: 'Платы' }],
+    fields: [{ kind: 'boards', path: 'boards', label: 'Платы' }, ...handPlace('deck', 'плат', (c) => c.boards.length > 0)],
   },
   {
     id: 'make',

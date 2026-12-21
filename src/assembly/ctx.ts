@@ -4,7 +4,7 @@ import type { Config } from '../model/config';
 import { screwSpec } from '../model/catalog/hardware';
 import type { MountHole } from '../parts/chassis';
 import type { SteerKin } from './linkage';
-import type { Assembly, BomItem, Dimension, Explain, Fixing, Instance, PartDef, SteerGroup, Warning } from './types';
+import type { Assembly, Block, BomItem, Dimension, Explain, Fixing, Instance, PartDef, SteerGroup, Warning } from './types';
 
 /** A DIN 985 lock nut is this much taller than a plain one (DIN 934). */
 export const LOCK_NUT_EXTRA = 1.6;
@@ -30,6 +30,7 @@ export class Ctx {
   readonly fixings: Fixing[] = [];
   kin?: SteerKin;
   readonly poses: NonNullable<Assembly['poses']> = [];
+  readonly blocks: Block[] = [];
   /** run once every part, the wheels included, stands in place */
   readonly after: (() => void)[] = [];
 
@@ -49,6 +50,11 @@ export class Ctx {
     if (!this.parts.has(id)) throw new Error(`place: unknown part ${id}`);
     this.instances.push({ part: id, m: tf.m, ...(explode ? { explode: [explode[0], explode[1], explode[2]] } : {}) });
     return this.instances.length - 1;
+  }
+
+  /** Let the 3D view drag these instances as one block (no `range`: nowhere to go). */
+  block(id: Block['id'], inst: number[], at: [number, number], range: Block['range'] | null, pinned = false, arm?: Block['arm']): void {
+    if (range) this.blocks.push({ id, inst, at: [at[0], at[1]], range: { ...range }, pinned, ...(arm ? { arm } : {}) });
   }
 
   /** Record a screw: tip `a`, head seat `b` (see `Fixing`). */
