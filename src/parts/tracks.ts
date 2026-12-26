@@ -1,7 +1,7 @@
 /** Tracked running gear: sprocket, idler, road wheels, links or a TPU belt, side plates; belt path. */
 import type { S3, V2 } from '../cad/csg';
 import { box, cyl, cylX, cylY, diff, extrude, inter, move, poly, rect, rotate, union } from '../cad/csg';
-import { sprocketProfile } from '../cad/profiles';
+import { regularPolygon, sprocketProfile } from '../cad/profiles';
 import { circleHull, flattedCircle } from '../cad/profiles';
 import { holeZ, screwClear } from './common';
 import { screwSpec } from '../model/catalog/hardware';
@@ -28,8 +28,8 @@ export function sprocket(o: { z: number; pitch: number; pinD: number; width: num
   return diff(body, move(bore, 0, 0, -10), ...(rp > 18 ? lighten : []));
 }
 
-/** Road wheel / idler: flanged wheel running inside the track guide horns (`gap`, default 5 mm). Axis Z, base z=0. */
-export function roadWheel(o: { d: number; width: number; bore: number; flange: boolean; gap?: number }): S3 {
+/** Road wheel / idler: flanged wheel running inside the track guide horns (`gap`, default 5 mm). Axis Z, base z=0; `sink`: the axle screw's head lies this deep in the top (outer) face. */
+export function roadWheel(o: { d: number; width: number; bore: number; flange: boolean; gap?: number; sink?: { r: number; depth: number } }): S3 {
   const r = o.d / 2;
   const w = o.width;
   const g = o.gap ?? 5;
@@ -39,7 +39,7 @@ export function roadWheel(o: { d: number; width: number; bore: number; flange: b
   const core = cyl(r * 0.62, w);
   const body = union(a, b, core, ...(o.flange ? [move(cyl(r + 1.2, 1.2), 0, 0, 0), move(cyl(r + 1.2, 1.2), 0, 0, w - 1.2)] : []));
   const spokes = r > 12 ? [0, 1, 2, 3, 4, 5].map((i) => move(holeZ(r * 0.3), Math.cos((i * Math.PI) / 3) * r * 0.75, Math.sin((i * Math.PI) / 3) * r * 0.75, 0)) : [];
-  return diff(body, holeZ(o.bore, 200), ...spokes);
+  return diff(body, holeZ(o.bore, 200), ...spokes, ...(o.sink && o.sink.depth > 0 ? [move(cyl(o.sink.r, o.sink.depth + 1), 0, 0, w - o.sink.depth)] : []));
 }
 
 /**
@@ -67,17 +67,22 @@ export function trackLink(o: { pitch: number; width: number; t: number; pinD: nu
     move(cylY(r + 0.4, centreW + 0.8, { center: true }), -p / 2, 0, r));
 }
 
+/** Radius of a side plate's bosses round the road wheels' axles. */
+export const WHEEL_BOSS_R = 5.2;
+
 /**
  * Side plate (one per side): vertical plate with axle holes. Print flat: plate in XY, base z=0.
  * With `outline` the plate is the convex hull of those circles (axles, inside the track loop) and
  * the `band` rectangle [x0, x1, y0, y1] (hull mount): no corner reaches past the track; else a
- * rounded L×H rectangle.
+ * rounded L×H rectangle. `bosses`: on the top (outer) face round the wheels' axles, `h` tall, with a pocket for
+ * the axle's lock nut `pocket` deep in the bottom (inner) face.
  */
 export function sidePlate(o: {
   L: number; H: number; t: number; holes: { x: number; y: number; d: number }[]; mountHoles: { x: number; y: number; m: number }[]; tol: number;
   outline?: { circles: { x: number; y: number; r: number }[]; band: [number, number, number, number] };
   /** rectangular windows (centre x, y; size l × h), e.g. the idler tensioner's slot */
   windows?: { x: number; y: number; l: number; h: number }[];
+  bosses?: { at: { x: number; y: number }[]; h: number; m: number; pocket: number };
 }): S3 {
   const wins = o.windows ?? [];
   const ol = o.outline;
@@ -98,7 +103,13 @@ export function sidePlate(o: {
     const win = move(extrude(rect(14, o.H * 0.38, 3), 20), x, 0, -5);
     lighten.push(keep ? inter(win, keep) : win);
   }
-  return diff(body, ...o.holes.map((h) => move(holeZ(h.d + o.tol, 50), h.x, h.y, 0)), ...o.mountHoles.map((h) => move(screwClear(h.m, o.tol, 50), h.x, h.y, 0)), ...lighten,
+  const bs = o.bosses;
+  const nut = bs ? extrude(regularPolygon(6, screwSpec(bs.m).nutAF + o.tol + 0.15), bs.pocket + 1) : null;
+  // the bosses give way to the heads of the hull screws beside them
+  const pads = bs && bs.h > 0
+    ? [diff(union(...bs.at.map((p) => move(cyl(WHEEL_BOSS_R, o.t + bs.h), p.x, p.y, 0))), ...o.mountHoles.map((h) => move(cyl(screwSpec(h.m).headD / 2 + 0.8, 200), h.x, h.y, o.t)))]
+    : [];
+  return diff(union(body, ...pads), ...(nut ? bs!.at.map((p) => move(nut, p.x, p.y, -1)) : []), ...o.holes.map((h) => move(holeZ(h.d + o.tol, 400), h.x, h.y, 0)), ...o.mountHoles.map((h) => move(screwClear(h.m, o.tol, 400), h.x, h.y, 0)), ...lighten,
     ...wins.map((w) => move(extrude(rect(w.l, w.h, 1), 50), w.x, w.y, -10)));
 }
 
@@ -114,6 +125,9 @@ export function springCalc(s: { L0: number; D: number; d: number; n: number }): 
 
 /** Tensioner layout (mm): tongue Lt × Ht in the side-plate window, travel back / forward, the spring line `zSp` over the axle. */
 export const TENSIONER = { Lt: 9, Ht: 9, back: 3, fwd: 5, zSp: 4.6, wallT: 6, baseT: 3 };
+
+/** Depth of the pockets for the running gear's M3 lock nuts. */
+export const AXLE_NUT = screwSpec(3).nutH + 1.6 + 0.1;
 
 /** Body depth inside the side plate: the spring and the screw head fit it. */
 export const tensionerDepth = (D: number): number => Math.max(D + 3, 8);
@@ -136,6 +150,8 @@ export function idlerSlider(o: { sideT: number; D: number; below: number; tol: n
   const sp = screwSpec(o.screw);
   const node = diff(union(body, tongue),
     move(cylY((3.4 + o.tol) / 2, 60, { center: true }), 0, 0, 0),
+    // the axle's lock nut, let into the inner face with its flats up and down (the adjuster runs over it)
+    move(rotate(rotate(extrude(regularPolygon(6, screwSpec(3).nutAF + o.tol + 0.1), AXLE_NUT + 1), 0, 0, 30), -90, 0, 0), 0, -cd - 1, 0),
     move(cylX((3.4 + o.tol) / 2, Lt + 2, { center: true }), 0, ySp, zSp),
     // the screw head's seat in front, the spring's behind
     move(cylX(sp.headD / 2 + 0.4, 1.2), Lt / 2 - 1.2 + 0.01, ySp, zSp),
@@ -150,8 +166,9 @@ export function idlerSlider(o: { sideT: number; D: number; below: number; tol: n
  * side plate's front mount: an M3 from outside through the side plate into a nut dropped into its middle
  * block (`side`: that screw's x, at height `zs`); one screw down through its base into the hull. Frame: x
  * forward, y centred on the spring line, base z = 0 (hull top). Symmetric in y: one part for both sides.
+ * `back`: the side plate's screw this much further back, off a road wheel's axle.
  */
-export function tensionStop(o: { zSp: number; zs: number; D: number; tol: number; screw: number }): { node: S3; holes: [number, number][]; seat: number; baseL: number; side: number } {
+export function tensionStop(o: { zSp: number; zs: number; D: number; tol: number; screw: number; back?: number }): { node: S3; holes: [number, number][]; seat: number; baseL: number; side: number } {
   const { wallT, baseT } = TENSIONER;
   const adj = screwSpec(3); // the adjuster is an M3
   const sp = screwSpec(o.screw);
@@ -159,7 +176,7 @@ export function tensionStop(o: { zSp: number; zs: number; D: number; tol: number
   const h = o.zSp + o.D / 2 + 2;
   const slotL = sp.nutAF + 0.4;
   const slotW = sp.nutH + 0.4;
-  const side = -wallT - 1.2 - slotL / 2;
+  const side = -wallT - 1.2 - slotL / 2 - (o.back ?? 0);
   const blockX0 = side - slotL / 2 - 1.6;
   const hb = o.zs + slotL / Math.sqrt(3) + 1.2;
   const xv = blockX0 - sp.headD / 2 - 0.6;

@@ -54,6 +54,13 @@ export function motorMock(m: MotorSpec): S3 {
   return union(...parts);
 }
 
+/** The threaded holes in a motor's face, from its axis in motor-local X, Y (a gearmotor's: along its wide side). */
+export function motorFaceHoles(m: MotorSpec): [number, number][] {
+  if (!(m.holeSpacing > 0)) return [];
+  const h = m.holeSpacing / 2;
+  return m.kind === 'n20' ? [[0, -h], [0, h]] : [[-h, 0], [h, 0]];
+}
+
 /** Output shaft point in motor-local coordinates. */
 export function motorOutput(m: MotorSpec): { p: V3; axis: 'z' | 'x'; tip: number } {
   if (m.kind === 'tt' && m.gearbox) return { p: [0, 0, m.len + m.gearbox.len - m.gearbox.outX], axis: 'x', tip: m.gearbox.w / 2 + m.shaftLen };
@@ -94,7 +101,7 @@ export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: 
   const topZ = Math.max(plateH, o.bearingAt ? o.bearingAt[1] + (o.bearingD ?? 10) / 2 + 4 : 0);
   // face plate in XZ (thickness along Y), from y=0 to y=w (gears are on the +Y side)
   const sp = screwSpec(m.screw);
-  const topR = Math.max(r + Math.min(4, w + 1), m.holeSpacing / 2 + sp.clearance / 2 + 2, m.holeSpacing2 / 2 + sp.clearance / 2 + 2, (m.bossD + 2 * o.tol + 0.6) / 2 + 2);
+  const topR = Math.max(r + Math.min(4, w + 1), m.holeSpacing / 2 + sp.cskD / 2 + 1.5, (m.bossD + 2 * o.tol + 0.6) / 2 + 2);
   const faceHalf = Math.max(cradleW / 2 + 2, Math.min(topR, baseL / 2));
   const shoulder = Math.min(o.axisZ, baseT + 3);
   let face: S3 = !coax
@@ -106,15 +113,8 @@ export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: 
   const axisHole = (d: number) => move(cylY(d / 2, 40, { center: true }), 0, 0, o.axisZ);
   cuts.push(axisHole(m.bossD + 2 * o.tol + 0.6));
   if (m.kind === 'tt' || m.kind === 'n20') cuts.push(axisHole(m.shaftD + 1 + o.tol));
-  const ring = (spc: number, rotDeg: number) => {
-    if (spc <= 0) return;
-    for (const s of [-1, 1]) {
-      const a = (rotDeg * Math.PI) / 180;
-      cuts.push(move(cylY((sp.clearance + o.tol) / 2, 40, { center: true }), (s * spc * Math.cos(a)) / 2, 0, o.axisZ + (s * spc * Math.sin(a)) / 2));
-    }
-  };
-  ring(m.holeSpacing, 0);
-  ring(m.holeSpacing2, 90);
+  // countersunk on the gears' side: they (or the wheel) turn right over the heads
+  for (const [x, z] of motorFaceHoles(m)) cuts.push(move(rotate(countersink(m.screw, o.tol, 0), -90, 0, 0), x, w, o.axisZ + z));
   if (o.bearingAt && o.bearingD && o.bearingB) {
     const [bx, bz] = o.bearingAt;
     cuts.push(move(cylY((o.bearingD + o.tol) / 2, o.bearingB + 0.3), bx, w - o.bearingB - 0.29, bz));
@@ -336,7 +336,7 @@ export function servoCradleSide(s: ServoSpec, o: { tol: number; screw: number; l
   const holes: [number, number][] = [[bx, -by], [bx, by]];
   const node = diff(
     union(base, ...pad, ...posts),
-    ...earHoles(s).map(([ex, ey]) => move(rotate(screwTap(earM, postT + 2), 0, 90, 0), postX0 - 1, ex, lift + s.bodyW / 2 + ey)),
+    ...earHoles(s).map(([ex, ey]) => move(rotate(screwTap(earM, postT + 2), 0, 90, 0), postX0 + postT / 2, ex, lift + s.bodyW / 2 + ey)),
     ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)),
     ...(lift === 0 ? [move(box(s.flangeZ - x0 + 2, 2 * gapY, 2 * T + 2, 'y'), x0 - 1, 0, -1)] : []),
   );
@@ -355,7 +355,7 @@ export function axleServoSeat(s: ServoSpec, o: { tol: number; x0: number; cy: nu
   const xc = o.x0 + s.bodyW / 2;
   return {
     arms: [-1, 1].map((k) => move(box(o.x0 + s.bodyW + 1, y1 - y0, o.earZ, 'xy'), (o.x0 + s.bodyW + 1) / 2, o.cy + (k * (y0 + y1)) / 2, 0)),
-    cuts: earHoles(s).map(([x, y]) => move(screwTap(s.holeD >= 2.4 ? 3 : 2, 2 * o.earZ - 2), xc - y, o.cy + x, o.earZ)),
+    cuts: earHoles(s).map(([x, y]) => move(screwTap(s.holeD >= 2.4 ? 3 : 2, 2 * o.earZ - 1), xc - y, o.cy + x, o.earZ)),
   };
 }
 
@@ -493,7 +493,7 @@ export function batteryMock(b: BatterySpec & { series: number; parallel: number 
 }
 
 /** Battery tray/holder: cradles for cells or a walled tray for a flat pack, with strap slots. */
-export function batteryHolder(b: BatterySpec & { series: number; parallel: number }, o: { tol: number; screw: number; towers?: number }): { node: S3; baseHoles: [number, number][]; floor: number; towers: [number, number][] } {
+export function batteryHolder(b: BatterySpec & { series: number; parallel: number }, o: { tol: number; screw: number; towers?: number; offY?: number }): { node: S3; baseHoles: [number, number][]; floor: number; towers: [number, number][] } {
   const inner = batteryHolderInner(b, o);
   if (!o.towers) return { ...inner, towers: [] };
   // super-compact: four corner columns carry the electronics deck over the pack (tapped tops)
@@ -501,7 +501,7 @@ export function batteryHolder(b: BatterySpec & { series: number; parallel: numbe
   const L = p.l + 2 * o.tol + 4.8;
   const W = p.w + 2 * o.tol + 4.8;
   const towers: [number, number][] = [[-L / 2 - 1, -W / 2 - 1], [L / 2 + 1, -W / 2 - 1], [L / 2 + 1, W / 2 + 1], [-L / 2 - 1, W / 2 + 1]];
-  const node = diff(union(inner.node, ...towers.map(([x, y]) => move(cyl(3.5, o.towers!), x, y, 0))), ...towers.map(([x, y]) => move(screwTap(o.screw, 10), x, y, o.towers! - 8)));
+  const node = diff(union(inner.node, ...towers.map(([x, y]) => move(cyl(3.5, o.towers!), x, y, 0))), ...towers.map(([x, y]) => move(screwTap(o.screw, 20), x, y, o.towers!)));
   return { ...inner, node, towers };
 }
 
@@ -511,7 +511,7 @@ export const batteryHolderSize = (b: BatterySpec & { series: number; parallel: n
   return { L: p.l + 2 * tol + 4.8, W: p.w + 2 * tol + 4.8 };
 };
 
-function batteryHolderInner(b: BatterySpec & { series: number; parallel: number }, o: { tol: number; screw: number }): { node: S3; baseHoles: [number, number][]; floor: number } {
+function batteryHolderInner(b: BatterySpec & { series: number; parallel: number }, o: { tol: number; screw: number; offY?: number }): { node: S3; baseHoles: [number, number][]; floor: number } {
   const p = packLayout(b);
   // walls and floor; the pack lies on the floor right over the screws: countersunk heads
   // (DIN 7991, at most 2.3 mm tall up to M4) sit flush in it
@@ -519,7 +519,9 @@ function batteryHolderInner(b: BatterySpec & { series: number; parallel: number 
   const L = p.l + 2 * o.tol + 2 * t;
   const W = p.w + 2 * o.tol + 2 * t;
   const strapX = Math.min(p.l * 0.3, 25);
-  const holes: [number, number][] = [[-L / 2 + 6, 0], [L / 2 - 6, 0]];
+  // `offY`: the two screws that far off the middle line, on either side of it
+  const oy = Math.max(0, Math.min(o.offY ?? 0, W / 2 - 6));
+  const holes: [number, number][] = [[-L / 2 + 6, -oy], [L / 2 - 6, oy]];
   if (b.kind === 'flat') {
     const wallH = Math.min(p.h * 0.6, 12);
     let node = diff(
@@ -693,12 +695,56 @@ export const shiftSlots = (slots: DeckSlot[], dx: number, dy: number): DeckSlot[
 /** A board's mounting holes in the deck frame (z = 0 at the deck top). */
 export const boardHoles = (s: DeckSlot): V3[] => s.board.holes.map((h) => apply(s.tf, [h.x - s.board.l / 2, h.y - s.board.w / 2, 0]));
 
+/** Radius to keep clear round a deck post's axis on top of the deck: its countersunk head. */
+const postHeadR = (screw: number): number => screwSpec(screw).cskD / 2 + 0.4;
+
+/** The bosses the deck carries its boards on: x, y, radius. */
+const deckBosses = (slots: DeckSlot[], screw: number): V3[] => slots.flatMap((s) => (s.stand
+  ? s.stand.screws.map(([x, y]): V3 => [x, y, screwSpec(screw).headD / 2 + 1])
+  : boardHoles(s).map(([x, y]): V3 => [x, y, s.board.holeD / 2 + 1.8])));
+
+/** A deck post at (x, y) keeps its screw's head off what the boards stand on. */
+export const postClear = (slots: DeckSlot[], screw: number, x: number, y: number): boolean =>
+  deckBosses(slots, screw).every(([bx, by, r]) => Math.hypot(bx - x, by - y) >= r + postHeadR(screw));
+
+/** Half sizes of a deck plate for boards on `l` × `w`: 4 mm round them, and no smaller than 40 × 30. */
+const deckHalf = (l: number, w: number): [number, number] => [Math.max(l + 8, 40) / 2, Math.max(w + 8, 30) / 2];
+
+/**
+ * Room the boards take on their deck with its corner posts' screws clear of what the boards stand on (the screws
+ * go in first, the boards over them): wider if that stays within `maxW`, else longer.
+ */
+export function deckRoom(slots: DeckSlot[], l: number, w: number, screw: number, maxW: number): { l: number; w: number } {
+  const bosses = deckBosses(slots, screw);
+  const clear = (l1: number, w1: number): boolean => {
+    const [hx, hy] = deckHalf(l1, w1);
+    return bosses.every(([x, y, r]) => Math.hypot(Math.abs(x) - (hx - 4), Math.abs(y) - (hy - 4)) >= r + postHeadR(screw));
+  };
+  for (let g = 0; g <= 16; g += 0.5) {
+    if (w + g <= Math.max(w, maxW) && clear(l, w + g)) return { l, w: w + g };
+    if (clear(l + g, w)) return { l: l + g, w };
+  }
+  return { l, w };
+}
+
 /** Electronics deck: plate with standoffs (boards with holes), low corner clips (no holes), bosses under standing-board brackets. */
 export function electronicsDeck(slots: DeckSlot[], o: { l: number; w: number; tol: number; screw: number; posts: [number, number][] }): S3 {
   const t = 2.4;
-  const L = Math.max(o.l + 8, 40);
-  const W = Math.max(o.w + 8, 30);
+  const [L, W] = deckHalf(o.l, o.w).map((v) => 2 * v);
   const add: S3[] = [extrude(rect(L, W, 4), t)];
+  // how far to draw a clip's leg back along its edge (from `x`, `y`, toward `dx`, `dy`) to pass the posts' heads
+  const back = (x: number, y: number, dx: number, dy: number): number => {
+    const r = postHeadR(o.screw) + 0.8;
+    for (let k = 0; k < 12; k += 0.5) {
+      // the leg: 6 mm on from its start, 1.6 mm wide
+      const near = (px: number, py: number) => {
+        const a = (px - x) * dx + (py - y) * dy - k;
+        return Math.hypot((px - x) * dy - (py - y) * dx, a - Math.max(0, Math.min(6, a))) < r;
+      };
+      if (!o.posts.some(([px, py]) => near(px, py))) return k;
+    }
+    return 0;
+  };
   const cut: S3[] = [];
   for (const s of slots) {
     const b = s.board;
@@ -719,15 +765,17 @@ export function electronicsDeck(slots: DeckSlot[], o: { l: number; w: number; to
       for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
         const cx = s.x + sx * hw;
         const cy = s.y + sy * hh;
-        add.push(move(box(6, 1.6, t + 4, 'xy'), cx - sx * 2.2, cy + sy * 0.8, 0));
-        add.push(move(box(1.6, 6, t + 4, 'xy'), cx + sx * 0.8, cy - sy * 2.2, 0));
+        const kx = back(cx + sx * 0.8, cy + sy * 0.8, -sx, 0);
+        const ky = back(cx + sx * 0.8, cy + sy * 0.8, 0, -sy);
+        add.push(move(box(6, 1.6, t + 4, 'xy'), cx - sx * (2.2 + kx), cy + sy * 0.8, 0));
+        add.push(move(box(1.6, 6, t + 4, 'xy'), cx + sx * 0.8, cy - sy * (2.2 + ky), 0));
       }
       cut.push(move(zipTieSlots(s.fy + 6), s.x, s.y, 0));
     }
     // cable pass-through
     cut.push(move(slotZ(Math.min(s.fx * 0.4, 16), 5), s.x, s.y, 0));
   }
-  for (const [x, y] of o.posts) cut.push(move(screwClear(o.screw, o.tol), x, y, 0));
+  for (const [x, y] of o.posts) cut.push(move(countersink(o.screw, o.tol, t), x, y, 0));
   return diff(union(...add), ...cut);
 }
 
@@ -768,9 +816,9 @@ export function boardStand(b: BoardSpec, slot: StandSlot, o: { tol: number; scre
   return diff(union(...add), ...cut);
 }
 
-/** Round spacer post between plate and deck, base at z=0, tapped both ends. */
-export function deckPost(h: number, screw: number): S3 {
-  return diff(cyl(screwSpec(screw).headD / 2 + 1, h), screwTap(screw, h * 3));
+/** Round spacer post between plate and deck, base at z=0, tapped both ends; `through`: bored for one long screw instead. */
+export function deckPost(h: number, screw: number, through?: { tol: number }): S3 {
+  return diff(cyl(screwSpec(screw).headD / 2 + 1, h), through ? screwClear(screw, through.tol, h * 3) : screwTap(screw, h * 3));
 }
 
 // ------------------------------------------------------------------ shaft collar

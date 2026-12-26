@@ -145,7 +145,8 @@ export function microLayout(c: Config, motor: MotorSpec = c.motor): MicroLayout 
   const inner = Math.min(alpha + lock, 1.3);
   // the rod shifts towards the beam at lock, near its middle by up to 0.6 of what the inner tip does
   const shift = (la: number) => 0.6 * la * (Math.cos(alpha) - Math.cos(inner));
-  const hornAt = (la: number) => -la * Math.cos(alpha) + MICRO_TIE_W / 2 + shift(la) + 0.8; // the arm's rear face
+  // the arm's rear face: between it and the rod the nut that holds the horn's pin
+  const hornAt = (la: number) => -la * Math.cos(alpha) + MICRO_TIE_W / 2 + shift(la) + screwSpec(2).nutH + 0.3;
   let minArm = Math.ceil(((-xb + 4 + 0.7) / Math.cos(inner)) * 2) / 2;
   while (hornAt(minArm) + 2 > xb - 0.3 && minArm < 40) minArm += 0.5;
   const la = Math.max(minArm, c.steering.armLen);

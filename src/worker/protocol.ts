@@ -1,4 +1,5 @@
 import type { SteerLimit } from '../assembly/check';
+import type { ScrewAccess } from '../assembly/fasten';
 import type { Remedy } from '../assembly/remedies';
 import type { Assembly, PartDef, Warning } from '../assembly/types';
 import type { ExportKind } from '../export/files';
@@ -35,6 +36,8 @@ export interface ChecksPayload {
   ground: { z: number; part: string } | null;
   warnings: Warning[];
   passed: string[];
+  /** per screw of `asm.fixings` */
+  screws: ScrewAccess[];
   ms: number;
 }
 

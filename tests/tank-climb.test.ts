@@ -88,7 +88,7 @@ describe('a tank meets an obstacle with its tracks', () => {
   }, 60000);
 
   it('vehicles on wheels are not asked', async () => {
-    const shapes = ({ asm, meshes }: Awaited<ReturnType<typeof runChecks>>) => asm.instances.map((i) => ({ min: [0, 0, 0] as [number, number, number], max: [0, 0, 0] as [number, number, number], volume: 0, positions: meshes.get(i.part)!.positions as Float32Array }));
+    const shapes = ({ asm, meshes }: Awaited<ReturnType<typeof runChecks>>) => asm.instances.map((i) => ({ min: [0, 0, 0] as [number, number, number], max: [0, 0, 0] as [number, number, number], volume: 0, positions: meshes.get(i.part)!.positions as Float32Array, indices: meshes.get(i.part)!.indices }));
     const skid = await runChecks(variantConfig('skid', ''));
     expect(outOfTracks(skid.asm, shapes(skid))).toBeNull();
     const t = await runChecks(tank('', { body: { bumpers: true } }));

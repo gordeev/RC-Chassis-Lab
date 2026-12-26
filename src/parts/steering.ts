@@ -4,7 +4,7 @@
  * through the origin, stub axle along +Y at z=0, steering arm toward -X.
  */
 import type { S3, V3 } from '../cad/csg';
-import { box, circle, cyl, cylY, diff, extrude, inter, move, move2, poly, rect, rotate, union, union2 } from '../cad/csg';
+import { box, circle, cyl, cylX, cylY, diff, extrude, inter, move, move2, poly, rect, rotate, union, union2 } from '../cad/csg';
 import { Tf } from '../cad/transform';
 import { screwSpec } from '../model/catalog/hardware';
 import { holeZ, screwClear, screwTap } from './common';
@@ -146,7 +146,7 @@ export function knuckleReach(r: number, la: number, alpha: number, maxAngle: num
  * `notch` lowers the bar top between ±halfW (room for a servo horn above);
  * `topHoles` are tapped holes along Z into the bar top at those y.
  */
-export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; padDown: number; padL: number; padW: number; tol: number; m: number; kingpinM: number; notch?: { halfW: number; top: number }; topHoles?: number[]; topM?: number; swing?: number }): { node: S3; toVehicle: Tf; holes: [number, number][]; tapped: boolean[]; barW: number; top: number } {
+export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; padDown: number; padL: number; padW: number; tol: number; m: number; kingpinM: number; notch?: { halfW: number; top: number }; topHoles?: number[]; topM?: number; swing?: number }): { node: S3; toVehicle: Tf; holes: [number, number][]; tapped: number[]; barW: number; top: number } {
   const barW = FRONT_BEAM_W;
   const barH = o.gap + 2 * o.tab;
   const zb = -barH / 2;
@@ -162,17 +162,20 @@ export function frontBeam(o: { kp: number; gap: number; tab: number; r: number; 
   parts.push(move(box(barW, postW, o.padDown + 1, 'xy'), 0, 0, zb - o.padDown));
   const padX0 = -barW / 2;
   parts.push(move(box(o.padL, o.padW, 4, 'y'), padX0, 0, zb - o.padDown));
-  const hx = [padX0 + 5, padX0 + o.padL - 5];
-  const holes: [number, number][] = hx.flatMap((x) => [[x, -o.padW / 2 + 5], [x, o.padW / 2 - 5]] as [number, number][]);
-  // a pad screw under the bar has no room for its head below the fork: it comes up from under the
-  // plate into a tapped hole in the pad
   const sc = screwSpec(o.m);
-  const tapped = holes.map(([x]) => Math.abs(x) < barW / 2 + sc.headD / 2 + 0.5 && o.padDown - 4 < sc.headH + 1);
+  // a pad too short for two rows of heads takes one row in its middle
+  const hx = o.padL - 10 < sc.headD + 1 ? [padX0 + o.padL / 2] : [padX0 + 5, padX0 + o.padL - 5];
+  const holes: [number, number][] = hx.flatMap((x) => [[x, -o.padW / 2 + 5], [x, o.padW / 2 - 5]] as [number, number][]);
+  // no key gets to a pad screw under the bar: it comes up from under the plate into a post between pad and bar
+  const tapped = holes.map(([x]) => (Math.abs(x) < barW / 2 + sc.headD / 2 + 0.5 ? Math.min(14, o.padDown + o.tab - 1) : 0));
+  holes.forEach(([x, y], i) => {
+    if (tapped[i]) parts.push(move(cyl(4.5, o.padDown + 0.5), x, y, zb - o.padDown));
+  });
   const cuts: S3[] = [
     ...[-1, 1].map((s) => move(holeZ(screwSpec(o.kingpinM).clearance + o.tol, 200), 0, s * o.kp, 0)),
     // clearance for the knuckle between the forks
     ...[-1, 1].map((s) => move(box(barW + 2, 2 * swing, o.gap, true), 0, s * o.kp, 0)),
-    ...holes.map(([x, y], i) => move(tapped[i] ? screwTap(o.m) : screwClear(o.m, o.tol), x, y, zb - o.padDown)),
+    ...holes.map(([x, y], i) => move(tapped[i] ? screwTap(o.m, 2 * tapped[i] + 1) : screwClear(o.m, o.tol), x, y, zb - o.padDown)),
   ];
   let top = barH / 2;
   if (o.notch) {
@@ -246,10 +249,20 @@ export function hornLink(len: number, o: { t: number; pin: number; screw: number
   );
 }
 
-/** Threaded rod with ball ends (bought), along X from 0 to len. */
-export function rodEndMock(len: number, d = 3): S3 {
-  const ball = (x: number) => move(union(cyl(4, 6, { center: true }), box(9, 5, 6, true)), x, 0, 0);
-  return union(move(rotate(cyl(d / 2, Math.max(1, len - 12)), 0, 90, 0), 6, 0, 0), ball(0), ball(len));
+/**
+ * Threaded rod with ball ends (bought), along X from 0 to len: the ends `t` thick with their bottom at z = `z0`,
+ * the balls' bores `holes` along Z. `stand`: the near end on edge instead, that thick, its bore along Y at z = 0.
+ */
+export function rodEndMock(len: number, o: { t: number; z0: number; holes: [number, number]; stand?: number; r?: number }): S3 {
+  const r = o.r ?? 4;
+  const zc = o.z0 + o.t / 2;
+  const eye = (x: number) => move(cyl(r, o.t), x, 0, o.z0);
+  const near = o.stand ? union(cylY(r, o.stand, { center: true }), move(box(5, 5, Math.abs(zc), true), 0, 0, zc / 2)) : eye(0);
+  return diff(
+    union(near, eye(len), move(cylX(1.5, len), 0, 0, zc)),
+    o.stand ? cylY(o.holes[0] / 2, o.stand + 2, { center: true }) : move(holeZ(o.holes[0], 60), 0, 0, 0),
+    move(holeZ(o.holes[1], 60), len, 0, 0),
+  );
 }
 
 /** Transform that maps local +X (0 → len) onto the segment a → b. */

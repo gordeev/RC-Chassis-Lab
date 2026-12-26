@@ -259,7 +259,7 @@ export function augerBeam(o: AugerBeamOpts): { node: S3; holes: [number, number]
       cuts.push(move(box(h, w, zEnd - wallM + 1, 'xy'), s * yA, zA, -1));
       cuts.push(move(holeZ(Math.max(mot.bossD, mot.shaftD) + 1 + tol, 100), s * yA, zA, 0));
       for (const t of [-1, 1]) if (mot.holeSpacing > 0) {
-        cuts.push(move(holeZ(screwSpec(mot.screw).clearance + tol, 100), s * yA + (t * mot.holeSpacing) / 2, zA, 0));
+        cuts.push(move(countersink(mot.screw, tol, zEnd), s * yA + (t * mot.holeSpacing) / 2, zA, 0));
         faceScrews.push([s * yA + (t * mot.holeSpacing) / 2, zA]);
       }
     }

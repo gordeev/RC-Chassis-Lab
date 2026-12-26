@@ -3,6 +3,8 @@ import { box, cyl, diff, union, move, extrude, rect, revolve, poly, cylX, cylY }
 import { ManifoldEvaluator, loadManifold, QUALITY_PREVIEW } from '../src/cad/evalManifold';
 import { involuteGear, sprocketProfile, gearCenterDistance } from '../src/cad/profiles';
 import { Tf } from '../src/cad/transform';
+import { LINEARS, cloneSpec } from '../src/model/catalog';
+import { linearMock } from '../src/parts/components';
 
 describe('csg + manifold', () => {
   it('box minus hole has expected volume', async () => {
@@ -47,6 +49,19 @@ describe('csg + manifold', () => {
     const s = ev.toMesh(extrude(sprocketProfile(11, 12, 3), 4));
     expect(s.volume).toBeGreaterThan(100);
     expect(gearCenterDistance(1, 10, 30)).toBe(20);
+  });
+
+  it('shapes of no size leave the kernel alive', async () => {
+    const ev = new ManifoldEvaluator(await loadManifold());
+    const none = move(box(-3, 2, 1), 4, 0, 0);
+    expect(ev.toMesh(union(box(1, 1, 1), none)).volume).toBeCloseTo(1);
+    expect(ev.toMesh(diff(box(1, 1, 1), none, cyl(1, -2))).volume).toBeCloseTo(1);
+    expect(ev.toMesh(diff(none, box(1, 1, 1))).volume).toBe(0);
+    expect(ev.toMesh(extrude(rect(2, 2), 0)).volume).toBe(0);
+    // sizes nobody can build: the program says so and goes on
+    const lin = cloneSpec(LINEARS[0]);
+    expect(ev.toMesh(linearMock({ ...lin, motorL: lin.len + 12 })).volume).toBeGreaterThan(0);
+    expect(ev.toMesh(box(2, 2, 2)).volume).toBeCloseTo(8);
   });
 
   it('Tf applies operations in call order', () => {

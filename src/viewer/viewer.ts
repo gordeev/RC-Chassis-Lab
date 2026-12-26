@@ -3,8 +3,11 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Block, Dimension, Finish, Instance } from '../assembly/types';
+import type { ScrewAccess } from '../assembly/fasten';
+import type { Block, Dimension, Finish, Fixing, Instance } from '../assembly/types';
+import type { ScrewHead } from '../model/catalog/hardware';
 import type { MeshPayload, PartMeta } from '../worker/protocol';
+import { ScrewLayer } from './screws';
 
 export interface ViewOptions {
   explode: number; // 0..1
@@ -12,6 +15,7 @@ export interface ViewOptions {
   xray: boolean;
   dims: boolean;
   edges: boolean;
+  screws: boolean;
 }
 
 interface PartView {
@@ -32,6 +36,7 @@ export class Viewer {
   private readonly root = new THREE.Group(); // Z-up vehicle frame -> Y-up world
   private readonly dimGroup = new THREE.Group();
   private readonly clashGroup = new THREE.Group();
+  private readonly screws = new ScrewLayer();
   private clashMat = new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.85, depthTest: false });
   private clashParts = new Set<string>();
   private instList: Instance[] = [];
@@ -39,7 +44,7 @@ export class Viewer {
   private parts = new Map<string, PartView>();
   private mats = new Map<string, THREE.MeshPhysicalMaterial>();
   private edgeMat = new THREE.LineBasicMaterial({ color: 0x0b0d10, transparent: true, opacity: 0.35 });
-  private opts: ViewOptions = { explode: 0, showBought: true, xray: false, dims: true, edges: true };
+  private opts: ViewOptions = { explode: 0, showBought: true, xray: false, dims: true, edges: true, screws: false };
   private colors = { plastic: '#f2a33a', accent: '#2b2f36' };
   private hovered: string | null = null;
   private selected: string | null = null;
@@ -50,6 +55,8 @@ export class Viewer {
   private grid: THREE.GridHelper;
   private explodeScale = 60;
   onPick: (id: string | null) => void = () => {};
+  /** a screw of the screws layer was clicked: its index in `Assembly.fixings` */
+  onScrew: (n: number) => void = () => {};
   onHover: (id: string | null) => void = () => {};
   /** moving blocks by hand (`setMoveMode`): the block's centre is wanted at `to`; `done` on release */
   onDrag: (id: Block['id'], to: [number, number], done: boolean) => void = () => {};
@@ -118,6 +125,7 @@ export class Viewer {
     this.scene.add(this.root);
     this.root.add(this.dimGroup);
     this.root.add(this.clashGroup);
+    this.root.add(this.screws.group);
 
     const ro = new ResizeObserver(() => this.resize());
     ro.observe(host);
@@ -294,7 +302,30 @@ export class Viewer {
     return m;
   }
 
+  /** The screws of the assembly on screen, and what the checks found out about them. */
+  setScrews(fix: Fixing[], head: ScrewHead) {
+    this.screws.set(fix, head);
+  }
+
+  setScrewAccess(list: ScrewAccess[]) {
+    this.screws.setAccess(list);
+    this.placeScrews();
+  }
+
+  pickScrew(n: number | null) {
+    this.screws.pick(n);
+  }
+
+  /** The screws go where the parts their heads rest on went; an exploded view draws them out as well. */
+  private placeScrews() {
+    this.screws.place((k) => {
+      const i = this.instList[k];
+      return i ? this.instMatrix(i).multiply(new THREE.Matrix4().fromArray(i.m).invert()) : null;
+    }, this.opts.explode);
+  }
+
   private applyTransforms() {
+    this.placeScrews();
     for (const v of this.parts.values()) {
       if (v.obj instanceof THREE.InstancedMesh) {
         v.instances.forEach((inst, k) => (v.obj as THREE.InstancedMesh).setMatrixAt(k, this.instMatrix(inst)));
@@ -329,6 +360,7 @@ export class Viewer {
       m.needsUpdate = true;
     }
     this.dimGroup.visible = this.opts.dims;
+    this.screws.group.visible = this.opts.screws;
   }
 
   /** Geometry changed: the shown clashes are from the previous build until new ones arrive. */
@@ -363,7 +395,7 @@ export class Viewer {
       this.applyTransforms();
       this.clashGroup.visible = this.opts.explode === 0;
     }
-    if (prevEdges !== this.opts.edges || o.showBought !== undefined || o.xray !== undefined || o.dims !== undefined || o.edges !== undefined) this.applyVisibility();
+    if (prevEdges !== this.opts.edges || o.showBought !== undefined || o.xray !== undefined || o.dims !== undefined || o.edges !== undefined || o.screws !== undefined) this.applyVisibility();
     this.labels.domElement.style.display = this.opts.dims ? '' : 'none';
   }
 
@@ -431,17 +463,33 @@ export class Viewer {
     return h ? (h.object.userData.partId as string) : null;
   }
 
-  private rayHit(e: MouseEvent): THREE.Intersection | null {
+  /** the ray under the pointer */
+  private aim(e: MouseEvent) {
     const r = this.renderer.domElement.getBoundingClientRect();
     this.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(this.pointer, this.camera);
+  }
+
+  private rayHit(e: MouseEvent): THREE.Intersection | null {
+    this.aim(e);
     const objs = [...this.parts.values()].filter((v) => v.obj.visible).map((v) => v.obj);
     const hits = this.raycaster.intersectObjects(objs, false);
     return hits[0] ?? null;
   }
 
+  private screwAt(e: MouseEvent): number | null {
+    if (!this.opts.screws) return null;
+    this.aim(e);
+    return this.screws.hit(this.raycaster);
+  }
+
   private onPointerMove(e: PointerEvent) {
     if (e.buttons || this.drag) return;
+    if (!this.moveMode && this.screwAt(e) !== null) {
+      this.setHover(null);
+      this.renderer.domElement.style.cursor = 'pointer';
+      return;
+    }
     if (this.moveMode) {
       const b = this.blockAt(e)?.b;
       this.markBlock(b ? b.inst.map((k) => this.instList[k].part) : []);
@@ -565,6 +613,11 @@ export class Viewer {
   }
 
   private pick(e: PointerEvent) {
+    const n = this.screwAt(e);
+    if (n !== null) {
+      this.onScrew(n);
+      return;
+    }
     const id = this.hit(e);
     this.select(id === this.selected ? null : id);
     this.onPick(this.selected);

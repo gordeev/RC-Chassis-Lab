@@ -163,6 +163,7 @@ function makeBaseConfig(): Config {
       bedY: 220,
       bedZ: 250,
       tol: 0.2,
+      screwHead: 'cap',
       screw: 3,
       material: 'PLA',
       color: '#1d6fb8',

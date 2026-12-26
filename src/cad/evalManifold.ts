@@ -176,6 +176,7 @@ export class ManifoldEvaluator {
         if (!(s.r > 0)) return this.s3({ t: 'empty' });
         return this.keep(Manifold.sphere(s.r, segmentsFor(s.r, this.q, s.seg)));
       case 'ext': {
+        if (isVoid(s)) return this.s3({ t: 'empty' });
         const cs = this.cs(s.s);
         return this.keep(Manifold.extrude(cs, s.h, s.div ?? (s.twist ? Math.max(8, Math.ceil(Math.abs(s.twist) / 10)) : 0), s.twist ?? 0, s.top ?? 1, false));
       }
@@ -184,14 +185,16 @@ export class ManifoldEvaluator {
         return this.keep(Manifold.revolve(cs, segmentsFor(this.maxRadius2(s.s), this.q, s.seg), s.deg ?? 360));
       }
       case 'u':
-        return this.keep(Manifold.union(s.ch.map((c) => this.s3(c))));
+        return this.keep(Manifold.union(s.ch.filter((c) => !isVoid(c)).map((c) => this.s3(c))));
       case 'd': {
-        const [a, ...rest] = s.ch.map((c) => this.s3(c));
+        if (isVoid(s.ch[0])) return this.s3({ t: 'empty' });
+        const [a, ...rest] = s.ch.filter((c) => !isVoid(c)).map((c) => this.s3(c));
         if (rest.length === 0) return a;
         const cut = rest.length === 1 ? rest[0] : this.keep(Manifold.union(rest));
         return this.keep(a.subtract(cut));
       }
       case 'i':
+        if (s.ch.some(isVoid)) return this.s3({ t: 'empty' });
         return this.keep(Manifold.intersection(s.ch.map((c) => this.s3(c))));
       case 'tr':
         return this.keep(this.s3(s.ch).translate([s.v[0], s.v[1], s.v[2]]));
@@ -202,6 +205,25 @@ export class ManifoldEvaluator {
       case 'sc':
         return this.keep(this.s3(s.ch).scale([s.s[0], s.s[1], s.s[2]]));
     }
+  }
+}
+
+/**
+ * Nothing by its numbers alone (a size of zero or less). The kernel dies for good, not just for this shape, on some
+ * unions and cuts with such operands: they are left out before it sees them.
+ */
+function isVoid(s: S3): boolean {
+  switch (s.t) {
+    case 'empty': return true;
+    case 'box': return !(s.s[0] > 0 && s.s[1] > 0 && s.s[2] > 0);
+    case 'cyl': return !(s.h > 0 && s.r >= 0 && (s.r2 ?? s.r) >= 0 && Math.max(s.r, s.r2 ?? s.r) > 0);
+    case 'sphere': return !(s.r > 0);
+    case 'ext': return !(s.h > 0);
+    case 'rev': return false;
+    case 'u': return s.ch.every(isVoid);
+    case 'd': return isVoid(s.ch[0]);
+    case 'i': return s.ch.some(isVoid);
+    default: return isVoid(s.ch);
   }
 }
 

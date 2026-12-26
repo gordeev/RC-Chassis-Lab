@@ -373,6 +373,18 @@ export const SECTIONS: Section[] = [
       { kind: 'color', path: 'print.accent', label: 'Цвет акцентов' },
       { kind: 'number', path: 'print.tol', label: 'Допуск посадок', unit: 'мм', min: 0, max: 0.8, step: 0.05 },
       { kind: 'select', path: 'print.screw', label: 'Основной крепёж', options: [2.5, 3, 4].map((m) => ({ value: m, label: `M${m}` })) },
+      {
+        kind: 'select',
+        path: 'print.screwHead',
+        label: 'Головки винтов',
+        options: [
+          { value: 'cap', label: 'Цилиндр, шестигранник (DIN 912)' },
+          { value: 'button', label: 'Полукруглая, шестигранник (ISO 7380)' },
+          { value: 'pan', label: 'Полукруглая, крест (DIN 7985)' },
+          { value: 'hex', label: 'Шестигранная, под ключ (DIN 933)' },
+        ],
+        hint: 'От головки зависит, чем и откуда крутить: Г-образный ключ пролезет и сбоку, отвёртке нужно прямое место, гаечному ключу — место вокруг. Проверка и слой «Винты» считают по выбранной',
+      },
       { kind: 'number', path: 'print.bedX', label: 'Стол X', unit: 'мм', min: 80, max: 1000, step: 1 },
       { kind: 'number', path: 'print.bedY', label: 'Стол Y', unit: 'мм', min: 80, max: 1000, step: 1 },
       { kind: 'number', path: 'print.bedZ', label: 'Стол Z', unit: 'мм', min: 50, max: 1000, step: 1 },

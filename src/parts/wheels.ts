@@ -154,8 +154,8 @@ export function rim(c: Config, o: { dBore?: ShaftBore; boss?: number } = {}): S3
   // hub interface
   if (o.dBore) {
     cuts.push(move(extrude(poly(dShape(o.dBore.d + tol, o.dBore.flat + tol, o.dBore.single)), g.w + boss + 2), 0, 0, -boss - 1));
-    // head of the screw into the shaft end, sunk into the show face
-    cuts.push(move(cyl(2.4, 10), 0, 0, g.w - 2));
+    // head of the screw into the shaft end, on its washer (Ø5), sunk into the show face
+    cuts.push(move(cyl(2.8, 10), 0, 0, g.w - 2));
   } else if (c.wheels.hub === 'hex12' || c.wheels.hub === 'hex7') {
     const hx = hexSize(c);
     cuts.push(move(hexPrism(hx.af + tol, hx.depth + 0.01), 0, 0, g.hubInnerZ - 0.01));
@@ -184,15 +184,19 @@ export function rimPrint(node: S3, c: Config): { node: S3; toWheel: Tf } {
   return { node: move(rotate(node, 180, 0, 0), 0, 0, w), toWheel: Tf.of().move(0, 0, -w).rot(180, 0, 0) };
 }
 
+/** Thickness of the beadlock ring. */
+export const BEAD_RING_T = 2.2;
+
 /** Beadlock ring bolted over the tyre bead on the show face; base z=0 against the face. */
-export function beadlockRing(c: Config): { node: S3; bolts: number } {
+export function beadlockRing(c: Config): { node: S3; at: [number, number][]; depth: number } {
   const g = wheelGeom(c);
   const b = beadlockScrews(c);
   const ro = g.Rr + g.lip + 0.6;
   const ri = b.r - 2.6;
   const holes: S3[] = [];
   for (let i = 0; i < b.n; i++) holes.push(rotate(move(holeZ(2.2 + c.print.tol, 20), b.r, 0, 0), 0, 0, (360 * i) / b.n));
-  return { node: diff(cyl(ro, 2.2), cyl(ri, 10, { center: true }), ...holes), bolts: b.n };
+  const at = holes.map((_, i): [number, number] => [b.r * Math.cos((2 * Math.PI * i) / b.n), b.r * Math.sin((2 * Math.PI * i) / b.n)]);
+  return { node: diff(cyl(ro, BEAD_RING_T), cyl(ri, 10, { center: true }), ...holes), at, depth: b.depth };
 }
 
 /** Gearmotor shaft section for bores and keys. */

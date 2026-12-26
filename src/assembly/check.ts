@@ -6,11 +6,10 @@
  * Pure TypeScript: solid queries go through `CheckOps`, which the worker and
  * the tests back with the manifold evaluator.
  */
-import { cyl, type S3 } from '../cad/csg';
+import type { S3 } from '../cad/csg';
 import { apply, mul, translation, type Mat4 } from '../cad/transform';
-import { screwSpec } from '../model/catalog/hardware';
-import { alignZ } from '../parts/steering';
-import { HULL_PROUD, LOCK_NUT_EXTRA } from './ctx';
+import { HULL_PROUD } from './ctx';
+import { checkFixings, type ScrewAccess } from './fasten';
 import { solveSteer } from './linkage';
 import { partParams } from './params';
 import type { Assembly, Explain, SteerGroup, Warning } from './types';
@@ -22,6 +21,7 @@ export interface ShapeInfo {
   max: V3;
   volume: number;
   positions: Float32Array;
+  indices: Uint32Array;
 }
 
 export interface CheckOps {
@@ -29,6 +29,8 @@ export interface CheckOps {
   intersect(a: string, ma: Mat4, b: string, mb: Mat4, withMesh: boolean): { volume: number; mesh: { positions: Float32Array; indices: Uint32Array } | null };
   /** volume shared by a free solid (placed by `m`) and part `b`; without it the screw check is skipped */
   probe?(node: S3, m: Mat4, b: string, mb: Mat4): number;
+  /** volume shared by two free solids; without it screws are not checked against each other */
+  overlap?(a: S3, ma: Mat4, b: S3, mb: Mat4): number;
 }
 
 export interface Clash {
@@ -56,6 +58,8 @@ export interface CheckResult {
   ground: { z: number; part: string } | null;
   warnings: Warning[];
   passed: string[];
+  /** per screw of `Assembly.fixings` */
+  screws?: ScrewAccess[];
 }
 
 /** Overlap below this (mm³) is mesh noise or a deliberate snug fit. */
@@ -210,7 +214,7 @@ export function poseClashes(asm: Assembly, ops: CheckOps, pose: Map<number, Mat4
   return out.sort((p, q) => q.volume - p.volume);
 }
 
-export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: number; maxAngle: number | null; withMeshes?: boolean }): CheckResult {
+export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: number; maxAngle: number | null; withMeshes?: boolean; access?: boolean }): CheckResult {
   const names = new Map(asm.parts.map((p) => [p.id, p.name]));
   const group = new Map(asm.parts.map((p) => [p.id, p.group]));
   const allowed = new Set<string>();
@@ -447,44 +451,15 @@ export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: n
     if (!proud.front.length && !proud.rear.length) passed.push('Препятствие спереди и сзади первыми встречают гусеницы');
   }
 
-  // ---- fastening: every screw finds a hole in each part on its shank, and room for its head and nut
-  const fix = asm.fixings ?? [];
-  if (fix.length && ops.probe) {
-    const found = new Map<string, Warning>();
-    for (const f of fix) {
-      const sp = screwSpec(f.m);
-      const len = Math.hypot(f.b[0] - f.a[0], f.b[1] - f.a[1], f.b[2] - f.a[2]);
-      if (len < 0.2) continue;
-      const u: V3 = [(f.b[0] - f.a[0]) / len, (f.b[1] - f.a[1]) / len, (f.b[2] - f.a[2]) / len];
-      const at = (p: V3, d: number): V3 => [p[0] + u[0] * d, p[1] + u[1] * d, p[2] + u[2] * d];
-      const nutH = sp.nutH + LOCK_NUT_EXTRA;
-      // [from, to, radius, what is in the way, allowed overlap mm³]
-      const probes: [V3, V3, number, string, number][] = [[at(f.a, 0.05), at(f.b, -0.05), 0.4, 'нет отверстия в', 0.05]];
-      if (!f.csk) probes.push([at(f.b, 0.05), at(f.b, 0.05 + sp.headH), sp.headD / 2 + 0.2, 'головке мешает', 0.3]);
-      if (f.nut) probes.push([at(f.a, -0.05 - nutH), at(f.a, -0.05), sp.nutAF / Math.sqrt(3) + 0.2, 'гайке мешает', 0.3]);
-      for (const [p0, p1, r, kind, tolV] of probes) {
-        const { tf, len: l } = alignZ(p0, p1);
-        const node = cyl(r, l, { seg: 12 });
-        const box: Box = { min: [0, 1, 2].map((i) => Math.min(p0[i], p1[i]) - r) as V3, max: [0, 1, 2].map((i) => Math.max(p0[i], p1[i]) + r) as V3 };
-        asm.instances.forEach((inst, k) => {
-          if (!boxes[k] || !overlaps(box, boxes[k]!, 0) || f.drawn?.includes(inst.part)) return;
-          const key = `fix:${f.what}:${kind}:${problemId(inst.part)}`;
-          if (found.has(key)) return;
-          if (ops.probe!(node, tf.m, inst.part, inst.m) <= tolV) return;
-          found.set(key, {
-            level: 'error',
-            msg: `Винт M${f.m} (${f.what}): ${kind} «${names.get(inst.part)}»`,
-            scope: partParams(inst.part) ?? [],
-            parts: [inst.part],
-            key,
-          });
-        });
-      }
-    }
-    warnings.push(...found.values());
-    if (!found.size) passed.push(`Винты (${fix.length}): отверстия на месте, головкам и гайкам хватает места`);
+  // ---- fastening: holes, seats, screws against each other, a way in for the tool
+  let screws: ScrewAccess[] | undefined;
+  if (asm.fixings?.length && ops.probe) {
+    const r = checkFixings(asm, ops, infos, boxes, { head: asm.screwHead ?? 'cap', access: opts.access ?? true });
+    warnings.push(...r.warnings);
+    if (opts.access ?? true) screws = r.screws;
+    if (!r.warnings.length) passed.push(`Винты (${asm.fixings.length}): отверстия на месте, головкам и гайкам хватает места${screws ? ', инструмент достаёт до каждого' : ''}`);
   }
-  return { clashes, steer, ground, warnings, passed };
+  return { clashes, steer, ground, warnings, passed, ...(screws ? { screws } : {}) };
 }
 
 /** Part id without its size suffixes ('shock-49' -> 'shock', 'link-hanger-9-15' -> 'link-hanger'): same problem across sizes. */

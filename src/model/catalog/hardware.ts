@@ -71,6 +71,65 @@ export function screwSpec(m: number): ScrewSpec {
   return SCREWS_BY_M[SCREWS_BY_M.length - 1];
 }
 
+/** Heads a screw can be bought with (`Config.print.screwHead`). */
+export const SCREW_HEADS = ['cap', 'button', 'pan', 'hex'] as const;
+export type ScrewHead = (typeof SCREW_HEADS)[number];
+
+/** A screw's head as bought and what turns it. */
+export interface HeadSpec {
+  /** outer diameter (a hex head: across its corners) and height; a countersunk or headless one stands no higher than its seat */
+  d: number;
+  h: number;
+  name: string;
+  /** hex key, cross-head driver, or a spanner / nut driver */
+  tool: 'key' | 'driver' | 'spanner';
+  size: string;
+  /** radius of the tool where it goes in along the screw */
+  toolR: number;
+  /** a hex key's short arm from the head, and its long one */
+  short: number;
+  long: number;
+}
+
+// by nominal diameter: [head Ø, height] and the tool. A hex head's Ø is its size across the flats
+const HEADS: Record<ScrewHead, Record<number, [number, number]>> = {
+  cap: { 1.6: [3, 1.6], 2: [3.8, 2], 2.5: [4.5, 2.5], 3: [5.5, 3], 4: [7, 4] },
+  button: { 1.6: [2.9, 0.9], 2: [3.5, 1.3], 2.5: [4.7, 1.5], 3: [5.7, 1.65], 4: [7.6, 2.2] },
+  pan: { 1.6: [3.2, 1.3], 2: [4, 1.6], 2.5: [5, 2], 3: [6, 2.4], 4: [8, 3.1] },
+  hex: { 1.6: [3.2, 1.1], 2: [4, 1.4], 2.5: [5, 1.7], 3: [5.5, 2], 4: [7, 2.8] },
+};
+const KEYS: Record<'cap' | 'button' | 'csk' | 'grub', Record<number, number>> = {
+  cap: { 1.6: 1.5, 2: 1.5, 2.5: 2, 3: 2.5, 4: 3 },
+  button: { 1.6: 0.9, 2: 1.3, 2.5: 1.5, 3: 2, 4: 2.5 },
+  csk: { 1.6: 0.9, 2: 1.3, 2.5: 1.5, 3: 2, 4: 2.5 },
+  grub: { 1.6: 0.7, 2: 0.9, 2.5: 1.3, 3: 1.5, 4: 2 },
+};
+const CROSS: Record<number, 0 | 1 | 2> = { 1.6: 0, 2: 1, 2.5: 1, 3: 1, 4: 2 };
+/** hex key arms by size (DIN 911) */
+const KEY_ARMS: Record<number, [number, number]> = { 0.7: [6, 33], 0.9: [10, 33], 1.3: [13, 41], 1.5: [14, 46], 2: [16, 52], 2.5: [18, 58], 3: [20, 66] };
+
+/** The head of a screw M`m`: as chosen, or countersunk / headless where the joint needs it so. */
+export function screwHead(m: number, kind: ScrewHead, form: 'head' | 'csk' | 'grub' = 'head'): HeadSpec {
+  const sp = screwSpec(m);
+  const n = (v: number) => String(v).replace('.', ',');
+  const key = (k: number) => ({ tool: 'key' as const, size: n(k), toolR: 0.6 * k, short: KEY_ARMS[k][0], long: KEY_ARMS[k][1] });
+  const cross = { tool: 'driver' as const, size: `PH${CROSS[sp.m]}`, toolR: [1.6, 2, 3.1][CROSS[sp.m]], short: 0, long: 0 };
+  if (form === 'grub') return { d: 0, h: 0, name: 'Установочный винт (без головки)', ...key(KEYS.grub[sp.m]) };
+  if (form === 'csk') {
+    return kind === 'pan' || sp.m < 2
+      ? { d: sp.cskD, h: 0, name: 'Винт DIN 965 (потайной, крестовой)', ...cross }
+      : { d: sp.cskD, h: 0, name: 'Винт DIN 7991 (потайной, шестигранник)', ...key(KEYS.csk[sp.m]) };
+  }
+  const [d, h] = HEADS[kind][sp.m];
+  if (kind === 'cap') return { d, h, name: 'Винт DIN 912 (шестигранник)', ...key(KEYS.cap[sp.m]) };
+  if (kind === 'button') return { d, h, name: 'Винт ISO 7380 (полукруглая, шестигранник)', ...key(KEYS.button[sp.m]) };
+  if (kind === 'pan') return { d, h, name: 'Винт DIN 7985 (крестовой)', ...cross };
+  return { d: Math.round((d / Math.cos(Math.PI / 6)) * 100) / 100, h, name: 'Болт DIN 933 (под ключ)', tool: 'spanner', size: n(d), toolR: spannerR(d), short: 0, long: 0 };
+}
+
+/** Radius of a nut driver for a hex `af` across the flats. */
+export const spannerR = (af: number): number => af / Math.sqrt(3) + 1;
+
 /** Bearing by catalogue id, e.g. "MR105"; undefined for unknown ids. */
 export function bearing(id: string): BearingSpec | undefined {
   return BEARINGS_BY_ID.get(id);

@@ -4,17 +4,27 @@
  */
 import type { S3 } from '../cad/csg';
 import { box, cyl, cylX, cylY, diff, extrude, inter, move, poly, rect, rotate, sphere, union, scale } from '../cad/csg';
+import { boundsOf } from '../cad/bounds';
 import { Tf } from '../cad/transform';
 import { ensureCCW, gearOuterR, gearPitchR, involuteGear } from '../cad/profiles';
 import { bearingForShaft, screwSpec } from '../model/catalog/hardware';
 import type { BearingSpec } from '../model/catalog/types';
-import { holeZ, screwClear, screwTap, nutTrap, hexPrism } from './common';
+import { countersink, holeZ, screwClear, screwTap, nutTrap, hexPrism } from './common';
+
+/**
+ * The hub of a printed gear with a set screw: the nut drops into a slot from the hub's end, `r0` from the axis, and
+ * pushes against the wall outside it as the screw is driven onto the shaft.
+ */
+export function grubHub(bore: number): { r0: number; slot: number; hubD: number } {
+  const [r0, slot] = [bore / 2 + 1.2, screwSpec(3).nutH + 0.4];
+  return { r0, slot, hubD: 2 * (r0 + slot + 1.6) };
+}
 
 /** Spur gear, axis Z, base z=0. Bore with optional set-screw boss and D-flat. */
 export function spurGear(o: { m: number; z: number; width: number; bore: number; hubD?: number; hubLen?: number; setScrew?: boolean; dFlat?: boolean; /** double-D bore: across the flats */ flats?: number; lighten?: boolean }): S3 {
   const body = extrude(involuteGear(o.m, o.z, { backlash: 0.08 * o.m + 0.05 }), o.width);
   const parts: S3[] = [body];
-  const hubD = o.hubD ?? Math.max(o.bore + 6, o.bore * 2.2);
+  const hubD = o.hubD ?? (o.setScrew ? grubHub(o.bore).hubD : Math.max(o.bore + 6, o.bore * 2.2));
   const hubLen = o.hubLen ?? 0;
   if (hubLen > 0) parts.push(move(cyl(hubD / 2, hubLen), 0, 0, o.width));
   const cuts: S3[] = [];
@@ -35,8 +45,11 @@ export function spurGear(o: { m: number; z: number; width: number; bore: number;
   if (o.dFlat) bore = inter(bore, move(box(o.bore, o.bore * 2, 400, true), -o.bore * 0.1, 0, 0));
   cuts.push(bore);
   if (o.setScrew && hubLen > 0) {
-    cuts.push(move(rotate(screwTap(3, hubD * 2), 0, 90, 0), 0, 0, o.width + hubLen / 2));
-    cuts.push(move(rotate(nutTrap(3, 0.2, o.bore / 2 + 0.8, 10), 0, 90, 0), 0, 0, o.width + hubLen / 2));
+    const { r0, slot } = grubHub(o.bore);
+    const { clearance, nutAF } = screwSpec(3);
+    const at = o.width + hubLen / 2;
+    const deep = nutAF / Math.sqrt(3) + 0.15;
+    cuts.push(move(rotate(cyl(clearance / 2, hubD), 0, 90, 0), 0, 0, at), move(box(slot, nutAF + 0.35, deep + hubLen, 'y'), r0, 0, at - deep));
   }
   return diff(union(...parts), ...cuts);
 }
@@ -109,6 +122,10 @@ export interface AxleHousingGeom {
   pinionLen: number;
   /** input bevel pinion: outer radius (teeth or hub), gear face centre-side end and hub end, from the axle axis */
   pin: { r: number; x0: number; x1: number };
+  /** the C-hub's pad starts this far in front of the axle (default: just past the shock eyes and leaf pads) */
+  hubX?: number;
+  /** the C-hub's arm to the kingpin starts this far out behind the pad (default: just past the tube end) */
+  hubArmY?: number;
 }
 
 /** Bevel pinion position: its outer face (hub side) `at` from the ring axis. */
@@ -153,16 +170,17 @@ export interface CHubGeom {
   padY0: number; // pad inboard end (the pad ends at the tube end)
   wideY1: number; // the plate's wide part runs this far past the tube end
   armX: number; // the plate arm to the kingpin: x ∈ [-armX, armX]
+  armY: number; // where it starts behind the pad
   screws: [number, number][]; // (x, y) of the plate screws, along Z into the pad
 }
 
 export function cHubGeom(g: AxleHousingGeom, kingpinOff: number, gapH: number): CHubGeom {
   const { rt, half } = g;
   // the wide part keeps in front of x = 5 (shock eyes and leaf pads sit over the tube centre line)
-  const padX0 = 5.2;
-  const padX1 = rt + 9;
+  const padX0 = g.hubX ?? 5.2;
+  const padX1 = padX0 + Math.max(rt + 3.8, 5.2 + screwSpec(3).cskD + 0.8); // room for two countersunk heads side by side
   return {
-    ky: half + kingpinOff, gapH, tabH: 4, half, padX0, padX1, padY0: half - 4, wideY1: half + 3.5, armX: rt * 1.1,
+    ky: half + kingpinOff, gapH, tabH: 4, half, padX0, padX1, padY0: half - 4, wideY1: half + 3.5, armX: rt * 1.1, armY: Math.max(half + 0.5, g.hubArmY ?? 0),
     screws: [[padX0 + 2.6, half - 1.8], [padX1 - 2.6, half - 1.8]],
   };
 }
@@ -171,12 +189,13 @@ export function cHubGeom(g: AxleHousingGeom, kingpinOff: number, gapH: number): 
 export function cHubPlate(cg: CHubGeom, o: { tol: number }): S3 {
   const outline = poly(ensureCCW([
     [cg.padX0, cg.padY0], [cg.padX1, cg.padY0], [cg.padX1, cg.wideY1], [cg.armX, cg.ky], [-cg.armX, cg.ky],
-    [-cg.armX, cg.half + 0.5], [cg.padX0, cg.half + 0.5],
+    [-cg.armX, cg.armY], [cg.padX0, cg.armY],
   ]));
   return diff(
     union(extrude(outline, cg.tabH), move(cyl(cg.armX, cg.tabH), 0, cg.ky, 0)),
     move(holeZ(screwSpec(3).clearance + o.tol, 50), 0, cg.ky, 0),
-    ...cg.screws.map(([x, y]) => move(screwClear(3, o.tol), x, y, cg.tabH)),
+    // heads flush on the outer face; the same plate lies either side out
+    ...cg.screws.flatMap(([x, y]) => [move(countersink(3, o.tol, cg.tabH), x, y, 0), move(rotate(countersink(3, o.tol, 0), 180, 0, 0), x, y, 0)]),
   );
 }
 
@@ -202,7 +221,37 @@ function boreTipped(r: number, len: number, axis: 'y' | 'x' = 'y'): S3 {
   return axis === 'y' ? rotate(union(c, tips), 90, 0, 0) : rotate(union(c, rotate(tips, 0, 0, 90)), 0, 90, 0);
 }
 
-export function axleHousing(g: AxleHousingGeom, o: { axleD: number; bearing: BearingSpec; tol: number; steer: boolean; kingpinOff: number; mounts: S3[]; mountCuts?: S3[]; gap?: number }): S3 {
+/** Ears that hold the halves of an axle housing together: their top, where the screw's head sits, and their bottom, where its nut goes in. */
+export const HOUSING_EAR = { top: 4, low: 6.4 };
+const earR = (): number => screwSpec(3).headD / 2 + 1.1;
+
+/**
+ * Screws through both halves of an axle housing (x, y), each in an ear on the split plane: round the pumpkin and
+ * near the tubes' ends, beside the shaft, clear of the `mounts` that grow from the housing and of what else is to
+ * have its room there (`keep`: the steering servo, the way of the links' pins).
+ */
+export function housingScrews(g: AxleHousingGeom, o: { steer: boolean; mounts: S3[]; keep?: S3[] }): [number, number][] {
+  const { rt, rp, half } = g;
+  const free = screwSpec(3).headD / 2 + 0.35; // round the head and the nut's pocket
+  const boxes = [...o.mounts, ...(o.keep ?? [])].flatMap((n) => boundsOf(n) ?? []).filter(({ lo, hi }) => hi[2] > HOUSING_EAR.top || lo[2] < -HOUSING_EAR.low);
+  const clear = (x: number, y: number) => boxes.every(({ lo, hi }) => Math.hypot(Math.max(lo[0] - x, 0, x - hi[0]), Math.max(lo[1] - y, 0, y - hi[1])) >= free);
+  const out: [number, number][] = [];
+  const d = rp + free + 0.3;
+  for (const sx of [1, -1]) for (const sy of [1, -1]) {
+    const at = [45, 50, 40, 55, 35, 60, 30].map((deg): [number, number] => [sx * d * Math.cos((deg * Math.PI) / 180), sy * d * Math.sin((deg * Math.PI) / 180)]).find(([x, y]) => clear(x, y));
+    if (at) out.push(at);
+  }
+  // a steered axle's tube ends in the C-hub's pad, a rigid one's in a bearing seat
+  const end = half - (o.steer ? 4.5 : 0.5) - earR();
+  for (const sx of [1, -1]) for (const sy of [1, -1]) for (let y = end; y > d * 0.8 + 2 * earR(); y--) {
+    if (!clear(sx * (rt + 3.6), sy * y)) continue;
+    out.push([sx * (rt + 3.6), sy * y]);
+    break;
+  }
+  return out;
+}
+
+export function axleHousing(g: AxleHousingGeom, o: { axleD: number; bearing: BearingSpec; tol: number; steer: boolean; kingpinOff: number; mounts: S3[]; keep?: S3[]; mountCuts?: S3[]; gap?: number }): S3 {
   const { rt, rp, half } = g;
   const tube = cylY(rt, 2 * half, { center: true });
   const pumpkin = scale(sphere(rp), pumpkinSquash(g), 1, 1);
@@ -240,13 +289,21 @@ export function axleHousing(g: AxleHousingGeom, o: { axleD: number; bearing: Bea
   cuts.push(toPin(boreTipped((o.bearing.D + o.tol) / 2, o.bearing.B + 0.3, 'x'), g.pinionLen - o.bearing.B - 0.29 + (o.bearing.B + 0.3) / 2));
   // inner bearings at the pumpkin sides
   for (const s of [-1, 1]) cuts.push(move(boreTipped((o.bearing.D + o.tol) / 2, o.bearing.B + 0.2), 0, s * (rp * 0.92 - 1), 0));
-  // housing screws (through both halves, along Z)
-  const screwPts: [number, number][] = [
-    [rp * 0.62, rp * 0.62], [-rp * 0.62, rp * 0.62], [rp * 0.62, -rp * 0.62], [-rp * 0.62, -rp * 0.62],
-    [0, half * 0.55 + rp * 0.3], [0, -(half * 0.55 + rp * 0.3)],
-  ];
-  const bosses = screwPts.map(([x, y]) => move(cyl(screwSpec(3).headD / 2 + 1.2, rt * 2 + 1, { center: true }), x, y, 0));
-  return diff(union(body, ...bosses.filter((_, i) => i >= 4)), ...cuts, ...screwPts.map(([x, y]) => move(screwClear(3, o.tol), x, y, 0)));
+  // the halves' screws, along Z: heads on top of the ears, nuts in pockets under them
+  const H = HOUSING_EAR.top + HOUSING_EAR.low;
+  const r = earR();
+  const ears = housingScrews(g, o).map(([x, y]) => {
+    const [px, py] = Math.abs(x) < rt + 4 && Math.abs(y) > rp ? [0, y] : [0, 0];
+    const len = Math.hypot(x - px, y - py);
+    const turn = (Math.atan2(y - py, x - px) * 180) / Math.PI;
+    cuts.push(
+      move(screwClear(3, o.tol), x, y, 0),
+      move(cyl(screwSpec(3).headD / 2 + 0.3, screwSpec(3).headH + 1), x, y, HOUSING_EAR.top),
+      move(nutTrap(3, o.tol, 0), x, y, -HOUSING_EAR.low - 0.01),
+    );
+    return move(union(move(rotate(box(len, 2 * r, H, 'y'), 0, 0, turn), px, py, 0), move(cyl(r, H), x, y, 0)), 0, 0, -HOUSING_EAR.low);
+  });
+  return diff(union(body, ...ears), ...cuts);
 }
 
 /** Split a vehicle-oriented body at z=0 into printable halves (each lying on its split face). */
@@ -275,7 +332,7 @@ export function motorScrewPoints(f: MotorFace, cd: number): [number, number][] {
 }
 
 /** Radius of the screwdriver / screw-head hole in the front wall, coaxial with a motor screw. */
-export const motorScrewAccessR = (screw: number): number => (screwSpec(screw).headD + 1) / 2;
+export const motorScrewAccessR = (screw: number): number => Math.max(screwSpec(screw).cskD + 0.8, 4.6) / 2; // (a small screw's driver is thicker than its head)
 
 /** Default case width: the spur, the motor can, or 26 mm. */
 export const transmissionWidth = (spurR: number, motorD: number): number => Math.max(spurR * 2 + 6, motorD + 6, 26);
@@ -371,12 +428,11 @@ export function transmissionCase(o: { cd: number; spurR: number; gearW: number; 
   cuts.push(move(cylX((o.motorFace.bossD + 1) / 2, wall * 3, { center: true }), -len / 2, 0, o.cd));
   const motorScrews = motorScrewPoints(o.motorFace, o.cd);
   // the motor screws go in from inside the case: the front wall gets a hole coaxial with each
-  // one (head Ø + 1), so a screwdriver reaches it and the screw passes in. Mount the motor
-  // before the gears.
-  const ms = screwSpec(o.motorFace.screw);
+  // one (head Ø + 0.8), so a screwdriver reaches it and the screw passes in. Mount the motor
+  // before the gears: they turn right over the countersunk heads.
   const access = motorScrewAccessR(o.motorFace.screw);
   for (const [y, z] of motorScrews) {
-    cuts.push(move(cylX((ms.clearance + o.tol) / 2, wall * 3, { center: true }), -len / 2, y, z));
+    cuts.push(move(rotate(countersink(o.motorFace.screw, o.tol, 0), 0, 90, 0), wall - len / 2, y, z));
     // a hole that would break into a bearing seat stays closed
     if (seats.every((st) => Math.hypot(y - st.y, z - st.z) > (st.b.D + o.tol) / 2 + 1 + access)) cuts.push(move(cylX(access, wall * 3, { center: true }), len / 2, y, z));
   }

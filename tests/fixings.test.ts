@@ -1,13 +1,12 @@
 import { describe as group, expect, it } from 'vitest';
 import { buildAssembly } from '../src/assembly/build';
 import { checkAssembly } from '../src/assembly/check';
-import type { Assembly, Fixing } from '../src/assembly/types';
-import { cyl } from '../src/cad/csg';
+import type { Fixing } from '../src/assembly/types';
 import { makeCheckOps } from '../src/cad/checkOps';
-import { screwSpec } from '../src/model/catalog/hardware';
+import { cloneSpec, getMotor, getServo, getSpring } from '../src/model/catalog';
+import { screwHead } from '../src/model/catalog/hardware';
 import { normalizeConfig, type Config } from '../src/model/config';
 import { PRESETS, VARIANTS, presetConfig, variantConfig } from '../src/model/presets';
-import { alignZ } from '../src/parts/steering';
 import { evalForTests } from './helpers/checkRun';
 
 // Every printed joint is held by screws that can actually go in: a hole in each part on the shank,
@@ -30,30 +29,6 @@ const configs: [string, Config][] = [
   ['truck, leaf springs', normalizeConfig({ suspension: { kind: 'leaf' } }, presetConfig('truck'))],
 ];
 
-/** Parts whose material rings the shank (the parts the screw holds together). */
-type Evaluated = Awaited<ReturnType<typeof evalForTests>>;
-
-function clamped(asm: Assembly, f: Fixing, { ev, meshes }: Evaluated): string[] {
-  const sp = screwSpec(f.m);
-  const { tf, len } = alignZ(f.a, f.b);
-  const r = sp.clearance / 2 + 1;
-  const ring = cyl(r, len, { seg: 16 });
-  const lo = [0, 1, 2].map((i) => Math.min(f.a[i], f.b[i]) - r);
-  const hi = [0, 1, 2].map((i) => Math.max(f.a[i], f.b[i]) + r);
-  const out = new Set<string>();
-  for (const inst of asm.instances) {
-    const p = asm.parts.find((q) => q.id === inst.part)!;
-    if (p.role !== 'print') continue;
-    // world box of the instance first: most parts are nowhere near the screw
-    const m = meshes.get(p.id)!;
-    const c = [0, 1, 2].map((i) => inst.m[12 + i]);
-    const ext = [0, 1, 2].map((i) => [0, 1, 2].reduce((e, j) => e + Math.abs(inst.m[j * 4 + i]) * Math.max(Math.abs(m.min[j]), Math.abs(m.max[j])), 0));
-    if ([0, 1, 2].some((i) => c[i] + ext[i] < lo[i] || c[i] - ext[i] > hi[i])) continue;
-    if (ev.intersection(ring, tf.m, p.node, inst.m, false).volume > 1) out.add(p.id.replace(/-\d+$/, ''));
-  }
-  return [...out];
-}
-
 group('every screw goes in', () => {
   for (const [name, cfg] of configs) {
     it(name, async () => {
@@ -63,45 +38,90 @@ group('every screw goes in', () => {
       expect(asm.fixings?.length ?? 0).toBeGreaterThan(8);
       expect(res.warnings.filter((w) => w.key?.startsWith('fix:')).map((w) => w.msg)).toEqual([]);
       expect(res.passed.some((p) => p.startsWith('Винты ('))).toBe(true);
-      // each screw holds at least two parts together; one with its own nut (an axle) stands on a single part
-      for (const f of asm.fixings!) {
-        const least = f.drawn?.some((id) => id.endsWith('-nut')) ? 1 : 2;
-        expect(clamped(asm, f, { ev, meshes }).length, `${f.what} at ${f.a.map((v) => v.toFixed(1))}`).toBeGreaterThanOrEqual(least);
-      }
+      // and comes out again: a tool gets to every one, whatever has to come off first
+      expect(res.screws).toHaveLength(asm.fixings!.length);
+      expect(res.screws!.filter((a) => a.way === null)).toEqual([]);
     }, 120000);
   }
+});
+
+group('other heads', () => {
+  // (a hex bolt needs a spanner beside its head: some places have none, and the check says so)
+  for (const kind of ['button', 'pan'] as const) for (const { id } of PRESETS) it(`${id}, ${kind}`, async () => {
+    const cfg = normalizeConfig({ print: { screwHead: kind } }, presetConfig(id));
+    const asm = buildAssembly(cfg);
+    const { ev, meshes } = await evalForTests(asm);
+    const res = checkAssembly(asm, makeCheckOps(ev, asm, meshes), { clearance: cfg.body.clearance, maxAngle: null, withMeshes: false });
+    expect(res.warnings.filter((w) => w.key?.startsWith('fix:')).map((w) => w.msg)).toEqual([]);
+    expect(asm.bom.some((b) => b.name === screwHead(3, kind).name)).toBe(true);
+  }, 60000);
+});
+
+group('places that used to be bad', () => {
+  const bad: [string, Config][] = [
+    ['low buggy: the rear screws of the front beam', normalizeConfig({ body: { clearance: 12 } }, presetConfig('buggy'))],
+    ['low on-road buggy', normalizeConfig({ body: { clearance: 5 } }, variantConfig('buggy', 'onroad'))],
+    ['crawler with a small servo on the axle', normalizeConfig({ servo: cloneSpec(getServo('mg90s')!) }, presetConfig('crawler'))],
+    ['truck on short springs', normalizeConfig({ suspension: { kind: 'coil', spring: cloneSpec(getSpring('mini-24')!) } }, presetConfig('truck'))],
+    ['tank on 130 motors changed to N20', normalizeConfig({ motor: cloneSpec(getMotor('n20')!) }, variantConfig('tank', 'm130'))],
+    ['tank on M4', normalizeConfig({ print: { screw: 4 } }, presetConfig('tank'))],
+    ['truck on a shorter base: hangers of one rounded size, two shapes', normalizeConfig({ body: { wheelbase: 286 } }, presetConfig('truck'))],
+    ['short buggy: one row of screws in the front beam', normalizeConfig({ body: { length: 225 } }, presetConfig('buggy'))],
+    ['narrow small buggy: the kingpins over the plate', normalizeConfig({ body: { width: 76 } }, variantConfig('buggy', 'mini-n20'))],
+    ['skid with a short base: the cradles inside the plate', normalizeConfig({ body: { wheelbase: 180 } }, presetConfig('skid'))],
+    ['wide tank: long bosses under the wheels', normalizeConfig({ body: { track: 180 } }, presetConfig('tank'))],
+    ['crawler on 6 mm axles', normalizeConfig({ drive: { axleD: 6 } }, variantConfig('crawler', 'links'))],
+    ['drift car that hardly steers', normalizeConfig({ steering: { maxAngle: 10 } }, variantConfig('buggy', 'drift'))],
+  ];
+  for (const [name, cfg] of bad) it(name, async () => {
+    const asm = buildAssembly(cfg);
+    const { ev, meshes } = await evalForTests(asm);
+    const res = checkAssembly(asm, makeCheckOps(ev, asm, meshes), { clearance: cfg.body.clearance, maxAngle: null, withMeshes: false });
+    expect([...asm.warnings, ...res.warnings].filter((w) => w.level === 'error' || w.key?.startsWith('fix:')).map((w) => w.msg)).toEqual([]);
+  }, 60000);
 });
 
 group('tank: the side plates bolt to the hull', () => {
   it('four screws through each side plate into a slotted lip of the hull, nuts in the slots', async () => {
     const asm = buildAssembly(presetConfig('tank'));
-    const evd = await evalForTests(asm);
+    const { ev, meshes } = await evalForTests(asm);
+    const res = checkAssembly(asm, makeCheckOps(ev, asm, meshes), { clearance: 0, maxAngle: null, withMeshes: false });
     const sides = asm.fixings!.filter((f) => f.what === 'борт к днищу');
     expect(sides).toHaveLength(4);
     for (const f of sides) {
       // horizontal, across the side plate
       expect(Math.abs(f.a[2] - f.b[2])).toBeLessThan(1e-6);
       expect(Math.abs(f.a[1])).toBeLessThan(Math.abs(f.b[1]));
-      const parts = clamped(asm, f, evd);
-      expect(parts).toContain('side-plate');
-      expect(parts).toContain('hull-plate');
+      const parts = res.screws![asm.fixings!.indexOf(f)].holds.map((k) => asm.instances[k].part);
+      expect(parts).toContain(f.b[1] > 0 ? 'side-plate-l' : 'side-plate-r');
+      expect(parts.some((id) => id.startsWith('hull-plate'))).toBe(true);
     }
     const nuts = asm.bom.find((b) => b.name === 'Гайка DIN 934' && b.spec === 'M3');
     expect(nuts?.qty).toBeGreaterThanOrEqual(4);
   }, 60000);
 });
 
-group('plate screws come with their nuts', () => {
-  for (const id of ['buggy', 'truck', 'skid'] as const) {
-    it(id, () => {
-      const asm = buildAssembly(presetConfig(id));
-      const through = asm.fixings!.filter((f) => f.nut).length;
-      const nuts = asm.bom.filter((b) => b.name.startsWith('Гайка') && b.spec === `M${asm.fixings![0].m}`).reduce((n, b) => n + b.qty, 0);
-      expect(nuts).toBeGreaterThanOrEqual(through);
-      // the screws counted by the plate carry their notes
-      expect(asm.bom.some((b) => b.name.startsWith('Винт') && !!b.note)).toBe(true);
-    });
-  }
+group('the shopping list has exactly the screws and nuts that stand on the model', () => {
+  // the linear actuator's two self-tappers are bought without a place on the model
+  for (const [name, cfg] of configs) it(name, () => {
+    const asm = buildAssembly(cfg);
+    const count = (list: string[]) => {
+      const n: Record<string, number> = {};
+      for (const k of list) n[k] = (n[k] ?? 0) + 1;
+      return n;
+    };
+    const bought = (re: RegExp) => Object.fromEntries(asm.bom.filter((b) => re.test(b.name)).map((b) => [`${b.name} ${b.spec}`, b.qty]));
+    const kind = (f: Fixing) => screwHead(f.m, cfg.print.screwHead, f.grub ? 'grub' : f.csk ? 'csk' : 'head').name;
+    expect(bought(/^(Винт|Болт|Установочный винт)/)).toEqual(count(asm.fixings!.map((f) => `${kind(f)} M${f.m}×${f.len}`)));
+    expect(bought(/^Гайка/)).toEqual(count(asm.fixings!.filter((f) => f.nut).map((f) => `${f.nut === 'lock' ? 'Гайка самоконтрящаяся DIN 985' : 'Гайка DIN 934'} M${f.m}`)));
+  });
+});
+
+group('the crawler’s rails are one part, either side up', () => {
+  it('a bumper is swapped without printing the rails again', () => {
+    const rail = (bumperMount: 'rigid' | 'spring') => buildAssembly(normalizeConfig({ body: { bumpers: true, bumperMount } }, presetConfig('crawler'))).parts.filter((p) => p.id.startsWith('frame-rail')).map((p) => p.node);
+    expect(rail('spring')).toEqual(rail('rigid'));
+  });
 });
 
 group('the buggy bumpers share screws with what stands on the plate end', () => {

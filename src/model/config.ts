@@ -1,4 +1,4 @@
-import { BEARING_KITS, bearing, bearingBore, wheelBearingFor } from './catalog/hardware';
+import { BEARING_KITS, SCREW_HEADS, bearing, bearingBore, wheelBearingFor, type ScrewHead } from './catalog/hardware';
 import type { BatterySpec, BearingSpec, BoardSpec, CustomBearingSize, LinearSpec, MotorSpec, ServoSpec, SpringSpec } from './catalog/types';
 import { normalizeBoard } from './boardSpec';
 
@@ -212,6 +212,8 @@ export interface Config {
     tol: number;
     /** main screw size: 2.5 or 3 */
     screw: number;
+    /** the screws' heads: 'cap' DIN 912, 'button' ISO 7380, 'pan' DIN 7985 with a cross, 'hex' DIN 933 */
+    screwHead: ScrewHead;
     material: 'PLA' | 'PETG' | 'ABS' | 'ASA';
     color: string;
     accent: string;
@@ -404,6 +406,7 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   if (c.battery.rot !== 90) delete c.battery.rot;
   c.print.tol = clamp(c.print.tol, 0, 0.8);
   c.print.screw = [2, 2.5, 3, 4].includes(c.print.screw) ? c.print.screw : 3;
+  c.print.screwHead = SCREW_HEADS.includes(c.print.screwHead) ? c.print.screwHead : 'cap';
   c.print.bedX = clamp(c.print.bedX, 80, 1000);
   c.print.bedY = clamp(c.print.bedY, 80, 1000);
   c.print.bedZ = clamp(c.print.bedZ, 50, 1000);

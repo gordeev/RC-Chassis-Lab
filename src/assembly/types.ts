@@ -1,5 +1,6 @@
 import type { S3 } from '../cad/csg';
 import type { Mat4 } from '../cad/transform';
+import type { ScrewHead } from '../model/catalog/hardware';
 import type { SteerKin } from './linkage';
 
 /** print: generated, exported as STL; buy: purchased item shown as a mock-up; ref: context only (never exported) */
@@ -117,12 +118,29 @@ export interface Fixing {
   b: [number, number, number];
   m: number;
   what: string;
-  nut?: boolean;
+  /** stock length: the shank ends this far from `b`, past the nut or short of the bottom of its hole */
+  len: number;
+  /** beyond `a`: a lock nut (DIN 985) or a plain one */
+  nut?: 'lock' | 'plain';
   /** the nut sits in a pocket of the part at the tip, flush with `a` */
   trap?: boolean;
+  /** the nut lies with a flat against a wall: it cannot turn, no tool holds it */
+  rest?: boolean;
   csk?: boolean;
+  /** headless (DIN 913), its end at `b` */
+  grub?: boolean;
+  /** a pin: it sits in one part and slides in another */
+  pin?: boolean;
+  /** outer Ø of the washer under its head */
+  washer?: number;
+  /** a trapped nut starts this far from `a` */
+  nutAt?: number;
   /** the screw's own mock-ups (the screw, its nut), where the preview shows them: not in its way */
   drawn?: string[];
+  /** bought parts it is driven into: their mock-ups do not show the threaded hole */
+  into?: string[];
+  /** part id of the shaft's gear it sits in: turning it brings the screw round to any side */
+  spins?: string;
 }
 
 export interface Assembly {
@@ -145,6 +163,8 @@ export interface Assembly {
   rolling: string[];
   /** the screws that hold printed parts together (see `Fixing`) */
   fixings?: Fixing[];
+  /** the heads those screws are bought with (countersunk and headless ones aside) */
+  screwHead?: ScrewHead;
   bom: BomItem[];
   warnings: Warning[];
   dims: Dimension[];

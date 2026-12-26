@@ -41,7 +41,7 @@ describe('the tyre sits on the rim', () => {
   it('beadlock screws have plastic to bite: pilots in a solid ring of the rim', async () => {
     const ev = new ManifoldEvaluator(await loadManifold());
     const c = presetConfig('crawler');
-    const { bolts } = beadlockRing(c);
+    const bolts = beadlockRing(c).at.length;
     expect(bolts).toBeGreaterThanOrEqual(8);
     // sleeves of 0.8 mm round each Ø1.6 pilot, over the 3.8 mm an M2×6 goes into the rim under a 2.2 mm ring
     const { Rr, w } = wheelGeom(c);

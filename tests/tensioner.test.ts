@@ -7,6 +7,7 @@ import { describe as report, runChecks } from './helpers/checkRun';
 
 const tank = (patch: object = {}): Config => normalizeConfig(patch, presetConfig('tank'))!;
 const bom = (c: Config, name: string) => buildAssembly(c).bom.filter((b) => b.name === name);
+const axles = (c: Config, what: string) => buildAssembly(c).fixings!.filter((f) => f.what === what).length;
 const msgs = (c: Config) => buildAssembly(c).warnings.map((w) => `${w.level}: ${w.msg}`);
 
 const worldBox = (mesh: { positions: ArrayLike<number> }, m: ArrayLike<number>) => {
@@ -52,8 +53,8 @@ describe('idler tensioner', () => {
     expect(JSON.stringify(b.parts)).toBe(JSON.stringify(a.parts));
     expect(a.parts.some((p) => /tension|slider/.test(p.id))).toBe(false);
     const n = tank().tracks.roadWheels;
-    expect(bom(tank(), 'Винт-ось катка')[0].qty).toBe(2 * (n + 1));
-    expect(bom(tank(), 'Винт-ось ленивца')).toHaveLength(0);
+    expect(axles(tank(), 'ось катка')).toBe(2 * n);
+    expect(axles(tank(), 'ось ленивца')).toBe(2);
   });
 
   it('on: slider, spring and stop on both sides; the stop takes the side plate\'s front screw; no clashes', async () => {
@@ -67,8 +68,8 @@ describe('idler tensioner', () => {
     expect(count('tension-spring')).toBe(2);
     expect(count('idler-slider-l') + count('idler-slider-r')).toBe(2);
     const n = c.tracks.roadWheels;
-    expect(bom(c, 'Винт-ось катка')[0].qty).toBe(2 * n);
-    expect(bom(c, 'Винт-ось ленивца')[0].qty).toBe(2);
+    expect(axles(c, 'ось катка')).toBe(2 * n);
+    expect(axles(c, 'ось ленивца')).toBe(2);
     expect(bom(c, 'Пружина сжатия')[0]).toMatchObject({ qty: 2 });
     expect((r.asm.fixings ?? []).filter((f) => f.what === 'борт к упору натяжителя')).toHaveLength(2);
     expect((r.asm.fixings ?? []).filter((f) => f.what === 'борт к днищу')).toHaveLength(2);

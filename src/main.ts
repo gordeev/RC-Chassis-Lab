@@ -10,11 +10,13 @@ import { CHASSIS_ART, icon } from './ui/icons';
 import { partParams } from './assembly/params';
 import { autoBlock, dragBlock } from './assembly/drag';
 import { ParamPanel } from './ui/panel';
+import { partScrews, screwCard, screwText } from './ui/screwcard';
 import { SidePanels, partCard, statsStrip, type BuildView, type RemedyState } from './ui/sidepanels';
 import { Viewer } from './viewer/viewer';
 import type { FromWorker, ToWorker } from './worker/protocol';
 import { problemKey } from './assembly/remedies';
-import type { Block, Warning } from './assembly/types';
+import type { Block, Fixing, Warning } from './assembly/types';
+import type { ScrewHead } from './model/catalog/hardware';
 
 const STORE_KEY = 'rc-chassis-lab:last';
 
@@ -45,6 +47,11 @@ let resultSeq = 0;
 let selected: string | null = null;
 /** what the last build lets the user drag, and the block just dropped (told if it could not stand there) */
 let blocks: Block[] = [];
+/** the screws on screen, their head kind, each instance's part, and the screw the card shows */
+let fixings: Fixing[] = [];
+let builtHead: ScrewHead = 'cap';
+let instParts: string[] = [];
+let screw: number | null = null;
 let dropped: Block['id'] | null = null;
 
 // ------------------------------------------------------------------ DOM shell
@@ -106,6 +113,7 @@ const viewBtn = (k: 'iso' | 'front' | 'side' | 'top', label: string) => h('butto
 const xrayBtn = h('button', { type: 'button', 'aria-pressed': 'false', title: 'Рентген: полупрозрачный пластик', 'aria-label': 'Рентген' }, svgEl(icon('xray')), h('span', { class: 'lbl' }, 'Рентген'));
 const printedBtn = h('button', { type: 'button', 'aria-pressed': 'false', title: 'Только печать: скрыть покупные узлы', 'aria-label': 'Только печать' }, svgEl(icon('printer')), h('span', { class: 'lbl' }, 'Только печать'));
 const dimsBtn = h('button', { type: 'button', 'aria-pressed': 'true', title: 'Размерные линии', 'aria-label': 'Размеры' }, svgEl(icon('dims')), h('span', { class: 'lbl' }, 'Размеры'));
+const screwsBtn = h('button', { type: 'button', 'aria-pressed': 'false', title: 'Винты: где стоят, чем крутить и что держат', 'aria-label': 'Винты' }, svgEl(icon('screw')), h('span', { class: 'lbl' }, 'Винты'));
 const moveBtn = h('button', { type: 'button', 'aria-pressed': 'false', title: 'Двигать: тяните аккумулятор, электронику или серво руля — остальное подстроится. Двойной щелчок — вернуть авто', 'aria-label': 'Двигать блоки' }, svgEl(icon('move')), h('span', {}, 'Двигать'));
 const explode = h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: 0, 'aria-label': 'Разнести детали' });
 // steering preview: turn the wheels (inner wheel angle), parts they touch light up red; red track = beyond the reachable lock
@@ -122,7 +130,7 @@ const tools = h('div', { class: 'tools' },
     h('button', { type: 'button', title: 'Вписать в экран', 'aria-label': 'Вписать в экран', onclick: () => viewer.fit() }, svgEl(icon('fit')))),
   h('div', { class: 'toolgroup', role: 'group', 'aria-label': 'Отображение' },
     h('label', { class: 'explode', title: 'Разнести детали' }, svgEl(icon('explode')), h('span', { class: 'lbl' }, 'Разнести'), explode),
-    h('span', { class: 'sep' }), xrayBtn, printedBtn, dimsBtn));
+    h('span', { class: 'sep' }), xrayBtn, printedBtn, dimsBtn, screwsBtn));
 // moving blocks and the steering slider sit under the view buttons (the toolbar row has no room for a third group)
 const viewGroup = tools.firstElementChild!;
 const toolcol = h('div', { class: 'toolcol' });
@@ -179,6 +187,13 @@ dimsBtn.addEventListener('click', () => {
   pressed(dimsBtn, on);
   viewer.setOptions({ dims: on });
 });
+screwsBtn.addEventListener('click', () => {
+  const on = screwsBtn.getAttribute('aria-pressed') !== 'true';
+  pressed(screwsBtn, on);
+  viewer.setOptions({ screws: on });
+  if (!on) pickScrew(null);
+  else if (fixings.length) toast(`Винтов: ${fixings.length}. Серые доступны сразу, фиолетовые вкручивают до соседних деталей, до красных не подлезть. Щёлкните винт`);
+});
 
 const panel = new ParamPanel(params, {
   change: (path, value, commit) => change(path, value, commit),
@@ -197,6 +212,7 @@ const sidePanels = new SidePanels(side, {
   applyFix: (r) => change(r.path, r.value, true),
 });
 viewer.onPick = (id) => select(id, false);
+viewer.onScrew = (n) => pickScrew(n === screw ? null : n);
 viewer.onHover = (id) => sidePanels.hoverRow(id);
 
 // ------------------------------------------------------------------ worker
@@ -224,6 +240,11 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
       last = { parts: m.parts, counts, bom: m.asm.bom, warnings: m.asm.warnings, stats: m.asm.stats, checks: null };
       resultSeq = m.seq;
       blocks = m.asm.blocks ?? [];
+      fixings = m.asm.fixings ?? [];
+      builtHead = m.asm.screwHead ?? 'cap';
+      instParts = m.asm.instances.map((i) => i.part);
+      screw = null;
+      viewer.setScrews(fixings, builtHead);
       viewer.setAssembly(m.parts, m.meshes, m.asm.instances, m.asm.dims, blocks);
       viewer.markClashesStale();
       steerReset(m.asm.steer.length > 0);
@@ -258,6 +279,8 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
       void _s;
       last.checks = checks;
       if (steerDeg === 0) viewer.setClashes(checks.clashes);
+      viewer.setScrewAccess(checks.screws);
+      refreshCard();
       steerLimits();
       sidePanels.render(last, cfg);
       flagParams();
@@ -569,6 +592,8 @@ function persist() {
 
 function select(id: string | null, fromList = true) {
   selected = id;
+  screw = null;
+  viewer.pickScrew(null);
   viewer.select(id);
   sidePanels.highlight(id);
   if (fromList && id) sidePanels.show('parts');
@@ -577,9 +602,21 @@ function select(id: string | null, fromList = true) {
   const p = last?.parts.find((x) => x.id === id);
   panel.filter(p ? partParams(p.id) : null, p?.name ?? '');
 }
+function pickScrew(n: number | null) {
+  if (n !== null && selected) select(null);
+  screw = n;
+  viewer.pickScrew(n);
+  refreshCard();
+}
 function refreshCard() {
+  const access = last?.checks?.screws ?? [];
+  const partName = (k: number) => last?.parts.find((x) => x.id === instParts[k])?.name ?? instParts[k];
+  if (screw !== null && access[screw]) {
+    screwCard(card, screwText(screw, fixings, access, builtHead, partName), () => pickScrew(null));
+    return;
+  }
   const p = last?.parts.find((x) => x.id === selected);
-  partCard(card, p, last?.counts.get(selected ?? '') ?? 1, (id) => exportFile('stl', id), () => select(null));
+  partCard(card, p, last?.counts.get(selected ?? '') ?? 1, p ? partScrews(p.id, fixings, access, (k) => instParts[k]) : '', (id) => exportFile('stl', id), () => select(null));
 }
 
 // ------------------------------------------------------------------ share / files

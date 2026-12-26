@@ -63,7 +63,7 @@ describe('tank adapts to its motor', () => {
   it('side plates stay inside the track loop: nothing below the lower run or ahead of the idler', async () => {
     const cfg = smallTank();
     const r = await runChecks(cfg);
-    const sp = worldBox(r, 'side-plate');
+    const sp = worldBox(r, 'side-plate-r');
     const links = worldBox(r, 'track-link');
     expect(sp.lo[2]).toBeGreaterThan(cfg.tracks.linkThickness);
     expect(sp.lo[0]).toBeGreaterThan(links.lo[0] + cfg.tracks.linkThickness);
@@ -188,7 +188,7 @@ describe('TT gearmotors on a tank: inside the hull or behind it', () => {
     expect(presetConfig('tank').motor.kind).toBe('tt');
     const r = await runChecks(presetConfig('tank'));
     const motor = worldBox(r, 'motor');
-    const plate = worldBox(r, 'side-plate');
+    const plate = worldBox(r, 'side-plate-r');
     expect(motor.lo[0]).toBeGreaterThan(plate.lo[0]);
     expect(motor.hi[0]).toBeLessThan(worldBox(r, 'electronics-deck').lo[0]);
     // the cradle lies on the hull and both its screws are on it
@@ -198,7 +198,7 @@ describe('TT gearmotors on a tank: inside the hull or behind it', () => {
 
   it('behind when asked', async () => {
     const r = await runChecks(turned('back'));
-    expect(worldBox(r, 'motor').lo[0]).toBeLessThan(worldBox(r, 'side-plate').lo[0] - 20);
+    expect(worldBox(r, 'motor').lo[0]).toBeLessThan(worldBox(r, 'side-plate-r').lo[0] - 20);
     expect(r.res.clashes, report(r.asm, r.res)).toEqual([]);
     expect(errors(r)).toEqual([]);
   }, 60000);
@@ -240,7 +240,7 @@ describe('TT gearmotors on a tank: inside the hull or behind it', () => {
     const notes = report(r.asm, r.res);
     expect(r.res.clashes, notes).toEqual([]);
     expect(errors(r), notes).toEqual([]);
-    expect(worldBox(r, 'motor').lo[0]).toBeLessThan(worldBox(r, 'side-plate').lo[0]);
+    expect(worldBox(r, 'motor').lo[0]).toBeLessThan(worldBox(r, 'side-plate-r').lo[0]);
     const w = r.asm.warnings.find((x) => x.msg.startsWith('Внутрь моторы не помещаются'));
     expect(w?.paths, notes).toContain('drive.motorTurn');
     // asked for: no note

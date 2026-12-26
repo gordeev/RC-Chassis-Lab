@@ -3,6 +3,7 @@ import type { S3, V2 } from '../cad/csg';
 import { box, cyl, cylY, diff, extrude, move, poly, rect, rotate, union } from '../cad/csg';
 import { ensureCCW } from '../cad/profiles';
 import type { SpringSpec } from '../model/catalog/types';
+import { screwSpec } from '../model/catalog/hardware';
 import { countersink, holeZ, screwClear } from './common';
 
 /**
@@ -40,20 +41,21 @@ export function leafSpring(o: { L: number; arch: number; leaves: number; t: numb
 }
 
 /** Spring hanger bracket bolted to a frame rail web; eye pin at height `drop` below the bolt line. Vehicle orientation: plate in XZ, base against y=0. */
+export const HANGER_DX = 9.6;
 export function springHanger(o: { drop: number; w: number; m: number; tol: number; boltY: number }): S3 {
   // Vehicle frame: plate top at z=0 against the underside of the bottom rail
   // flange, eye bolt along Y at z = -drop, lugs straddle a spring eye `w` wide
-  // centred on y=0, two screws up through the flange at y = boltY. Caller
+  // centred on y=0, two screws up through the flange at y = boltY, either side of the lugs. Caller
   // prints it plate down (rotate 180° about X): the lugs rise as walls and the
   // spring load presses them into the plate.
   const lugY = o.w / 2 + 0.2;
   const half = lugY + 3;
-  const plate = box(16, 2 * half, 3, 'xy');
+  const plate = box(2 * HANGER_DX + 8, 2 * half, 3, 'xy');
   const lug = (sy: number) => move(union(move(box(12, 3, o.drop, 'x'), 0, 0, -o.drop), move(cylY(5, 3), 0, 0, -o.drop)), 0, sy > 0 ? lugY : -lugY - 3, 0);
   return diff(
     union(move(plate, 0, 0, -3), lug(1), lug(-1)),
     move(cylY(1.7 + o.tol / 2, 100, { center: true }), 0, 0, -o.drop),
-    ...[-4.5, 4.5].map((x) => move(holeZ(3.4 + o.tol, 20), x, o.boltY, 0)),
+    ...[-HANGER_DX, HANGER_DX].map((x) => move(holeZ(3.4 + o.tol, 20), x, o.boltY, 0)),
   );
 }
 
@@ -92,7 +94,8 @@ export function railBracket(o: { bottom: number; top: number; w: number; t: numb
   return diff(
     union(plate, boss),
     move(cylY(1.25, 40, { center: true }), 0, 0, o.pinZ),
-    ...[-o.boltDX, o.boltDX].map((x) => move(cylY((3.4 + o.tol) / 2, 40, { center: true }), x, 0, o.boltZ)),
+    // countersunk from outside: the shock runs right in front of them
+    ...[-o.boltDX, o.boltDX].map((x) => move(rotate(countersink(3, o.tol, o.t), -90, 0, 0), x, 0, o.boltZ)),
   );
 }
 
@@ -120,6 +123,9 @@ function move2c(r: number, wr: number) {
   return { t: 'tr2' as const, v: [r, 0] as const, ch: { t: 'circle' as const, r: wr, seg: 8 } };
 }
 
+/** Room for an M3 screw's head, any kind. */
+const HEAD_R = screwSpec(3).headD / 2 + 0.7;
+
 /** Bottom of the printed shock body below its eye: how far down it stands on the bed. */
 export const SHOCK_FOOT = 3;
 
@@ -137,6 +143,8 @@ export function printedShockBody(len: number, s: SpringSpec, neck = 0): S3 {
     union(eye, move(cyl(seatR - cone, cone, { r2: seatR }), 0, 0, seat - 1.2 - cone), move(cyl(seatR, 1.2), 0, 0, seat - 1.2), move(cyl(bodyD / 2, len * 0.52 + 3.2 + neck - seat), 0, 0, seat)),
     move(cyl(1.7, len), 0, 0, seat - 1),
     cylY(1.7, 20, { center: true }),
+    // the bolt's head beside the eye, and its key
+    ...[1, -1].map((k) => move(cylY(HEAD_R, 20), 0, k > 0 ? 2.02 : -22.02, 0)),
   ), 0, 0, SHOCK_FOOT);
 }
 

@@ -352,6 +352,7 @@ input[type='color'] { width: 44px; height: 28px; padding: 2px; border: 1px solid
 .card-note { margin: 0 0 12px; color: var(--ink-2); font-size: 13px; }
 .role { padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; }
 .role-print { background: var(--mark); color: var(--mark-ink); }
+.role-bad { background: #7a1d16; color: #ffd9d4; }
 .role-buy { background: var(--raise); color: var(--ink-2); }
 
 .empty-stage { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-3); z-index: 1; pointer-events: none; }

@@ -130,7 +130,7 @@ async function runChecks(seq: number, cfg: Config, asm: Assembly, meshes: Map<st
     clashes.push({ a: c.a, b: c.b, volume: c.volume, positions: c.mesh.positions, indices: c.mesh.indices });
     transfer.push(c.mesh.positions.buffer, c.mesh.indices.buffer);
   }
-  post({ type: 'checks', seq, clashes, steer: res.steer, ground: res.ground, warnings: res.warnings, passed: res.passed, ms: Math.round(performance.now() - t0) }, transfer);
+  post({ type: 'checks', seq, clashes, steer: res.steer, ground: res.ground, warnings: res.warnings, passed: res.passed, screws: res.screws ?? [], ms: Math.round(performance.now() - t0) }, transfer);
 }
 
 async function handleBuild(seq: number, cfg: Config) {
@@ -183,7 +183,7 @@ async function handleRemedies(seq: number, cfg: Config, warning: Warning, baseli
     // a problem the build itself reports needs no meshes
     if (asm.warnings.some((w) => problemKey(w) === key)) return asm.warnings;
     const meshes = await evalAll(asm, 'preview');
-    const res = checkAssembly(asm, makeCheckOps(ev, asm, meshes), { clearance: c.body.clearance, maxAngle: c.steering.kind !== 'skid' ? c.steering.maxAngle : null, withMeshes: false });
+    const res = checkAssembly(asm, makeCheckOps(ev, asm, meshes), { clearance: c.body.clearance, maxAngle: c.steering.kind !== 'skid' ? c.steering.maxAngle : null, withMeshes: false, access: key.startsWith('fix:') });
     return [...asm.warnings, ...res.warnings];
   };
   const r = await findRemedies(cfg, warning, baseline, probe, {

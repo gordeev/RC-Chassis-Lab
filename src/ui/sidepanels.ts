@@ -251,7 +251,7 @@ export function statsStrip(host: HTMLElement, v: BuildView, cfg: Config) {
   host.replaceChildren(...items.map(([k, val]) => h('div', { class: 'stat' }, h('span', { class: 'stat-k' }, k), h('span', { class: 'stat-v' }, val))));
 }
 
-export function partCard(host: HTMLElement, p: PartMeta | undefined, qty: number, onStl: (id: string) => void, onClose: () => void) {
+export function partCard(host: HTMLElement, p: PartMeta | undefined, qty: number, screws: string, onStl: (id: string) => void, onClose: () => void) {
   if (!p) {
     host.hidden = true;
     return;
@@ -266,7 +266,8 @@ export function partCard(host: HTMLElement, p: PartMeta | undefined, qty: number
       h('dt', {}, 'Количество'), h('dd', {}, `${qty} шт.`),
       h('dt', {}, 'Габарит'), h('dd', {}, `${size(p)} мм`),
       p.role === 'print' ? [h('dt', {}, 'Объём'), h('dd', {}, `${(p.volume / 1000).toFixed(1)} см³`), h('dt', {}, 'Материал'), h('dd', {}, p.material ?? '—')] : null,
-      p.spec ? [h('dt', {}, 'Спецификация'), h('dd', {}, p.spec)] : null),
+      p.spec ? [h('dt', {}, 'Спецификация'), h('dd', {}, p.spec)] : null,
+      screws ? [h('dt', {}, 'Крепёж'), h('dd', {}, screws)] : null),
     p.note ? h('p', { class: 'card-note' }, p.note) : null,
     p.role === 'print' ? h('button', { type: 'button', class: 'btn btn-small', onclick: () => onStl(p.id) }, svgEl(icon('download')), 'Скачать STL') : null,
   );
