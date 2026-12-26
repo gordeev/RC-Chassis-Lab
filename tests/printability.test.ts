@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { S3 } from '../src/cad/csg';
+import { overhang } from './helpers/printable';
 import { ManifoldEvaluator, loadManifold } from '../src/cad/evalManifold';
 import { normalizeConfig } from '../src/model/config';
 import { presetConfig } from '../src/model/presets';
@@ -9,27 +9,6 @@ import { buildAssembly } from '../src/assembly/build';
 import { getMotor } from '../src/model/catalog';
 import { sideShaftMount } from '../src/parts/components';
 import { hornLink } from '../src/parts/steering';
-
-/** Area (mm²) of faces that overhang more than 45° and are not on the bed. */
-function overhang(ev: ManifoldEvaluator, node: S3): number {
-  const m = ev.toMesh(node);
-  const p = m.positions;
-  let minZ = Infinity;
-  for (let i = 2; i < p.length; i += 3) minZ = Math.min(minZ, p[i]);
-  const idx = m.indices;
-  const n = idx ? idx.length / 3 : p.length / 9;
-  let bad = 0;
-  for (let k = 0; k < n; k++) {
-    const [a, b, c] = idx ? [idx[3 * k], idx[3 * k + 1], idx[3 * k + 2]] : [3 * k, 3 * k + 1, 3 * k + 2];
-    const ux = p[3 * b] - p[3 * a], uy = p[3 * b + 1] - p[3 * a + 1], uz = p[3 * b + 2] - p[3 * a + 2];
-    const vx = p[3 * c] - p[3 * a], vy = p[3 * c + 1] - p[3 * a + 1], vz = p[3 * c + 2] - p[3 * a + 2];
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    const ar = Math.hypot(nx, ny, nz) / 2;
-    if (Math.min(p[3 * a + 2], p[3 * b + 2], p[3 * c + 2]) < minZ + 0.05) continue;
-    if (ar > 0 && nz / (2 * ar) < -Math.cos(Math.PI / 4) - 0.02) bad += ar;
-  }
-  return bad;
-}
 
 // TPU tyres and rims print without supports: only tiny ledges / bridged seat roofs remain.
 describe('wheels print without supports', () => {

@@ -38,6 +38,8 @@ export interface Section {
 
 const wheeled: Show = hasWheels;
 const augers: Show = (c) => c.type === 'screw';
+const hasBumpers: Show = (c) => c.body.bumpers && !augers(c);
+const bumperSprings: Show = (c) => hasBumpers(c) && c.body.bumperMount === 'spring';
 /** a pinion on the motor's shaft: not with a gearmotor in the screw vehicle's drum */
 const gearStage: Show = (c) => (c.motor.kind !== 'tt' || sideShaftMotor(c)) && !(augers(c) && !!c.motor.gearbox);
 const solidAxle: Show = (c) => c.type === 'truck' || c.type === 'crawler';
@@ -84,6 +86,9 @@ export const SECTIONS: Section[] = [
       { kind: 'number', path: 'body.thickness', label: 'Толщина плиты', unit: 'мм', min: 2, max: 10, step: 0.5 },
       { kind: 'segmented', path: 'body.lightening', label: 'Облегчение', options: [{ value: 'none', label: 'Нет' }, { value: 'hex', label: 'Соты' }, { value: 'circles', label: 'Круги' }, { value: 'slots', label: 'Пазы' }] },
       { kind: 'toggle', path: 'body.bumpers', label: 'Бамперы', show: (c) => !augers(c) },
+      { kind: 'segmented', path: 'body.bumperMount', label: 'Крепление бамперов', options: [{ value: 'rigid', label: 'Жёсткое' }, { value: 'spring', label: 'Пружины' }], hint: 'Пружины — печатные волны между шасси и бампером: гасят удар. Это отдельные детали: сломалась или нужна мягче — меняется одна пружина, бампер остаётся', show: hasBumpers },
+      { kind: 'number', path: 'body.bumperWaves', label: 'Волн в пружине', min: 1, max: 3, step: 1, hint: 'Больше волн — мягче и длиннее ход, но бампер дальше от шасси', show: bumperSprings },
+      { kind: 'number', path: 'body.bumperWaveT', label: 'Толщина волны', unit: 'мм', min: 1.2, max: 3, step: 0.2, hint: 'Толще — жёстче, примерно в кубе: 2 мм жёстче 1,6 почти вдвое', show: bumperSprings },
     ],
   },
   {

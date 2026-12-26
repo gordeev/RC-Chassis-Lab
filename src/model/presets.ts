@@ -17,7 +17,7 @@ export function baseConfig(): Config {
     name: 'Моё шасси',
     variant: '',
     type: 'buggy',
-    body: { frame: 'plate', wheelbase: 200, track: 160, trackRear: 0, clearance: 18, length: 250, width: 96, thickness: 4, lightening: 'hex', bumpers: true, compact: false },
+    body: { frame: 'plate', wheelbase: 200, track: 160, trackRear: 0, clearance: 18, length: 250, width: 96, thickness: 4, lightening: 'hex', bumpers: true, bumperMount: 'rigid', bumperWaves: 2, bumperWaveT: 1.6, compact: false },
     place: { battery: { on: false, x: 0, y: 0 }, deck: { on: false, x: 0, y: 0 } },
     drive: { layout: 'rwd', axle: 'spool', transfer: 'direct', motorAt: 'center', motorTurn: 'front', module: 1, pinion: 10, spur: 48, ring: 30, ringPinion: 10, axleD: 5, bearing: '', bearingCustom: { ...DEFAULT_BEARING_CUSTOM }, motorsPerSide: 1, mountWall: 0, gearWidth: 0, bevelModule: 0, bevelFace: 0, knuckleJoint: 'single' },
     steering: { kind: 'servo', maxAngle: 30, ackermann: true, servoMount: 'bridge', linkage: 'rod', servoOrient: 'up', armLen: 0 },

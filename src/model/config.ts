@@ -39,6 +39,11 @@ export interface Config {
     thickness: number;
     lightening: 'none' | 'slots' | 'hex' | 'circles';
     bumpers: boolean;
+    /** the bumpers' links to the chassis: part of the bar, or swappable printed wave springs */
+    bumperMount: 'rigid' | 'spring';
+    /** such a spring: full waves and the thickness of its wall, mm */
+    bumperWaves: number;
+    bumperWaveT: number;
     /** super-compact: the electronics deck rides over the battery and the drive stage (buggy) */
     compact: boolean;
   };
@@ -310,6 +315,9 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   b.length = clamp(b.length, 60, 800);
   b.width = clamp(b.width, 30, 400);
   b.thickness = clamp(b.thickness, 2, 10);
+  if (b.bumperMount !== 'spring') b.bumperMount = 'rigid';
+  b.bumperWaves = Math.round(clamp(b.bumperWaves, 1, 3));
+  b.bumperWaveT = Math.round(clamp(b.bumperWaveT, 1.2, 3) * 10) / 10;
   b.compact = b.compact === true;
 
   const w = c.wheels;

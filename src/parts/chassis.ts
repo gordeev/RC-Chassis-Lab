@@ -2,6 +2,7 @@
 import type { S3 } from '../cad/csg';
 import { box, cyl, diff, extrude, move, poly, rect, rotate, union } from '../cad/csg';
 import { regularPolygon } from '../cad/profiles';
+import { bumperSocket } from './bumperspring';
 import { screwClear, slotZ } from './common';
 import { screwSpec } from '../model/catalog/hardware';
 
@@ -147,28 +148,35 @@ export interface BumperLugs {
   holeZ: number;
 }
 
+/** Back face of a bumper's bar, x at `y`: 0 at its ends. */
+export const bumperBack = (W: number, depth: number) => (y: number): number => depth * (1 - Math.pow((2 * y) / W, 2)) * 0.5;
+/** The bar's thickness along X. */
+export const BUMPER_SKIN = 6;
+
 /**
- * Bumper: curved bar along Y, base z=0, its back edge at x ≥ 0 (0 at the ends). Mounted by two flat
- * tabs that bolt under a plate (vertical holes), or by two upright lugs that slide into the frame
- * rail channels and bolt through the webs (holes along Y).
+ * Bumper: curved bar along Y (local X out of the vehicle), base z=0, its back edge at x ≥ 0 (0 at the
+ * ends). Mounted by flat tabs that bolt under a plate: at (x, ±y) for each of `holes` (x < 0), by
+ * default at (1 − depth, ±tabSpan/2); or by two upright lugs that slide into the frame rail channels
+ * and bolt through the webs (holes along Y); or, on springs, by `sockets` at ±y — that bar is modelled
+ * as printed, on its top face.
  */
-/**
- * Bumper bar (local X out of the vehicle from its back face at x = 0) with screw tabs under the
- * plate end: at (x, ±y) for each of `holes` (x < 0), by default at (1 − depth, ±tabSpan/2).
- */
-export function bumper(o: { W: number; depth: number; h: number; tabSpan: number; m: number; tol: number; lugs?: BumperLugs; holes?: [number, number][] }): S3 {
-  const back = (y: number) => o.depth * (1 - Math.pow((2 * y) / o.W, 2)) * 0.5;
+export function bumper(o: { W: number; depth: number; h: number; tabSpan: number; m: number; tol: number; lugs?: BumperLugs; holes?: [number, number][]; sockets?: number }): S3 {
+  const back = bumperBack(o.W, o.depth);
   const pts: [number, number][] = [];
   const n = 12;
   for (let i = 0; i <= n; i++) {
     const y = -o.W / 2 + (o.W * i) / n;
-    pts.push([back(y) + 6, y]);
+    pts.push([back(y) + BUMPER_SKIN, y]);
   }
   for (let i = n; i >= 0; i--) {
     const y = -o.W / 2 + (o.W * i) / n;
     pts.push([back(y), y]);
   }
   const bar = extrude(poly(pts), o.h);
+  if (o.sockets !== undefined) {
+    const so = [-1, 1].map((k) => bumperSocket({ y: k * o.sockets!, back, skin: BUMPER_SKIN, m: o.m, tol: o.tol }));
+    return diff(union(bar, ...so.map((q) => q.add)), ...so.map((q) => q.cut));
+  }
   if (o.lugs) {
     const g = o.lugs;
     const lugs: S3[] = [];

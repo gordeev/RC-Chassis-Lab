@@ -18,7 +18,8 @@ import { ARM_DRAG } from './drag';
 import { POST_LOW, centreRange, placeByHand, type Area, type Solid } from './place';
 import { boxesOf } from '../cad/bounds';
 import { linkageFrontX, solveSteer, sweepSteer, type SteerKin } from './linkage';
-import { bumper, chassisPlate, crossMember, frameRail, type BumperLugs, type Keepout, type MountHole } from '../parts/chassis';
+import { BUMPER_H, SOCKET_SCREW, SOCKET_WALL, SPRING_W, SPRING_WALL, blockLen, bumperSocket, bumperSpring, waveCalc, waveLen, waveTravel, type SpringFoot, type Wave } from '../parts/bumperspring';
+import { BUMPER_SKIN, bumper, bumperBack, chassisPlate, crossMember, frameRail, type BumperLugs, type Keepout, type MountHole } from '../parts/chassis';
 import { KEY, buttSplit, cutPlan, dovetailSpan, dovetailSplit, maxPieceLen, railSplice, spliceScrews } from '../parts/split';
 import {
   batteryHolder, batteryMock, boardMock, boardScrewM, boardStand, collarMock, collarSize, deckPost, electronicsDeck, hornMock, hornSweepHalfW, linearCradle, linearMid, linearMock, linearSliderMock, linearTravel, motorMock, motorMount, motorOutput, nutMock, packBoards, packLayout, shiftSlots, screwMock, servoCradleSide, servoMock, servoBridge, servoMount, axleServoSeat, earHoles,
@@ -1550,8 +1551,8 @@ function buildBuggy(ctx: Ctx): void {
   // ---- bumpers (under the plate nose/tail) + plate; the front one stays inside the steered tyres' sweep
   if (c.body.bumpers) {
     const xb = c.body.length / 2 + 6;
-    const halfW = steerSweepInnerY(xb - 1, xb + 16, frontX, kp, wi - kp + g.w / 2, R, g.w, c.steering.maxAngle + 2) - 3;
-    addBumpers(ctx, c.body.length / 2, -c.body.length / 2, clear, plateW, true, s, undefined, halfW, { f: clear + 8 > nose.z ? Math.max(0, nose.x + 1 - xb) : 0 });
+    const room = (x0: number, x1: number) => steerSweepInnerY(x0, x1, frontX, kp, wi - kp + g.w / 2, R, g.w, c.steering.maxAngle + 2) - 3;
+    addBumpers(ctx, c.body.length / 2, -c.body.length / 2, clear, plateW, true, s, undefined, room, clear + 8 > nose.z ? { f: nose.x + 1 - xb } : {});
   }
   const plate = diff(
     chassisPlate({ L: c.body.length, W: plateW, t, r: 8, pattern: c.body.lightening, holes: s.holes.map((h) => ({ ...h })), keepouts: s.keepouts, tol, noseTaper: plateW * 0.16, wings: rearWings }),
@@ -1731,39 +1732,122 @@ function addWishbones(ctx: Ctx, s: Surface, o: { x: number; z: number; zTop: num
  * plate whose bottom is at zBase (holes go into `s`). With `lugs` (ladder frame)
  * two upright lugs slide into the rail channel ends and bolt through the webs;
  * the bumper base is at zBase and its back edge at xf / xr.
+ * `frontRoom`: the half-width the steered tyres leave ahead between two X. `reach`: how far something low
+ * under the nose / behind the tail stands past the bar's back edge (negative: short of it).
+ * On springs (body.bumperMount) the same tabs or lugs belong to wave springs, the bar plugs onto their ends.
  */
-function addBumpers(ctx: Ctx, xf: number, xr: number, zBase: number, W: number, under: boolean, s?: Surface, lugs?: BumperLugs, frontMaxHalfW = Infinity, reach: { f?: number; r?: number } = {}): void {
+function addBumpers(ctx: Ctx, xf: number, xr: number, zBase: number, W: number, under: boolean, s?: Surface, lugs?: BumperLugs, frontRoom: (x0: number, x1: number) => number = () => Infinity, reach: { f?: number; r?: number } = {}): void {
   const c = ctx.cfg;
   const depth = 18;
+  const m = c.print.screw;
   const off = lugs ? 0 : 6;
-  const offF = off + (reach.f ?? 0);
-  const offR = off + (reach.r ?? 0);
+  const raw = [reach.f ?? -Infinity, reach.r ?? -Infinity];
+  const offF = off + Math.max(0, raw[0]);
+  const offR = off + Math.max(0, raw[1]);
   const bw = Math.min(W * 0.9, 140);
-  // a front bumper narrowed to stay clear of the steered tyres becomes its own part
-  const bwF = Math.max(Math.min(bw, 2 * frontMaxHalfW), Math.min(bw, 40));
-  // under a plate: where each bumper's tabs bolt on (bumper-local x, |y|), clear of what stands on the plate
-  const holesF = under && s ? bumperHoles(ctx, s, xf, 1, bwF, depth, offF) : null;
-  const holesR = under && s ? bumperHoles(ctx, s, xr, -1, bw, depth, offR) : null;
-  const make = (bw: number, id: string, name: string, holes: [number, number][] | null) => {
-    const tabSpan = Math.min(bw * 0.5, W - 20);
-    const node = bumper({ W: bw, depth, h: 10, tabSpan, m: c.print.screw, tol: c.print.tol, ...(lugs ? { lugs } : {}), ...(holes ? { holes } : {}) });
-    return printPart(ctx, id, name, 'chassis', node, { finish: 'accent', note: lugs ? 'PETG/TPU; ушами в концы лонжеронов, винты снаружи через стенку' : 'PETG/TPU' });
-  };
-  const rear = make(bw, 'bumper', 'Бампер', holesR);
-  const sameHoles = JSON.stringify(holesF) === JSON.stringify(holesR);
-  const front = bwF < bw - 0.5
-    ? make(Math.round(bwF), 'bumper-front', 'Бампер передний (уже: колёса поворачиваются)', holesF)
-    : sameHoles ? rear : make(bw, 'bumper-front', 'Бампер передний', holesF);
   const z = under ? zBase - 3 : zBase;
-  ctx.place(front, T().move(xf + offF, 0, z), [1, 0, 0]);
-  ctx.place(rear, T().rot(0, 0, 180).move(xr - offR, 0, z), [-1, 0, 0]);
+  // a front bumper narrowed to stay clear of the steered tyres becomes its own part
+  const narrow = (half: number) => Math.max(Math.min(bw, 2 * half), Math.min(bw, 40));
+  const wave: Wave = { n: c.body.bumperWaves, t: c.body.bumperWaveT, a: 9 };
+  let sprung = c.body.bumperMount === 'spring';
+  if (sprung) {
+    const reachOut = SPRING_WALL + waveLen(wave) + blockLen(m);
+    /** Where a spring starts: 1 mm past the plate's end (a rail's), or past what stands out there. */
+    const start = (k: 0 | 1) => (lugs ? 0 : Math.max(1 - off, Math.min(0, raw[k])));
+    const sf = start(0);
+    // the bar as it stands and pushed in; beside the springs the tyres turn too
+    const barX = xf + offF + sf + reachOut - depth / 2 - BUMPER_SKIN;
+    const beside = frontRoom(xf + offF + sf, barX + 1);
+    const bwF = narrow(frontRoom(barX - waveTravel(wave), barX + depth / 2 + BUMPER_SKIN + 1));
+    const swing = Math.min(wave.a, (Math.min(beside, bwF / 2) - 0.5 - wave.t) / 2);
+    if (swing < 5) {
+      ctx.warn('warn', 'Пружинам переднего бампера нет места между колёсами: бамперы закреплены жёстко', 'body.bumperMount', 'steering.maxAngle', 'body.track');
+      sprung = false;
+    } else {
+      wave.a = Math.floor(swing * 10) / 10;
+      const outer = wave.a + wave.t / 2;
+      const cheek = SPRING_W / 2 + SOCKET_WALL + 1;
+      const made = new Map<string, string>();
+      const part = (id: string, name: string, key: unknown, node: () => S3, note: string) => {
+        const k = JSON.stringify(key);
+        const old = made.get(k);
+        if (old) return old;
+        const got = printPart(ctx, id, name, 'chassis', node(), { finish: 'accent', note });
+        made.set(k, got);
+        return got;
+      };
+      let springs = 0;
+      // the rear first: a front one of the same shape is the same part
+      for (const end of [1, 0] as const) {
+        const f = end === 0;
+        const xe = f ? xf : xr;
+        const sx = f ? 1 : -1;
+        const o = f ? offF : offR;
+        const w = lugs ? Math.max(bw, 2 * (lugs.y + cheek)) : f ? bwF : bw;
+        const holes = lugs || !s ? null : bumperHoles(ctx, s, xe, sx, w, depth, o);
+        const at0 = lugs ? lugs.y : Math.abs(holes?.[0]?.[1] ?? Math.min(w * 0.5, W - 20) / 2);
+        // the waves stand in line with the screws, unless they would meet in the middle or stand out past the bar
+        const y = lugs ? at0 : Math.max(outer + 0.4, Math.min(at0, w / 2 - cheek, (f ? beside : Infinity) - outer));
+        const x0 = start(end);
+        const plug = bumperSocket({ y, back: bumperBack(w, depth), skin: BUMPER_SKIN, m, tol: c.print.tol });
+        const tail = f ? '-front' : '';
+        const which = f ? ' передний' : '';
+        const barId = part(`bumper${tail}`, f && w < bw - 0.5 ? 'Бампер передний (уже: колёса поворачиваются)' : `Бампер${which}`, ['bar', w, y],
+          () => bumper({ W: w, depth, h: BUMPER_H, tabSpan: 0, m, tol: c.print.tol, sockets: y }), 'Печать верхом на стол, гнёздами вверх; держится на пружинах двумя винтами сверху');
+        const tf = (x: number, yy: number, zz: number, flip = false) => (flip ? T().rot(180, 0, 0) : T()).move(x, yy, zz).then(f ? T() : T().rot(0, 0, 180)).move(xe + sx * o, 0, 0);
+        ctx.place(barId, tf(x0 + reachOut - plug.front, 0, z + BUMPER_H, true), [sx, 0, 0]);
+        if (holes && !holes.length) continue; // nothing to bolt to (said above)
+        const note = `Сменная: винт в бампере и ${lugs ? 'винты лонжерона' : 'винт под плитой'}. Печать плашмя, стенки сплошные; лучше PETG`;
+        const single = !!lugs || (holes!.length === 1 && Math.abs(y - at0) < 0.01);
+        const foot = (ys: number[]): SpringFoot => (lugs ? { lug: lugs } : { tabs: holes!.flatMap(([hx, hy]) => (single ? [[hx - x0, 0]] : hy ? ys.map((q) => [hx - x0, Math.sign(q) * hy]) : [[hx - x0, 0]]) as [number, number][]) });
+        const at = single ? [0] : [-y, y];
+        const spId = part(`bumper-spring${tail}`, single ? `Пружина бампера${f ? ' переднего' : ''}` : `Пружина бампера${f ? ' переднего' : ''}, двойная`, ['spring', at, foot(at), wave],
+          () => bumperSpring({ wave, at, foot: foot(at), m, tol: c.print.tol }), note);
+        for (const yy of single ? [-y, y] : [0]) ctx.place(spId, tf(x0, yy, z), [sx * 0.5, 0, 0]);
+        const xs = x0 + reachOut - blockLen(m) / 2;
+        for (const yy of [-y, y]) ctx.fix([xe + sx * (o + xs), yy, z], [xe + sx * (o + xs), yy, z + BUMPER_H], m, 'бампер к пружине');
+        springs += 2;
+      }
+      if (springs) {
+        ctx.screw(m, SOCKET_SCREW, springs, 'бамперы к пружинам: сверху, в гайку внутри пружины');
+        ctx.nut(m, springs, false);
+        const q = waveCalc(wave, c.print.material);
+        const nm = (v: number, d = 1) => v.toFixed(d).replace('.', ',');
+        ctx.warn('info', `Пружины бампера: волна ${nm(wave.t)} мм, жёсткость ≈${nm(2 * q.k)} Н/мм на бампер (две пружины), ход ≈${nm(q.travel)} мм, дальше витки смыкаются и удар идёт в раму`);
+        if (q.strain > q.limit * 1.05) {
+          // the strain at full travel does not depend on the number of waves: only on the wall and the plastic
+          const petg = waveCalc(wave, 'PETG');
+          const fix = [c.print.material !== 'PETG' && petg.strain <= petg.limit * 1.05 ? 'печатайте пружины из PETG' : '', wave.t > 1.2 ? 'сделайте волну тоньше' : ''].filter(Boolean).join(' или ');
+          ctx.warn('warn', `Пружины бампера из ${c.print.material} могут треснуть при полном сжатии: стенка растягивается на ≈${nm(100 * q.strain)} %, пластик держит ≈${nm(100 * q.limit, 0)} % — ${fix}`, 'body.bumperWaveT', 'print.material');
+        }
+      }
+    }
+  }
+  if (!sprung) {
+    const bwF = narrow(frontRoom(xf + off - 1, xf + off + 16));
+    // under a plate: where each bumper's tabs bolt on (bumper-local x, |y|), clear of what stands on the plate
+    const holesF = under && s ? bumperHoles(ctx, s, xf, 1, bwF, depth, offF) : null;
+    const holesR = under && s ? bumperHoles(ctx, s, xr, -1, bw, depth, offR) : null;
+    const make = (bw: number, id: string, name: string, holes: [number, number][] | null) => {
+      const tabSpan = Math.min(bw * 0.5, W - 20);
+      const node = bumper({ W: bw, depth, h: BUMPER_H, tabSpan, m, tol: c.print.tol, ...(lugs ? { lugs } : {}), ...(holes ? { holes } : {}) });
+      return printPart(ctx, id, name, 'chassis', node, { finish: 'accent', note: lugs ? 'PETG/TPU; ушами в концы лонжеронов, винты снаружи через стенку' : 'PETG/TPU' });
+    };
+    const rear = make(bw, 'bumper', 'Бампер', holesR);
+    const sameHoles = JSON.stringify(holesF) === JSON.stringify(holesR);
+    const front = bwF < bw - 0.5
+      ? make(Math.round(bwF), 'bumper-front', 'Бампер передний (уже: колёса поворачиваются)', holesF)
+      : sameHoles ? rear : make(bw, 'bumper-front', 'Бампер передний', holesF);
+    ctx.place(front, T().move(xf + offF, 0, z), [1, 0, 0]);
+    ctx.place(rear, T().rot(0, 0, 180).move(xr - offR, 0, z), [-1, 0, 0]);
+  }
   if (lugs) {
     const n = 2 * 2 * lugs.holesX.length;
-    ctx.screw(c.print.screw, Math.ceil(3 + lugs.t + 2.4 + 1), n, 'бамперы к лонжеронам');
-    ctx.nut(c.print.screw, n);
+    ctx.screw(m, Math.ceil(3 + lugs.t + 2.4 + 1), n, 'бамперы к лонжеронам');
+    ctx.nut(m, n);
   } else if (!(under && s)) {
-    ctx.screw(c.print.screw, c.body.thickness + 6, 4);
-    ctx.nut(c.print.screw, 4);
+    ctx.screw(m, c.body.thickness + 6, 4);
+    ctx.nut(m, 4);
   }
 }
 
@@ -3015,7 +3099,7 @@ function buildTank(ctx: Ctx): boolean {
   const fits = addPayload(ctx, s, Number.isFinite(payloadX0) ? payloadX0 : rearX + 40, hullL / 2 - 4, zTop, tens ? Math.min(W - 8, W - 2 * (tcd + 2)) : W - 8, 'end', undefined, false, { x0: -hullL / 2 + 6, rim: HULL_LIP_RIM });
   // bumpers under the hull's nose and tail, between the tracks (the hull is narrower than the side plates);
   // the rear one behind motors that stand out past the hull (TT cans), on longer tabs
-  if (c.body.bumpers) addBumpers(ctx, hullL / 2, -hullL / 2, clear, W, true, s, undefined, Infinity, { r: Math.max(0, -hullL / 2 - 6 - (driveX0 - 2)) });
+  if (c.body.bumpers) addBumpers(ctx, hullL / 2, -hullL / 2, clear, W, true, s, undefined, undefined, { r: -hullL / 2 - 6 - (driveX0 - 2) });
   // side plates to the hull (below): the screw's line and the lips' top
   const lsp = screwSpec(c.print.screw);
   const lipT = 1.6 + lsp.nutH + 0.4 + 1.6; // outer wall, nut slot, inner wall
@@ -3846,7 +3930,7 @@ export function buildAssembly(cfg: Config): Assembly {
   ctx.stats.topSpeedKmh = Math.round(((0.8 * wheelRpm) * 2 * Math.PI * R * 60) / 1e6 * 10) / 10;
   if (cfg.steering.kind !== 'skid') ctx.stats.turnRadius = Math.round(cfg.body.wheelbase / Math.tan((cfg.steering.maxAngle * Math.PI) / 180) + cfg.body.track / 2);
   const W = cfg.type === 'tank' ? cfg.body.track + cfg.tracks.width : screw ? cfg.body.track + cfg.augers.d + 2 * cfg.augers.bladeH : Math.max(trackOf(cfg, false) + cfg.wheels.w, trackOf(cfg, true) + rearW.w);
-  const L = screw ? cfg.body.length : Math.max(cfg.body.length + (cfg.body.bumpers ? 30 : 0), cfg.body.wheelbase + (cfg.type === 'tank' ? 2 * R : (cfg.wheels.d + rearW.d) / 2));
+  const L = screw ? cfg.body.length : Math.max(cfg.body.length + (cfg.body.bumpers ? 30 : 0) + (cfg.body.bumpers && cfg.body.bumperMount === 'spring' ? 2 * (waveLen({ n: cfg.body.bumperWaves, t: cfg.body.bumperWaveT }) + 8) : 0), cfg.body.wheelbase + (cfg.type === 'tank' ? 2 * R : (cfg.wheels.d + rearW.d) / 2));
   // height needs the meshes: the worker replaces this with the measured box
   ctx.stats.overall = [Math.round(L), Math.round(W), 0];
   ctx.buy('material', `Филамент ${cfg.print.material}`, 'см. объём деталей', 1, 'катушка');
