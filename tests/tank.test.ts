@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { buildAssembly } from '../src/assembly/build';
 import { BOARDS, cloneSpec, getBattery, getMotor } from '../src/model/catalog';
 import { normalizeConfig, type Config } from '../src/model/config';
 import { presetConfig } from '../src/model/presets';
+import { SECTIONS } from '../src/model/schema';
 import { describe as report, runChecks } from './helpers/checkRun';
 
 /** The user's small tank: N20 gearmotors, 11T sprocket, base 103, 1S battery, ESP32-C3 + TB6612. */
@@ -174,4 +176,75 @@ describe('tank bumpers (user: «the bumpers toggle does nothing on the tank»)',
       expect(xMin(r, 'bumper')).toBeLessThan(xMin(r, 'motor'));
     }, 60000);
   }
+});
+
+// User: «кажется что моторы то можно было бы и развернуть чтоб не торчали»
+describe('TT gearmotors on a tank: inside the hull or behind it', () => {
+  const turned = (turn: 'front' | 'back', patch: object = {}) => normalizeConfig({ drive: { motorTurn: turn }, ...patch }, presetConfig('tank'));
+  const errors = (r: Awaited<ReturnType<typeof runChecks>>) => [...r.asm.warnings, ...r.res.warnings].filter((w) => w.level === 'error');
+
+  it('inside by default: nothing stands out past the side plates', async () => {
+    expect(presetConfig('tank').motor.kind).toBe('tt');
+    const r = await runChecks(presetConfig('tank'));
+    const motor = worldBox(r, 'motor');
+    const plate = worldBox(r, 'side-plate');
+    expect(motor.lo[0]).toBeGreaterThan(plate.lo[0]);
+    expect(motor.hi[0]).toBeLessThan(worldBox(r, 'electronics-deck').lo[0]);
+    // the cradle lies on the hull and both its screws are on it
+    const holes = worldBox(r, 'hull-plate');
+    expect(worldBox(r, 'tt-cradle').lo[0]).toBeGreaterThan(holes.lo[0] - 2);
+  }, 60000);
+
+  it('behind when asked', async () => {
+    const r = await runChecks(turned('back'));
+    expect(worldBox(r, 'motor').lo[0]).toBeLessThan(worldBox(r, 'side-plate').lo[0] - 20);
+    expect(r.res.clashes, report(r.asm, r.res)).toEqual([]);
+    expect(errors(r)).toEqual([]);
+  }, 60000);
+
+  for (const [name, patch] of [
+    ['belt', { tracks: { kind: 'belt' } }],
+    ['tensioner and bumpers', { tracks: { tensioner: true }, body: { bumpers: true } }],
+    ['short hull', { body: { length: 187 } }],
+    ['hull far too short', { body: { length: 150 } }],
+    ['narrow', { body: { track: 130, width: 90 } }],
+  ] as const) it(`inside, ${name}: zero clashes, no errors`, async () => {
+    const r = await runChecks(turned('front', patch));
+    const notes = report(r.asm, r.res);
+    expect(r.res.clashes, notes).toEqual([]);
+    expect(errors(r), notes).toEqual([]);
+    expect(r.asm.warnings.some((w) => w.msg.includes('свисают с днища')), notes).toBe(name === 'hull far too short');
+  }, 60000);
+
+  for (const kind of ['links', 'belt'] as const) it(`small tank on ${kind} with a tensioner: the lips stand beside the motors`, async () => {
+    const small = smallTank('tt', { body: { wheelbase: 103, track: 110, clearance: 12, length: 210, width: 96 } });
+    const r = await runChecks(normalizeConfig({ tracks: { kind, tensioner: true } }, small));
+    const notes = report(r.asm, r.res);
+    expect(r.res.clashes, notes).toEqual([]);
+    expect(r.asm.warnings.some((w) => w.msg.includes('ушек крепления')), notes).toBe(false);
+  }, 60000);
+
+  it('the choice shows for such motors only; a buggy’s "up" is not one of a tank’s', () => {
+    const field = SECTIONS.flatMap((s) => s.fields).find((f) => 'path' in f && f.path === 'drive.motorTurn' && f.kind === 'segmented' && f.options.length === 2)!;
+    expect(field.show!(presetConfig('tank'))).toBe(true);
+    expect(field.show!(smallTank('n20'))).toBe(false);
+    expect(field.show!(presetConfig('skid'))).toBe(false);
+    expect(normalizeConfig({ drive: { motorTurn: 'up' } }, presetConfig('tank')).drive.motorTurn).toBe('front');
+  });
+
+  it('no room for the boards ahead of the motors: they stay behind the hull, with a note at the setting', async () => {
+    const cfg = smallTank('tt', { body: { wheelbase: 103, track: 110, clearance: 12, length: 210, width: 96 } });
+    cfg.boards = ['esp32-devkit', 'l298n'].map((id) => structuredClone(BOARDS.find((b) => b.id === id)!));
+    const r = await runChecks(cfg);
+    const notes = report(r.asm, r.res);
+    expect(r.res.clashes, notes).toEqual([]);
+    expect(errors(r), notes).toEqual([]);
+    expect(worldBox(r, 'motor').lo[0]).toBeLessThan(worldBox(r, 'side-plate').lo[0]);
+    const w = r.asm.warnings.find((x) => x.msg.startsWith('Внутрь моторы не помещаются'));
+    expect(w?.paths, notes).toContain('drive.motorTurn');
+    // asked for: no note
+    const back = buildAssembly(normalizeConfig({ drive: { motorTurn: 'back' } }, cfg));
+    expect(back.warnings.some((x) => x.msg.startsWith('Внутрь моторы'))).toBe(false);
+    expect(back.instances).toEqual(r.asm.instances);
+  }, 60000);
 });

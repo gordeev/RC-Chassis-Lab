@@ -6,7 +6,7 @@
 import { BATTERIES, BOARDS, LINEARS, MOTORS, SERVOS, SPRINGS } from './catalog';
 import { VARIANTS } from './presets';
 import { BEARINGS, bearingBore, bearingForShaft, bearingLabel, wheelBearingFor } from './catalog/hardware';
-import { AUGER_BEAM_T, AUGER_GAP, axleBearing, axleMotors, hasWheels, sideShaftMotor, wishboned, type Config } from './config';
+import { AUGER_BEAM_T, AUGER_GAP, axleBearing, axleMotors, hasWheels, sideShaftMotor, tankSideShaft, wishboned, type Config } from './config';
 
 type Show = (c: Config) => boolean;
 
@@ -305,6 +305,7 @@ export const SECTIONS: Section[] = [
     fields: [
       { kind: 'catalog', path: 'motor', label: 'Модель', items: MOTORS, describe: (c) => `Ø${c.motor.d}${c.motor.flat ? ` / срез ${c.motor.flat}` : ''} × ${c.motor.len} мм, вал ${c.motor.shaftD} мм${c.motor.holeSpacing ? `, крепёж M${c.motor.screw} шаг ${c.motor.holeSpacing}` : ''}` },
       { kind: 'segmented', path: 'drive.motorTurn', label: 'Куда смотрит мотор', options: [{ value: 'front', label: 'Вперёд' }, { value: 'up', label: 'Вверх' }, { value: 'back', label: 'Назад' }], hint: 'Вал у TT сбоку, корпус поворачивается вокруг него. Вперёд — лежит на плите перед осью; вверх — стоит, занимает меньше длины; назад — лежит за задней осью, нужен хвост плиты', show: sideShaftMotor },
+      { kind: 'segmented', path: 'drive.motorTurn', label: 'Куда смотрят моторы', options: [{ value: 'front', label: 'Внутрь' }, { value: 'back', label: 'Назад' }], hint: 'Вал у TT сбоку, корпус поворачивается вокруг него. Внутрь — моторы лежат в корпусе, сзади ничего не торчит (в коротком корпусе, где им нет места, остаются сзади); назад — висят за кормой, зато внутри просторнее', show: tankSideShaft },
     ],
     advanced: [
       { kind: 'number', path: 'motor.d', label: 'Диаметр', unit: 'мм', min: 6, max: 60, step: 0.1 },

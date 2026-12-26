@@ -57,7 +57,8 @@ export interface Config {
     motorAt: 'center' | 'axle';
     /**
      * buggy with a gearmotor whose shaft leaves its side (TT): where its body points from the pinion —
-     * ahead over the plate, standing up, or behind the rear axle
+     * ahead over the plate, standing up, or behind the rear axle. On a tank the two bodies lie ahead of the
+     * sprockets' axis inside the hull, or stand out behind it
      */
     motorTurn: 'front' | 'up' | 'back';
     /** spur stage: module, pinion and spur teeth */
@@ -334,6 +335,7 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   if (d.knuckleJoint !== 'double') d.knuckleJoint = 'single';
   if (d.motorAt !== 'axle') d.motorAt = 'center';
   if (d.motorTurn !== 'up' && d.motorTurn !== 'back') d.motorTurn = 'front';
+  if (c.type === 'tank' && d.motorTurn === 'up') d.motorTurn = 'front';
   // only brushless motors are rated in kv: one left over from the motor chosen before (it is an optional field,
   // so the merge keeps it) made a gearmotor spin at its speed
   if (c.motor.kind !== 'brushless') delete c.motor.kv;
@@ -460,6 +462,8 @@ export const wishboned = (c: Config): boolean => c.type === 'buggy' && c.suspens
 
 /** A buggy driven by a gearmotor with its shaft out of the side (TT): it can point its body three ways. */
 export const sideShaftMotor = (c: Config): boolean => c.type === 'buggy' && c.motor.kind === 'tt' && !!c.motor.gearbox;
+/** The same gearmotors straight on a tank's sprockets: their bodies lie inside the hull or behind it. */
+export const tankSideShaft = (c: Config): boolean => c.type === 'tank' && c.motor.kind === 'tt' && !!c.motor.gearbox;
 
 /** A gearmotor on each axle instead of a centre transmission with driveshafts (crawler only). */
 export const axleMotors = (c: Config): boolean => c.type === 'crawler' && c.drive.motorAt === 'axle';

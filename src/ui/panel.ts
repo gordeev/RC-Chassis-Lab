@@ -112,7 +112,8 @@ export class ParamPanel {
 
   /** Human label of a config path, for links in the checks list. */
   labelOf(path: string): string | undefined {
-    const b = this.bound.find((x) => 'path' in x.field && x.field.path === path && 'label' in x.field);
+    const named = this.bound.filter((x) => 'path' in x.field && x.field.path === path && 'label' in x.field);
+    const b = named.find((x) => !x.row.hidden) ?? named[0];
     if (!b || !('label' in b.field)) return undefined;
     const sec = this.sections.find((s) => s.el.contains(b.row))?.s.title;
     return sec && sec !== b.field.label ? `${sec}: ${b.field.label}` : b.field.label;

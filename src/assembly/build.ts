@@ -9,7 +9,7 @@ import { gearCenterDistance, gearOuterR, gearRootR } from '../cad/profiles';
 import { Tf, apply, mul, type Mat4 } from '../cad/transform';
 import { getMotor } from '../model/catalog';
 import { bearingLabel, screwSpec } from '../model/catalog/hardware';
-import { AUGER_BEAM_T, AUGER_GAP, axleBearing, axleMotors, gearSizes, sideShaftMotor, trackOf, wheelsOf, wishboned, type Config } from '../model/config';
+import { AUGER_BEAM_T, AUGER_GAP, axleBearing, axleMotors, gearSizes, sideShaftMotor, tankSideShaft, trackOf, wheelsOf, wishboned, type Config } from '../model/config';
 import { Ctx, LOCK_NUT_EXTRA, stockScrew } from './ctx';
 import { rotationAbout, steerPose } from './check';
 import type { SpringSpec } from '../model/catalog/types';
@@ -232,7 +232,8 @@ function solidsOf(ctx: Ctx): Solid[] {
   });
 }
 
-function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, maxW: number, anchor: 'centre' | 'end' = 'centre', over?: { x0: number; x1: number; top: number }, walls = false, byHand: HandSite = {}): void {
+/** Battery and electronics. False: one of them found no room and is not built (an error says so). */
+function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, maxW: number, anchor: 'centre' | 'end' = 'centre', over?: { x0: number; x1: number; top: number }, walls = false, byHand: HandSite = {}): boolean {
   const c = ctx.cfg;
   const b = c.battery;
   const bh = batteryHolder(b, { tol: c.print.tol, screw: c.print.screw });
@@ -345,7 +346,7 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
     // one error that names the settings, instead of a holder and a deck pushed into the neighbours
     ctx.warn('error', b.rot === 90 || b.up ? `${noRoom} (или верните его положение: он повёрнут)` : noRoom, ...(ly > maxW + 0.5 ? ['body.width', 'body.track'] : ['body.wheelbase', 'body.length']), ...batteryPaths);
     ctx.buy('electronics', 'Аккумулятор', b.name, 1);
-    return;
+    return false;
   }
   const towers = hand ? null : comp;
   const holderNode = towers ? batteryHolder(b, { tol: c.print.tol, screw: c.print.screw, towers: towers.towersH }).node : bh.node;
@@ -364,12 +365,12 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
   if (b.kind === 'cyl') ctx.buy('electronics', 'Контакты/пружины для ячеек', b.name, 2 * b.parallel);
   ctx.buy('material', 'Ремешок-липучка', '10×200 мм', 1);
 
-  if (c.boards.length === 0) return;
+  if (c.boards.length === 0) return true;
   // a stacked deck longer than the free span would stand its posts on the neighbours (motor mounts, cradles)
   if (!hand && !towers && !sideBySide && pL > span + 8) {
     ctx.warn('error', `Площадка электроники (${Math.round(pL)} мм с платами ${c.boards.map((x) => x.name).join(', ')}) длиннее свободного места над аккумулятором (${Math.round(span)} мм) — увеличьте базу/длину, уберите или замените плату`, 'body.wheelbase', 'body.length', 'boards');
     for (const bd of c.boards) ctx.buy('electronics', bd.name, `${bd.l}×${bd.w}×${bd.h} мм`, 1);
-    return;
+    return false;
   }
   // the holder's corner columns (vehicle frame, the holder may lie across) under the deck holes
   const towersV: [number, number][] = towers ? [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => [bx + sx * (lx / 2 + 1), sy * (ly / 2 + 1)]) : [];
@@ -436,6 +437,7 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
     else ctx.screw(boardScrewM(bd.holeD), 6, bd.holes.length, slot.stand ? 'плата к стойке' : 'плата к стойкам площадки');
   }
   ctx.block('deck', onIt, spot ? [spot.x, spot.y] : [dx, 0], centreRange(area, base.l, base.w), dk0.on);
+  return true;
 }
 
 /** Steel axle (or printed) along Y centred at (x, 0, z). */
@@ -712,7 +714,8 @@ function footKeepout(tf: Tf, f: [number, number, number, number]): Keepout {
   return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, w: Math.abs(b[0] - a[0]), h: Math.abs(b[1] - a[1]) };
 }
 
-function addTTCradle(ctx: Ctx, s: Surface, mtf: Tf, zTop: number, plateX?: [number, number]): { x0: number; x1: number; yIn: number } {
+/** `slim`: a can pointing forward keeps only its own width free, so that something may stand right beside it. */
+function addTTCradle(ctx: Ctx, s: Surface, mtf: Tf, zTop: number, plateX?: [number, number], slim = false): { x0: number; x1: number; yIn: number } {
   const c = ctx.cfg;
   const m = c.motor;
   const gb = m.gearbox!;
@@ -753,7 +756,7 @@ function addTTCradle(ctx: Ctx, s: Surface, mtf: Tf, zTop: number, plateX?: [numb
   const canCut = Math.max(-1, cz0 - zTop - 0.3); // the can's pocket floor
   const cskTop = Math.min(3, canCut);
   const canY = (m.d + 2 * tol + 1) / 2 + headR + 0.5;
-  type Screw = { x: number; y: number; csk: boolean };
+  type Screw = { x: number; y: number; csk: boolean; top?: number }; // top: the countersink's face, the flange by default
   const gbX = L + 10 + headR + 0.5;
   const gb1: Screw = { x: gbX, y: 0, csk: false };
   const options: Screw[][] = [
@@ -761,7 +764,14 @@ function addTTCradle(ctx: Ctx, s: Surface, mtf: Tf, zTop: number, plateX?: [numb
     [gb1, ...[-canY, canY].map((y) => ({ x: -headR - 0.5, y, csk: false }))],
     [-1, 1].map((sy) => ({ x: gbX, y: sy * (halfB - 4.5), csk: false })),
   ];
-  const screws = options.find((o) => o.every((h) => onPlate(h.x))) ?? options[options.length - 1].filter((h) => onPlate(h.x));
+  // the gearbox's end at the plate's edge or past it: that screw goes under the gearbox, countersunk in the
+  // cradle's floor, as far out as the plate reaches
+  if (cradleH >= sp.cskH + 0.6) {
+    let x = L + 5 - sp.cskD / 2 - 1.5;
+    while (x > sp.cskD / 2 + 6.5 && !onPlate(x)) x -= 0.5;
+    options.push(...options.slice(0, -1).map((o) => [{ x, y: 0, csk: true, top: cradleH }, ...o.slice(1)]));
+  }
+  const screws = options.find((o) => o.every((h) => onPlate(h.x))) ?? options.map((o) => o.filter((h) => onPlate(h.x))).reduce((a, o) => (o.length > a.length ? o : a));
   if (screws.length < 2) ctx.warn('warn', 'Ложемент мотор-редуктора не помещается на плите целиком: винтов меньше двух', 'body.length');
   const fl0 = Math.min(-0.01, ...screws.filter((h) => h.x < 0).map((h) => h.x - 5.5));
   const fl1 = screws.some((h) => h.x > L + 10) ? gbX + 5 : L + 10;
@@ -777,13 +787,13 @@ function addTTCradle(ctx: Ctx, s: Surface, mtf: Tf, zTop: number, plateX?: [numb
     // the motor can hangs off one end of the gearbox
     move(box(cx1 - cx0 + 1, m.d + 2 * tol + 1, 60, 'y'), canL0 - 0.5, 0, canCut),
     move(rotate(cyl(1.6, 40, { center: true }), 90, 0, 0), L * 0.55, 0, cradleH + 3),
-    ...screws.map((h) => move(h.csk ? countersink(c.print.screw, tol, cskTop) : cyl((sp.clearance + tol) / 2, 20, { center: true }), h.x, h.y, 0)),
+    ...screws.map((h) => move(h.csk ? countersink(c.print.screw, tol, h.top ?? cskTop) : cyl((sp.clearance + tol) / 2, 20, { center: true }), h.x, h.y, 0)),
   );
   const cid = printPart(ctx, 'tt-cradle', 'Ложемент мотор-редуктора', 'mounts', cradle, { note: 'Мотор фиксируется винтом M3 сквозь корпус редуктора' });
   ctx.place(cid, canPlus ? T().rot(0, 0, 180).move(ox + L + 10, cy, zTop) : T().move(ox, cy, zTop), [0, 0, 0.6]);
   for (const h of screws) {
     const [x, y] = toV(h.x, h.y);
-    s.holes.push({ x, y, m: c.print.screw, seat: h.csk ? cskTop : 3, csk: h.csk, note: 'ложемент мотор-редуктора' });
+    s.holes.push({ x, y, m: c.print.screw, seat: h.csk ? h.top ?? cskTop : 3, csk: h.csk, note: 'ложемент мотор-редуктора' });
   }
   // footprint: body, flange, wings
   const ys = [halfB, -halfB, ...screws.map((h) => h.y + Math.sign(h.y) * (headR + 2))];
@@ -792,7 +802,9 @@ function addTTCradle(ctx: Ctx, s: Surface, mtf: Tf, zTop: number, plateX?: [numb
   const [vy0, vy1] = [toV(0, ly0)[1], toV(0, ly1)[1]].sort((a, b) => a - b);
   const kx0 = Math.min(ax0 - 8, e0, e1);
   const kx1 = Math.max(ax1 + 8, e0, e1);
-  s.keepouts.push({ x: (kx0 + kx1) / 2, y: (vy0 + vy1) / 2, w: kx1 - kx0, h: vy1 - vy0 + 4 });
+  const foot = slim ? Math.max(gx1 + 5, e0, e1) : kx1;
+  s.keepouts.push({ x: (kx0 + foot) / 2, y: (vy0 + vy1) / 2, w: foot - kx0, h: vy1 - vy0 + 4 });
+  if (foot < kx1) s.keepouts.push({ x: (foot + kx1) / 2, y: cy, w: kx1 - foot, h: m.d });
   ctx.screw(3, Wc + 12, 1, 'фиксация TT');
   return { x0: Math.min(ax0, e0, e1), x1: Math.max(ax1, e0, e1), yIn: Math.min(Math.abs(vy0), Math.abs(vy1)) };
 }
@@ -2803,10 +2815,13 @@ function addBelt(ctx: Ctx, bs: BeltSpec, circles: Circle2[], o: { rearX: number;
   return { ids: splitBelt(node, cuts, bs, tr.pinD, c.print.tol).map((piece, j) => printPart(ctx, `track-belt-${j + 1}`, `Ремень гусеницы, часть ${j + 1} из ${k}`, 'drive', piece, { finish: 'tpu', material: 'TPU', note })), toothAt };
 }
 
+/** A tank's gearboxes may stand out past the hull's end by this much: the rest rests on it. */
+const TT_HANG = 8;
 /** The side plates' lips on the hull reach this far past the edge the payload keeps. */
 const HULL_LIP_RIM = 3.5;
 
-function buildTank(ctx: Ctx): void {
+/** False: the battery or the electronics found no room (see `addPayload`). */
+function buildTank(ctx: Ctx): boolean {
   const c = ctx.cfg;
   const tol = c.print.tol;
   const tr = c.tracks;
@@ -2948,12 +2963,15 @@ function buildTank(ctx: Ctx): void {
     if (tt) {
       const out = motorOutput(m);
       const yOut = sy * ttY;
-      const base = sy > 0 ? T().rot(0, 90, 0).rot(90, 0, 0) : T().rot(0, 90, 0).rot(-90, 0, 0);
+      const outward = sy > 0 ? T().rot(0, 90, 0).rot(90, 0, 0) : T().rot(0, 90, 0).rot(-90, 0, 0);
+      // the can ahead of the sprocket's axis, inside the hull, or behind it, past the hull's end
+      const inside = c.drive.motorTurn !== 'back';
+      const base = inside ? outward.then(T().rot(0, 0, 180)) : outward;
       const local = base.point(out.p);
       const mtf = base.move(rearX - local[0], yOut - local[1], hc - local[2]);
       const mo = buyPart(ctx, 'motor', m.name, 'drive', motorMock(m), 'motor', motorSpecLine(c));
       ctx.place(mo, mtf, [0, -sy * 0.6, 0.6]);
-      const span = addTTCradle(ctx, s, mtf, zTop, [-hullL / 2, hullL / 2]);
+      const span = addTTCradle(ctx, s, mtf, zTop, [-hullL / 2, hullL / 2], inside);
       payloadX0 = Math.max(payloadX0, span.x1 + 2);
       driveX0 = Math.min(driveX0, span.x0);
       // TT output shafts go through the gearbox: in a narrow hull the inner tails of both motors meet
@@ -2980,6 +2998,12 @@ function buildTank(ctx: Ctx): void {
     }
   }
   ctx.buy('electronics', 'Мотор', motorSpecLine(c), tt ? 2 : 0);
+  if (tankSideShaft(c) && c.drive.motorTurn !== 'back') {
+    const hang = wb / 2 + m.gearbox!.outX - hullL / 2;
+    if (hang > TT_HANG) ctx.warn('warn', `Моторы свисают с днища сзади на ${Math.round(hang)} мм — длина шасси от ${Math.ceil(hullL + 2 * (hang - TT_HANG))} мм`, 'body.length', 'body.wheelbase');
+  }
+  // the shaft turns with the sprocket: drawn at rest, its flats need not meet a bore turned to the belt's teeth
+  if (tt && belt) ctx.allow(sprId, 'motor');
   if (!bs) ctx.buy('material', c.tracks.pinD <= 1.8 ? 'Филамент как пальцы траков' : 'Пруток стальной (пальцы траков)', `Ø${tr.pinD}×${tr.width + 2} мм`, linksTotal);
   ctx.buy('hardware', 'Винт-ось катка', `M3×${tr.width + sideT + 6}`, 2 * (tens ? n : n + 1));
   if (tens) ctx.buy('hardware', 'Винт-ось ленивца', `M3×${Math.ceil(tr.width + sideT + 6 + tcd)}`, 2);
@@ -2988,7 +3012,7 @@ function buildTank(ctx: Ctx): void {
   if (!bs) ctx.stats.trackLinks = linksTotal;
   // payload: packed against the free (front) end of the hull, from just past the motors' zone (each
   // drive reports how far it reaches)
-  addPayload(ctx, s, Number.isFinite(payloadX0) ? payloadX0 : rearX + 40, hullL / 2 - 4, zTop, tens ? Math.min(W - 8, W - 2 * (tcd + 2)) : W - 8, 'end', undefined, false, { x0: -hullL / 2 + 6, rim: HULL_LIP_RIM });
+  const fits = addPayload(ctx, s, Number.isFinite(payloadX0) ? payloadX0 : rearX + 40, hullL / 2 - 4, zTop, tens ? Math.min(W - 8, W - 2 * (tcd + 2)) : W - 8, 'end', undefined, false, { x0: -hullL / 2 + 6, rim: HULL_LIP_RIM });
   // bumpers under the hull's nose and tail, between the tracks (the hull is narrower than the side plates);
   // the rear one behind motors that stand out past the hull (TT cans), on longer tabs
   if (c.body.bumpers) addBumpers(ctx, hullL / 2, -hullL / 2, clear, W, true, s, undefined, Infinity, { r: Math.max(0, -hullL / 2 - 6 - (driveX0 - 2)) });
@@ -3116,7 +3140,7 @@ function buildTank(ctx: Ctx): void {
     lipL = 12;
     lipXs = placeLips(lipL);
   }
-  if (!lipXs) ctx.warn('warn', 'Борта: у края днища нет места для ушек крепления — всё занято (аккумулятор, моторы); корпус шире или длиннее', 'body.width', 'body.length');
+  if (!lipXs) ctx.warn('warn', 'Борта: у края днища нет места для ушек крепления — всё занято (аккумулятор, моторы); корпус шире или длиннее', 'body.width', 'body.length', ...(tankSideShaft(c) && c.drive.motorTurn !== 'back' ? ['drive.motorTurn'] : []));
   const mountXs = lipXs ?? [Math.min(rearX + motorHalf + 8, -4), tens ? tensMountX : frontX - 8];
   // where a lip stands (the tensioner's stop takes the front screw)
   const lipAt = tens ? mountXs.slice(0, 1) : mountXs;
@@ -3173,6 +3197,7 @@ function buildTank(ctx: Ctx): void {
   ctx.dim('База (звезда–ленивец)', [rearX, yTrack + tr.width / 2 + 8, hc], [frontX, yTrack + tr.width / 2 + 8, hc]);
   ctx.dim('Клиренс днища', [0, 0, 0], [0, 0, clear]);
   ctx.stats.gearRatio = c.motor.gearbox?.ratio ?? (c.drive.spur / c.drive.pinion);
+  return fits;
 }
 
 // ------------------------------------------------------------------ skid-steer
@@ -3777,7 +3802,7 @@ function buildAxleMotors(ctx: Ctx): void {
 // ------------------------------------------------------------------ entry
 
 export function buildAssembly(cfg: Config): Assembly {
-  const ctx = new Ctx(cfg);
+  let ctx = new Ctx(cfg);
   try {
     switch (cfg.type) {
       case 'buggy': buildBuggy(ctx); addWheels(ctx, [cfg.body.wheelbase / 2, -cfg.body.wheelbase / 2], { driven: { front: false, rear: true } }); break;
@@ -3789,7 +3814,15 @@ export function buildAssembly(cfg: Config): Assembly {
         addWheels(ctx, [cfg.body.wheelbase / 2, -cfg.body.wheelbase / 2], { driven: { front: lay === 'awd' || lay === 'fwd', rear: lay !== 'fwd' } });
         break;
       }
-      case 'tank': buildTank(ctx); break;
+      case 'tank': {
+        // gearmotors lying inside a short hull may leave no room for the battery or the boards: then behind it
+        if (buildTank(ctx) || !tankSideShaft(cfg) || cfg.drive.motorTurn === 'back') break;
+        const behind = new Ctx({ ...cfg, drive: { ...cfg.drive, motorTurn: 'back' } });
+        if (!buildTank(behind)) break;
+        ctx = behind;
+        ctx.warn('warn', 'Внутрь моторы не помещаются: аккумулятору или платам не хватает места — моторы стоят назад. Чтобы убрать их внутрь, увеличьте базу и длину шасси или возьмите платы меньше', 'drive.motorTurn', 'body.wheelbase', 'body.length', 'boards');
+        break;
+      }
       case 'skid': buildSkid(ctx); break;
       case 'screw': buildScrew(ctx); break;
     }
