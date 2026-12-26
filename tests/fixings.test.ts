@@ -65,6 +65,7 @@ group('places that used to be bad', () => {
     ['truck on short springs', normalizeConfig({ suspension: { kind: 'coil', spring: cloneSpec(getSpring('mini-24')!) } }, presetConfig('truck'))],
     ['tank on 130 motors changed to N20', normalizeConfig({ motor: cloneSpec(getMotor('n20')!) }, variantConfig('tank', 'm130'))],
     ['tank on M4', normalizeConfig({ print: { screw: 4 } }, presetConfig('tank'))],
+    ['truck on M4: the splice plate is as thick as its nuts need', normalizeConfig({ print: { screw: 4 } }, presetConfig('truck'))],
     ['truck on a shorter base: hangers of one rounded size, two shapes', normalizeConfig({ body: { wheelbase: 286 } }, presetConfig('truck'))],
     ['short buggy: one row of screws in the front beam', normalizeConfig({ body: { length: 225 } }, presetConfig('buggy'))],
     ['narrow small buggy: the kingpins over the plate', normalizeConfig({ body: { width: 76 } }, variantConfig('buggy', 'mini-n20'))],

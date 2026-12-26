@@ -2767,7 +2767,7 @@ function buildSolidAxle(ctx: Ctx): void {
   for (const cx of xmXs) railHoles.push({ x: cx, z: railH / 2, m: xmM, fix: { inT: xmFlange(xmM, tol), outT: 0, trap: true, what: 'поперечина' } });
   // a rail longer than the bed: butt joints, each with a splice plate bolted to the outside of the web
   // (screws from inside the channel, nuts in the plate), away from every hole and cross member
-  const splice = railSplice({ w: railH - 0.6, thick: 4.5, m: c.print.screw, tol });
+  const splice = railSplice({ w: railH - 0.6, m: c.print.screw, tol });
   const railAvoid: [number, number][] = [
     // web holes: their screw heads/nuts on the outer face stay off the plate (cross members, brackets)
     ...railHoles.map((h): [number, number] => [h.x - splice.len / 2 - 4, h.x + splice.len / 2 + 4]),
@@ -2782,7 +2782,7 @@ function buildSolidAxle(ctx: Ctx): void {
     ...webBusy.map(([a, b]): [number, number] => [a - splice.len / 2 - 2, b + splice.len / 2 + 2]),
   ];
   const railCuts = cutPlan(L, maxPieceLen(railH, c.print.bedX, c.print.bedY), railAvoid);
-  for (const xj of railCuts) for (const dx of spliceScrews(c.print.screw)) railHoles.push({ x: xj + dx, z: railH / 2, m: c.print.screw, fix: { inT: 0, outT: 4.5, headIn: true, what: 'накладка стыка лонжерона' } });
+  for (const xj of railCuts) for (const dx of spliceScrews(c.print.screw)) railHoles.push({ x: xj + dx, z: railH / 2, m: c.print.screw, fix: { inT: 0, outT: splice.thick, headIn: true, what: 'накладка стыка лонжерона' } });
   const railNode = frameRail({ L, H: railH, F, t: railT, holes: railHoles, flangeHoles, flangeOff, flangePad, tol, pattern: true });
   // print frame: web on bed (z ∈ [0,t]), flanges up; vehicle: web vertical at y = ±railY, flanges inward
   const railTfs: [Tf, V3][] = [

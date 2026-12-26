@@ -7,6 +7,7 @@
 import type { S3 } from '../cad/csg';
 import { box, diff, extrude, inter, move, poly, union } from '../cad/csg';
 import { nutTrap, screwClear } from './common';
+import { screwSpec } from '../model/catalog/hardware';
 
 /** Dovetail key: depth along X past the cut, neck and head width. */
 export const KEY = { depth: 6, neck: 6, head: 10 };
@@ -135,11 +136,12 @@ export function spliceScrews(m: number): number[] {
  * web: flat on the bed (z ∈ [0, thick]), bolted through the web, nuts in
  * traps on its free face.
  */
-export function railSplice(o: { w: number; thick: number; m: number; tol: number }): { node: S3; len: number } {
+export function railSplice(o: { w: number; m: number; tol: number }): { node: S3; len: number; thick: number } {
+  const nutDepth = screwSpec(o.m).nutH + o.tol;
+  const thick = Math.ceil(2 * (nutDepth + 1.7)) / 2;
   const xs = spliceScrews(o.m);
   const len = 2 * (Math.abs(xs[0]) + Math.max(5, o.m * 2));
-  const bar = move(box(len, o.w, o.thick, 'xy'), 0, 0, 0);
-  const nutDepth = Math.min(o.thick - 1.6, 2.6);
-  const cuts = xs.flatMap((x) => [move(screwClear(o.m, o.tol, 50), x, 0, 0), move(nutTrap(o.m, o.tol, o.thick - nutDepth, 2), x, 0, 0)]);
-  return { node: diff(bar, ...cuts), len };
+  const bar = move(box(len, o.w, thick, 'xy'), 0, 0, 0);
+  const cuts = xs.flatMap((x) => [move(screwClear(o.m, o.tol, 50), x, 0, 0), move(nutTrap(o.m, o.tol, thick - nutDepth, 2), x, 0, 0)]);
+  return { node: diff(bar, ...cuts), len, thick };
 }
