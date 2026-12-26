@@ -1,5 +1,6 @@
-import { G, rollerAt, type DriveModel, type HullPoint, type MotorDrive, type RollerSpec } from './model';
-import { SURFACE_NAME, Terrain, type Station, type Surface, type Zone } from './terrain';
+import { G, rollerAt, type DriveModel, type MotorDrive, type RollerSpec } from './model';
+import { insideBody, radiusAt, type HullPoint } from './shape';
+import { SURFACE_NAME, Terrain, type Ridge, type Station, type Surface, type Zone } from './terrain';
 
 /**
  * The test drive's physics: one rigid body on wheels, tracks or screw drums. Every step finds where they and
@@ -44,6 +45,9 @@ const HARD_STEP = 1 / 500;
 /** Twelve directions round a point. */
 const ROSE = Array.from({ length: 12 }, (_, i) => [Math.cos((i * Math.PI) / 6), Math.sin((i * Math.PI) / 6)] as const);
 const SWEEPS = 12;
+/** A drum's outline is followed in one plane through its axis. */
+const MIDDLE = [{ off: 0, r: 0 }];
+const AHEAD = [1, 0, 0] as const;
 /** Fastest turn on the spot, rad/s. */
 const TURN = 5.5;
 /** The same of two screws, whose long blades scrape the ground all the way round. */
@@ -263,7 +267,7 @@ export class DriveSim {
     this.contacts.length = 0;
     const reach = Math.min(12, 1 + 1.5 * h * (Math.hypot(this.vx, this.vy, this.vz) + 120 * Math.hypot(this.ox, this.oy, this.oz)));
     for (let i = 0; i < m.rollers.length; i++) this.touchRoller(i, reach);
-    this.touchBody();
+    this.touchBody(this.touchRidges());
 
     this.n = 0;
     this.rowsOfMotors(h, input);
@@ -456,20 +460,22 @@ export class DriveSim {
     const { at, axis } = this.at[i];
     const ax = R[0] * axis[0] + R[3] * axis[1] + R[6] * axis[2], ay = R[1] * axis[0] + R[4] * axis[1] + R[7] * axis[2], az = R[2] * axis[0] + R[5] * axis[1] + R[8] * axis[2];
     const flat = Math.hypot(ax, ay);
-    if (flat < 0.45) return; // on its side: the shell's points carry it
+    if (r.rings.length) this.touchRings(i, reach, flat < 0.45);
+    if (flat < 0.45) return; // on its side: its flank carries it
     const fx = ay / flat, fy = -ax / flat;
     // straight up in the wheel's plane
     const ux = fy * az, uy = -fx * az, uz = fx * ay - fy * ax;
     const o = this.arm(at);
     const q = this.travel[i];
     const cx = this.x + o[0] + R[6] * q, cy = this.y + o[1] + R[7] * q, cz = this.z + o[2] + R[8] * q;
-    const planes = r.kind === 'drum' ? [0] : [-0.38 * r.w, 0.38 * r.w];
     const stop = this.contacts.length;
-    planes.forEach((off, p) => {
-      const x = cx + ax * off, y = cy + ay * off, z = cz + az * off;
-      const key = ((i + 1) * 4 + p) * 64;
-      if (r.kind === 'wheel') this.touchDisc(i, r, key, x, y, z, fx, fy, ux, uy, uz, reach);
+    (r.kind === 'drum' ? MIDDLE : r.discs).forEach((d, p) => {
+      const x = cx + ax * d.off, y = cy + ay * d.off, z = cz + az * d.off;
+      const key = ((i + 1) * 8 + p) * 64, from = this.contacts.length;
+      if (r.kind === 'wheel') this.touchDisc(i, d.r, key, x, y, z, fx, fy, ux, uy, uz, reach);
       else this.touchLoop(i, r, key, x, y, z, fx, fy, ux, uy, uz, reach);
+      // between the tread's edges only what sticks up there matters
+      if (p === (r.kind === 'wheel' ? 2 : 1)) this.onlyDeeper(stop, from);
     });
     // a wheel that would have to be lifted far stands beside a wall, not on it: push it off sideways
     const deep = Math.max(3.5, 0.16 * r.r) + reach;
@@ -488,11 +494,87 @@ export class DriveSim {
     }
   }
 
+  /** Of the contacts from `from` on keep those deeper than all before them (from `first`). */
+  private onlyDeeper(first: number, from: number): void {
+    let most = -0.05;
+    for (let k = first; k < from; k++) most = Math.max(most, this.contacts[k].depth);
+    let n = from;
+    for (let k = from; k < this.contacts.length; k++) if (this.contacts[k].depth > most + 0.5) this.contacts[n++] = this.contacts[k];
+    this.contacts.length = n;
+  }
+
+  /**
+   * A drum against what stands beside it: rounds across its axis. The ground straight under it is the loop's
+   * (`touchLoop`), so only what pushes sideways counts, or everything when the vehicle lies on its side.
+   */
+  private touchRings(i: number, reach: number, alone: boolean): void {
+    const { R, contacts } = this;
+    const r = this.m.rollers[i];
+    const flat = Math.hypot(R[0], R[1]);
+    if (flat < 0.45) return;
+    const o = this.arm(this.at[i].at);
+    const fx = R[1] / flat, fy = -R[0] / flat;
+    const ux = fy * R[2], uy = -fx * R[2], uz = flat;
+    const from = contacts.length;
+    r.rings.forEach((d, j) => {
+      const key = (((i + 1) * 8 + 7) * 16 + j) * 4;
+      this.touchDisc(i, d.r, key, this.x + o[0] + R[0] * d.off, this.y + o[1] + R[1] * d.off, this.z + o[2] + R[2] * d.off, fx, fy, ux, uy, uz, reach);
+    });
+    let n = from;
+    for (let k = from; k < contacts.length; k++) {
+      const c = contacts[k];
+      if (alone || Math.abs(c.nx * fx + c.ny * fy) > 0.2) contacts[n++] = c;
+    }
+    contacts.length = n;
+  }
+
   private readonly prof = { s: new Float64Array(400), h: new Float64Array(400), n: 0 };
 
-  /** Ground profile along (x, y) + s·(fx, fy), its vertical faces found and kept as such. */
-  private profile(x: number, y: number, fx: number, fy: number, s0: number, s1: number, ds: number, sink: number): void {
+  private readonly plane = { ux: 0, uy: 0, z: 0, w: 1, low: 0, top: 0 };
+
+  /**
+   * Height of the ground in a leaning wheel's plane, over the foot (x, y) of a line up that plane (`plane`): where
+   * the line first goes into the ground on the way down from `top`.
+   */
+  private inPlane(x: number, y: number, sink: number): number {
+    const { ux, uy, z, w, low, top } = this.plane;
+    const gap = (v: number) => z + v * w - this.height(x + ux * (v - low), y + uy * (v - low), sink);
+    let a = top, ga = gap(a);
+    if (ga < 0) return z + top * w;
+    const step = (top - low) / 6;
+    for (let b = top - step; b > low - 3 * step; b -= step) {
+      let gb = gap(b);
+      if (gb > 0) {
+        a = b;
+        ga = gb;
+        continue;
+      }
+      let lo = b;
+      for (let i = 0; i < 5; i++) {
+        // regula falsi, halved in between: exact at once on level ground, sure at an edge
+        const c = i % 2 ? (a + lo) / 2 : a + ((lo - a) * ga) / (ga - gb);
+        const g = gap(c);
+        if (g > 0) {
+          a = c;
+          ga = g;
+        } else {
+          lo = c;
+          gb = g;
+        }
+        if (Math.abs(g) < 0.02) return z + c * w;
+      }
+      return z + ((a + lo) / 2) * w;
+    }
+    return z + (low - 3 * step) * w;
+  }
+
+  /**
+   * Ground profile along (x, y) + s·(fx, fy), its vertical faces found and kept as such; `lean`: in the leaning
+   * plane set up in `plane`.
+   */
+  private profile(x: number, y: number, fx: number, fy: number, s0: number, s1: number, ds: number, sink: number, lean: boolean): void {
     const P = this.prof;
+    const at = lean ? (px: number, py: number) => this.inPlane(px, py, sink) : (px: number, py: number) => this.height(px, py, sink);
     P.n = 0;
     const n = Math.min(160, Math.max(2, Math.ceil((s1 - s0) / ds)));
     ds = (s1 - s0) / n;
@@ -504,11 +586,11 @@ export class DriveSim {
     };
     for (let k = 0; k <= n; k++) {
       const s = s0 + k * ds;
-      const h = this.height(x + fx * s, y + fy * s, sink);
+      const h = at(x + fx * s, y + fy * s);
       if (k && Math.abs(h - hp) > 1.3 * ds) {
         let a = s - ds, b = s, ha = hp, hb = h;
         for (let t = 0; t < 7; t++) {
-          const c = (a + b) / 2, hc = this.height(x + fx * c, y + fy * c, sink);
+          const c = (a + b) / 2, hc = at(x + fx * c, y + fy * c);
           if (Math.abs(hc - ha) > Math.abs(hb - hc)) {
             b = c;
             hb = hc;
@@ -565,19 +647,27 @@ export class DriveSim {
     return kept;
   }
 
+  /** Does the plane up (ux, uy, w) lean enough for `inPlane`? If so it is set up for it. */
+  private leans(ux: number, uy: number, z: number, w: number, low: number, top: number): boolean {
+    if (!this.near.length || ux * ux + uy * uy < 0.004) return false;
+    Object.assign(this.plane, { ux, uy, z, w, low, top });
+    return true;
+  }
+
   /** A wheel against the ground's profile. */
-  private touchDisc(i: number, r: RollerSpec, key: number, x: number, y: number, z: number, fx: number, fy: number, ux: number, uy: number, uz: number, reach: number): void {
-    const bx = x - ux * r.r, by = y - uy * r.r;
+  private touchDisc(i: number, r: number, key: number, x: number, y: number, z: number, fx: number, fy: number, ux: number, uy: number, uz: number, reach: number): void {
+    const bx = x - ux * r, by = y - uy * r;
     const w = Math.max(uz, 0.45);
-    this.profile(bx, by, fx, fy, -r.r - reach, r.r + reach, r.r / 9, this.sink[i]);
-    for (const f of this.nearest(0, 0, r.r + reach, z, w, 3)) this.meet(i, key, f, 0, r.r - f.d, bx, by, z, fx, fy, ux, uy, uz, w);
+    this.profile(bx, by, fx, fy, -r - reach, r + reach, r / 9, this.sink[i], this.leans(ux, uy, z, w, -r, 0.4 * r));
+    for (const f of this.nearest(0, 0, r + reach, z, w, 3)) this.meet(i, key, f, 0, r - f.d, bx, by, z, fx, fy, ux, uy, uz, w, -r);
   }
 
   /** The contact of a disc whose centre stands `cu` ahead of the plane's middle with the ground point `f` from it. */
-  private meet(i: number, key: number, f: { d: number; s: number; v: number }, cu: number, depth: number, bx: number, by: number, z: number, fx: number, fy: number, ux: number, uy: number, uz: number, w: number, cv = 0): void {
+  private meet(i: number, key: number, f: { d: number; s: number; v: number }, cu: number, depth: number, bx: number, by: number, z: number, fx: number, fy: number, ux: number, uy: number, uz: number, w: number, low: number, cv = 0): void {
+    const px = bx + fx * (cu + f.s) + ux * (cv + f.v - low), py = by + fy * (cu + f.s) + uy * (cv + f.v - low);
     // its centre under the ground: straight up
     const nv = f.d < 1 ? 1 : -f.v / f.d, ns = f.d < 1 ? 0 : -f.s / f.d;
-    const px = bx + fx * (cu + f.s), py = by + fy * (cu + f.s), pz = z + (cv + f.v) * w;
+    const pz = z + (cv + f.v) * w;
     let hx = ns * fx, hy = ns * fy;
     // a wall met at an angle pushes square to itself, not along the wheel
     if (Math.abs(ns) > 0.35) {
@@ -585,6 +675,14 @@ export class DriveSim {
       if (out && out[0] * hx + out[1] * hy > 0.5 * Math.abs(ns)) {
         hx = out[0] * Math.abs(ns);
         hy = out[1] * Math.abs(ns);
+      } else if (out && depth > 0) {
+        // a wall beside the wheel: its rim out of it the short way
+        const k = (depth + f.d) / Math.max(1, f.d), s = cu + f.s * k, v = cv + f.v * k;
+        const qx = bx + fx * s + ux * (v - low), qy = by + fy * s + uy * (v - low), qz = z + v * w, h = this.height(qx, qy, this.sink[i]);
+        if (h <= qz) return;
+        const [nx, ny, nz, d] = this.outOf(qx, qy, qz, h);
+        this.contacts.push({ key: key + 3, who: i, part: -1, nx, ny, nz, px: qx, py: qy, pz: qz, depth: d, surf: this.surfaceAt(qx, qy) });
+        return;
       }
     }
     this.contacts.push({
@@ -601,23 +699,24 @@ export class DriveSim {
     const cs = R[0] * fx + R[1] * fy, sn = R[2] / w;
     const l = Math.hypot(cs, sn) || 1;
     const c = cs / l, s = sn / l;
-    let s0 = Infinity, s1 = -Infinity, low = 0;
+    let s0 = Infinity, s1 = -Infinity, low = 0, high = 0;
     const at = r.circles.map((o) => {
       const a = (o.x - r.x) * c - (o.z - r.z) * s, b = (o.x - r.x) * s + (o.z - r.z) * c;
       s0 = Math.min(s0, a - o.r);
       s1 = Math.max(s1, a + o.r);
       low = Math.min(low, b - o.r);
+      high = Math.max(high, b);
       return { a, b, r: o.r };
     });
     const bx = x + ux * low, by = y + uy * low;
-    this.profile(bx, by, fx, fy, s0 - reach, s1 + reach, 6, this.sink[i]);
+    this.profile(bx, by, fx, fy, s0 - reach, s1 + reach, 6, this.sink[i], this.leans(ux, uy, z, w, low, high));
     let deepest = reach;
     at.forEach((o, k) => {
       for (const f of this.nearest(o.a, o.b, o.r + reach, z, w, 2)) {
         // (inside the loop: a point the neighbours' runs cover)
         if (f.v > 0.3 * o.r) continue;
         deepest = Math.min(deepest, f.d - o.r);
-        this.meet(i, key + k * 4, f, o.a, o.r - f.d, bx, by, z, fx, fy, ux, uy, uz, w, o.b);
+        this.meet(i, key + k * 4, f, o.a, o.r - f.d, bx, by, z, fx, fy, ux, uy, uz, w, low, o.b);
       }
     });
     const P = this.prof;
@@ -643,58 +742,196 @@ export class DriveSim {
         }
       }
       if (!hit) continue;
-      const px = bx + fx * bs, py = by + fy * bs;
+      const px = bx + fx * bs + ux * (bv - low), py = by + fy * bs + uy * (bv - low);
       this.contacts.push({ key: key + k * 4 + 3, who: i, part: -1, nx: -(nu * fx + nv * ux), ny: -(nu * fy + nv * uy), nz: -nv * uz, px, py, pz: z + bv * w, depth: -best, surf: this.surfaceAt(px, py) });
     }
   }
 
+  // ---------------------------------------------------------------- edges of the ground against flat faces
+
+  private readonly edges: Ridge[] = [];
+
+  /**
+   * The ground's edges and crests against the vehicle's real shape: the faces between the points and lines that
+   * are followed otherwise. Rollers' contacts are added at once, what the body meets is returned.
+   */
+  private touchRidges(): Contact[] {
+    const { m, R, contacts } = this;
+    const body: Contact[] = [];
+    if (!this.near.length) return body;
+    const e = m.reach;
+    const list = this.ground.ridges(this.x - e, this.y - e, this.x + e, this.y + e, this.edges);
+    if (!list.length) return body;
+    const own = contacts.length;
+    const hits: { d: number; n: [number, number, number]; q: Ridge; side: boolean; surf: Surface }[][] = m.rollers.map(() => []);
+    const lifts = [1, 2].map((on) => {
+      const ax = on === 1 ? m.rig.front : m.rig.rear;
+      if (!ax) return null;
+      const [l, r] = this.axleTravel(on === 1);
+      return { mid: (l + r) / 2, tilt: (l - r) / 2 / ax.half };
+    });
+    for (const q of list) {
+      const dx = q.x - this.x, dy = q.y - this.y, dz = q.z - this.z;
+      const px = R[0] * dx + R[1] * dy + R[2] * dz + m.cg[0], py = R[3] * dx + R[4] * dy + R[5] * dz + m.cg[1], pz = R[6] * dx + R[7] * dy + R[8] * dz + m.cg[2];
+      const g = [0, 3, 6].map((k) => R[k] * q.n[0] + R[k + 1] * q.n[1] + R[k + 2] * q.n[2]);
+      const fits = (x: number, y: number, z: number) => x * g[0] + y * g[1] + z * g[2] > 0.2;
+      for (let i = 0; i < m.rollers.length; i++) {
+        const r = m.rollers[i];
+        const { at, axis } = this.at[i];
+        const rx = px - at[0], ry = py - at[1];
+        let rz = pz - at[2] - this.travel[i];
+        const span = r.kind === 'drum' ? r.w : 2 * r.r;
+        if (r.kind !== 'track' && (Math.abs(rx) > span || Math.abs(ry) > span + r.w || Math.abs(rz) > span)) continue;
+        const surf = this.ground.kind(q.s), rut = this.rut(surf, this.sink[i]);
+        if (rut) rz -= rut * R[8];
+        let d = 0, n: [number, number, number] | null = null, side = false;
+        if (r.edge) {
+          const flank = r.w / 2 - Math.abs(ry);
+          if (flank <= 0) continue;
+          d = Infinity;
+          for (const s of r.edge) {
+            const k = (s.x - px) * s.nx + (s.z - pz) * s.nz;
+            if (k >= d) continue;
+            d = k;
+            n = [-s.nx, 0, -s.nz];
+            if (d <= 0) break;
+          }
+          if (d <= 0) continue;
+          const s = ry > 0 ? -1 : 1;
+          if (!n || !fits(...n) || (d > flank && fits(0, s, 0))) {
+            if (!fits(0, s, 0)) continue;
+            d = flank;
+            n = [0, s, 0];
+            side = true;
+          }
+        } else {
+          const s = r.section!;
+          const ax: readonly number[] = r.kind === 'drum' ? AHEAD : axis;
+          const off = rx * ax[0] + ry * ax[1] + rz * ax[2];
+          if (off <= s.lo || off >= s.hi) continue;
+          const v = [rx - off * ax[0], ry - off * ax[1], rz - off * ax[2]], rad = Math.hypot(v[0], v[1], v[2]);
+          d = radiusAt(s, off) - rad;
+          if (d <= 0 || rad < 1) continue;
+          n = [-v[0] / rad, -v[1] / rad, -v[2] / rad];
+          const end = Math.min(off - s.lo, s.hi - off);
+          const k = off - s.lo < s.hi - off ? 1 : -1, sides = fits(k * ax[0], k * ax[1], k * ax[2]);
+          if (!fits(...n) || (end < d && sides)) {
+            if (!sides) continue;
+            d = end;
+            n = [k * ax[0], k * ax[1], k * ax[2]];
+            side = r.kind !== 'drum';
+          }
+        }
+        if (n && d > 0) hits[i].push({ d, n, q, side, surf });
+      }
+      for (const b of m.maps) {
+        const l = b.on ? lifts[b.on - 1] : null;
+        const c = insideBody(b, px, py, pz - (l ? l.mid + l.tilt * py : 0), g, 16);
+        if (c) body.push(this.pushedBy(q, c.d, [-c.n[0], -c.n[1], -c.n[2]], -1 - b.on, c.part, this.ground.kind(q.s)));
+      }
+    }
+    hits.forEach((h, i) => {
+      h.sort((a, b) => b.d - a.d);
+      let n = 0;
+      for (const { d, n: v, q, side, surf } of h) {
+        if (n >= 3) break;
+        const c = this.pushedBy(q, d, v, side ? -1 : i, -1, surf);
+        let old = false;
+        for (let k = 0; k < contacts.length && !old; k++) {
+          const o = contacts[k];
+          if (k < own && o.who !== i) continue;
+          old = o.nx * c.nx + o.ny * c.ny + o.nz * c.nz > 0.95 && (o.depth > d - 0.4 || Math.hypot(o.px - c.px, o.py - c.py, o.pz - c.pz) < 12);
+        }
+        if (old) continue;
+        contacts.push(c);
+        n++;
+      }
+    });
+    return body;
+  }
+
+  /** A contact at the edge point `q`, its normal `v` in the vehicle's frame. */
+  private pushedBy(q: Ridge, depth: number, v: readonly number[], who: number, part: number, surf: Surface): Contact {
+    const { R } = this;
+    return {
+      key: 0, who, part, px: q.x, py: q.y, pz: q.z, depth, surf,
+      nx: R[0] * v[0] + R[3] * v[1] + R[6] * v[2], ny: R[1] * v[0] + R[4] * v[1] + R[7] * v[2], nz: R[2] * v[0] + R[5] * v[1] + R[8] * v[2],
+    };
+  }
+
   // ---------------------------------------------------------------- contacts of the body
 
-  private touchBody(): void {
+  private touchBody(found: Contact[]): void {
     const { R, m } = this;
-    const found: Contact[] = [];
-    const upside = R[8] < 0.55;
-    const lift = (on: number, y: number): number => {
-      if (!on) return 0;
-      const [l, r] = this.axleTravel(on === 1);
-      return (l + r) / 2 + ((l - r) / 2) * Math.max(-1.2, Math.min(1.2, y / (on === 1 ? m.rig.front! : m.rig.rear!).half));
+    const lift = (p: HullPoint): number => {
+      if (!p.on) return 0;
+      const [l, r] = this.axleTravel(p.on === 1);
+      return p.k * ((l + r) / 2 + ((l - r) / 2) * Math.max(-1.2, Math.min(1.2, p.y / (p.on === 1 ? m.rig.front! : m.rig.rear!).half)));
     };
-    const test = (p: HullPoint) => {
-      const o = this.arm([p.x, p.y, p.z + lift(p.on, p.y)]);
-      const x = this.x + o[0], y = this.y + o[1], z = this.z + o[2];
-      const h = this.height(x, y);
-      if (h - z < -0.4) return;
-      const c = this.outOf(x, y, z, h);
-      found.push({ key: 0, who: -1 - p.on, part: p.part, nx: c[0], ny: c[1], nz: c[2], px: x, py: y, pz: z, depth: c[3], surf: this.surfaceAt(x, y) });
-    };
-    if (R[8] > 0) for (const t of m.hull) {
-      const dz = t.on ? Math.min(...this.axleTravel(t.on === 1)) : 0;
-      let low = Infinity, x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-      for (let k = 0; k < 4; k++) {
-        const o = this.arm([k & 1 ? t.x1 : t.x0, k & 2 ? t.y1 : t.y0, t.z + dz]);
-        low = Math.min(low, o[2]);
-        x0 = Math.min(x0, o[0]);
-        x1 = Math.max(x1, o[0]);
-        y0 = Math.min(y0, o[1]);
-        y1 = Math.max(y1, o[1]);
-      }
-      // (the tile's upper points stand a little off that rectangle when it leans)
-      const e = 6 + 60 * (1 - R[8]);
-      if (this.z + low > (this.near.length ? this.ground.maxOver(this.x + x0 - e, this.y + y0 - e, this.x + x1 + e, this.y + y1 + e) : 0) + 4) continue;
-      for (const p of t.pts) test(p);
+    for (const t of m.hull) {
+      const slack = t.on ? 1.2 * Math.max(...this.axleTravel(t.on === 1).map(Math.abs)) : 0;
+      const o = this.arm(t.c);
+      const [ex, ey, ez] = [0, 1, 2].map((i) => Math.abs(R[i]) * t.e[0] + Math.abs(R[3 + i]) * t.e[1] + Math.abs(R[6 + i]) * (t.e[2] + slack));
+      const x = this.x + o[0], y = this.y + o[1];
+      if (this.z + o[2] - ez > this.highest(x - ex - 6, y - ey - 6, x + ex + 6, y + ey + 6) + 1) continue;
+      for (const p of t.pts) this.touchPoint(found, [p.x, p.y, p.z + lift(p)], -1 - p.on, p.part, 0, null);
     }
-    // rims stand in for wheels, tracks and drums that lie on their side; on its back they roll as ever
-    const aside = Math.abs(R[5]) > 0.85;
-    if (upside) for (const p of m.shell) if (p.part >= 0 || aside) test(p);
+    // the flanks of wheels and tracks: only what pushes them sideways, the ground under them is touchRoller's
+    m.rollers.forEach((r, i) => {
+      if (!r.flank.length) return;
+      const { at, axis } = this.at[i];
+      const a = [0, 1, 2].map((k) => R[k] * axis[0] + R[3 + k] * axis[1] + R[6 + k] * axis[2]) as [number, number, number];
+      const o = this.arm(at), reach = r.r + (r.kind === 'track' ? m.base : r.w);
+      const x = this.x + o[0], y = this.y + o[1];
+      const top = this.highest(x - reach, y - reach, x + reach, y + reach);
+      if (Math.abs(a[2]) < 0.5 && top < (this.near.length ? -50 : 1)) return;
+      // the wheel's own ahead, level with the vehicle's floor
+      const l = Math.hypot(axis[0], axis[1]) || 1;
+      const f = [axis[1] / l, -axis[0] / l, 0];
+      const u = [f[1] * axis[2], -f[0] * axis[2], f[0] * axis[1] - f[1] * axis[0]];
+      const q = this.travel[i];
+      for (const p of r.flank) {
+        const v = [0, 1, 2].map((k) => at[k] + axis[k] * p.off + f[k] * p.u + u[k] * p.v);
+        v[2] += q;
+        this.touchPoint(found, v, -1, -1, p.off < 0 ? 1 : -1, a);
+      }
+      // lying on its side it has no tread on the ground: its tread meets the walls all round
+      if (r.kind === 'wheel' && Math.hypot(a[0], a[1]) < 0.45) for (const d of r.discs) for (let k = 0; k < 16; k++) {
+        const c = d.r * Math.cos((k * Math.PI) / 8), s = d.r * Math.sin((k * Math.PI) / 8);
+        const v = [0, 1, 2].map((j) => at[j] + axis[j] * d.off + f[j] * c + u[j] * s);
+        v[2] += q;
+        this.touchPoint(found, v, -1, -1, 0, null);
+      }
+    });
     if (!found.length) return;
     found.sort((a, b) => b.depth - a.depth);
     const kept: Contact[] = [];
     for (const c of found) {
-      if (kept.length >= 8) break;
+      if (kept.length >= 10) break;
       if (kept.some((k) => Math.hypot(k.px - c.px, k.py - c.py, k.pz - c.pz) < 26)) continue;
       kept.push(c);
     }
     this.contacts.push(...kept);
+  }
+
+  /** Not lower than the ground in this rectangle. */
+  private highest(x0: number, y0: number, x1: number, y1: number): number {
+    return this.near.length ? this.ground.maxOver(x0, y0, x1, y1) : 0;
+  }
+
+  /**
+   * A point of the vehicle (its own frame) against the ground. `axis` (world) with `side`: a point of a roller's
+   * flank, which counts only when it is pushed back along that axis.
+   */
+  private touchPoint(found: Contact[], v: readonly number[], who: number, part: number, side: number, axis: [number, number, number] | null): void {
+    const o = this.arm(v);
+    const x = this.x + o[0], y = this.y + o[1], z = this.z + o[2];
+    const h = this.height(x, y);
+    if (h - z < -0.4) return;
+    const c = this.outOf(x, y, z, h);
+    // (a wheel that leans over far meets a wall with its rim first)
+    if (axis && side * (c[0] * axis[0] + c[1] * axis[1] + c[2] * axis[2]) < (Math.abs(axis[2]) > 0.5 && Math.abs(c[2]) < 0.3 ? 0.2 : 0.55)) return;
+    found.push({ key: 0, who, part, nx: c[0], ny: c[1], nz: c[2], px: x, py: y, pz: z, depth: c[3], surf: this.surfaceAt(x, y) });
   }
 
   private axleTravel(front: boolean): [number, number] {
@@ -730,7 +967,7 @@ export class DriveSim {
       const l = Math.hypot(nx, ny, 1);
       if (pen < 4) return [nx / l, ny / l, 1 / l, pen / l];
     }
-    for (let k = 1.5; k < Math.min(pen, 20); k *= 1.7) {
+    for (let k = 1.5; k < Math.min(pen, 60); k *= 1.7) {
       const free = this.freeWay(x, y, z, k);
       if (!free) continue;
       let a = 0, b = k;
@@ -939,7 +1176,7 @@ export class DriveSim {
     if (c.depth <= 0) n.bias = -c.depth / h;
     else {
       const load = w ? w.load : m.mass * G * 0.5;
-      const give = w ? Math.max(0.3, Math.min(1.1, w.r * 0.02)) : 0.4;
+      const give = w ? Math.max(0.2, Math.min(0.6, w.r * 0.012)) : 0.3;
       const k = (load / (w && w.kind !== 'drum' ? 2 : 1) / give) * (1 + (c.depth / (4 * give)) ** 2);
       this.soft(n, k, 2 * (w ? 0.45 : 0.9) * Math.sqrt((k * load) / G / 2), -c.depth, h);
       n.bias = Math.max(-500, n.bias);
@@ -957,11 +1194,10 @@ export class DriveSim {
       az = R[2] * a[0] + R[5] * a[1] + R[8] * a[2];
     }
     let tx = ay * c.nz - az * c.ny, ty = az * c.nx - ax * c.nz, tz = ax * c.ny - ay * c.nx;
-    // (a screw pushes along its own axis, whichever side of it is down)
-    if (w?.kind === 'drum' && tx * R[0] + ty * R[1] + tz * R[2] < 0) {
-      tx = -tx;
-      ty = -ty;
-      tz = -tz;
+    // a screw pushes along its own axis, whichever side of it touches
+    if (w?.kind === 'drum') {
+      const e = R[0] * c.nx + R[1] * c.ny + R[2] * c.nz;
+      if (Math.abs(e) < 0.95) [tx, ty, tz] = [R[0] - e * c.nx, R[1] - e * c.ny, R[2] - e * c.nz];
     }
     let l = Math.hypot(tx, ty, tz);
     if (l < 0.2) {

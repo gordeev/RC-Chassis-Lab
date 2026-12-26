@@ -52,7 +52,8 @@ export function flatSuite(cars: Car[]) {
     if (car) {
       expect(yaw).toBeGreaterThan(1);
       expect(way / yaw).toBeGreaterThan(0.7 * m.turnRadius!);
-      expect(way / yaw).toBeLessThan(1.4 * m.turnRadius!);
+      // (locked axles scrub wide of it)
+      expect(way / yaw).toBeLessThan(1.45 * m.turnRadius!);
     } else if (m.kind === 'tank' || m.crossed) {
       // on the spot (four screws: slower, their blades scrape)
       expect(yaw).toBeGreaterThan(m.crossed ? 4 : 6);

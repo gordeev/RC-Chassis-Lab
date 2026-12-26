@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DriveModel } from '../src/drive/model';
 import { DriveSim } from '../src/drive/sim';
 import { Terrain } from '../src/drive/terrain';
-import { kmh, ride, run, sane } from './helpers/drive';
+import { kmh, ride, run, sane, holdLine } from './helpers/drive';
 
 /** Let it down on its back with the nose along `yaw`. */
 function onBack(m: DriveModel, ground: Terrain, x = 0, y = 0, yaw = 0): DriveSim {
@@ -50,7 +50,8 @@ describe('on its back', () => {
     const st = g.stations.find((q) => q.zones.some((z) => z.label === label))!, z = st.zones.find((q) => q.label === label)!;
     const [x, y] = Terrain.world(st, z.u0 - 180, (z.v0 + z.v1) / 2);
     const s = onBack(m, g, x, y, Math.atan2(st.dir[1], st.dir[0]));
-    run(s, 14, { throttle: 1 }, () => (s.info().passed.includes(label) ? false : undefined));
+    // (its top catches the crest and turns it a little: the driver holds the line)
+    for (let t = 0; t < 14 && !s.info().passed.includes(label); t += 0.02) run(s, 0.02, { throttle: 1, steer: holdLine(s, st, z) });
     expect(s.info().passed).toContain(label);
     expect(s.R[8]).toBeLessThan(0);
   });

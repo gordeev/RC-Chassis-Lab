@@ -190,7 +190,7 @@ function logs(): Station {
       }
       return 0;
     },
-    cutsU: at.flatMap((a, i) => [-1, -0.92, -0.7, -0.38, 0, 0.38, 0.7, 0.92, 1].map((k) => a + k * LOG_RADII[i])), cutsV: [],
+    cutsU: at.flatMap((a, i) => Array.from({ length: 17 }, (_, k) => a - Math.cos((k * Math.PI) / 16) * LOG_RADII[i])), cutsV: [],
     du: 0, dv: 0,
     zones: LOG_RADII.map((r, i) => ({ label: `бревно ${r} мм`, u0: at[i] - gap / 2, u1: at[i] + gap / 2, v0: -220, v1: 220, both: true })),
   };
@@ -220,7 +220,7 @@ function stones(): Station {
       return m;
     },
     cutsU: [], cutsV: [],
-    du: 9, dv: 9,
+    du: 6, dv: 6,
     zones: [{ label: 'камни', u0: -60, u1: len + 60, v0: -wid / 2, v1: wid / 2, both: true }],
   };
 }
@@ -288,6 +288,18 @@ function ice(): Station {
 }
 
 const CELL = 40;
+/** Distance between the points kept along an edge, mm. */
+const EDGE_STEP = 5;
+
+/** A point of an edge or a narrow crest: what goes into flat faces that stand on it between their own points. */
+export interface Ridge {
+  x: number;
+  y: number;
+  z: number;
+  /** out of the ground, between the faces that meet here */
+  n: [number, number, number];
+  s: Station;
+}
 
 export class Terrain {
   readonly stations: Station[];
@@ -296,6 +308,7 @@ export class Terrain {
   /** what lies between the stations: a hard floor, or packed snow (screws turn on that only) */
   field: 'floor' | 'snow' = 'floor';
   private readonly peak = new Map<number, number>();
+  private readonly edge = new Map<number, Ridge[]>();
 
   constructor(stations?: Station[]) {
     this.stations = stations ?? [steps(), hills(), sideSlope(), stairs(), washboard(), ditches(), logs(), stones(), sand(), pool(), crater(), carpet(), ice()];
@@ -361,5 +374,65 @@ export class Terrain {
       m = Math.max(m, c);
     }
     return m;
+  }
+
+  /** The edges and crests of the stations inside a rectangle, as points; a cell is worked out when first asked for. */
+  ridges(x0: number, y0: number, x1: number, y1: number, out: Ridge[] = []): Ridge[] {
+    out.length = 0;
+    for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++) for (let j = Math.floor(y0 / CELL); j <= Math.floor(y1 / CELL); j++) {
+      const k = (i + 512) * 4096 + (j + 512);
+      let c = this.edge.get(k);
+      if (!c) this.edge.set(k, (c = this.ridgesIn(i * CELL, j * CELL)));
+      for (const q of c) if (q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1) out.push(q);
+    }
+    return out;
+  }
+
+  private ridgesIn(x0: number, y0: number): Ridge[] {
+    const out: Ridge[] = [];
+    for (const s of this.stations) {
+      const a = Terrain.local(s, x0, y0), b = Terrain.local(s, x0 + CELL, y0 + CELL);
+      const u0 = Math.min(a[0], b[0]), u1 = Math.max(a[0], b[0]), v0 = Math.min(a[1], b[1]), v1 = Math.max(a[1], b[1]);
+      if (u1 < 0 || u0 > s.len || v1 < -s.wid / 2 || v0 > s.wid / 2) continue;
+      const H = (u: number, v: number) => {
+        const [x, y] = Terrain.world(s, u, v);
+        return this.height(x, y);
+      };
+      // `back`, `on`: how far it falls off behind and ahead of the point, over `d`
+      const keep = (u: number, v: number, z: number, du: number, dv: number, d: number, back: number, on: number) => {
+        const [x, y] = Terrain.world(s, u, v);
+        const a = Math.hypot(back, d), b = Math.hypot(on, d);
+        const flat = on / b - back / a, up = d / a + d / b, l = Math.hypot(flat, up);
+        const [nu, nv] = [(du * flat) / l, (dv * flat) / l];
+        out.push({ x, y, z, n: [nu * s.dir[0] - nv * s.dir[1], nu * s.dir[1] + nv * s.dir[0], up / l], s });
+      };
+      const inside = (c: number, lo: number, hi: number) => c >= lo && c < hi;
+      const U = [0, ...s.cutsU, s.len].filter((c) => inside(c, u0, u1)), V = [-s.wid / 2, ...s.cutsV, s.wid / 2].filter((c) => inside(c, v0, v1));
+      // along every line where the height breaks, from its higher side
+      const e = 0.03, d = 3;
+      const along = (at: number[], lo: number, hi: number, cross: number[], h: (p: number, q: number) => number, put: (p: number, q: number, z: number, back: number, on: number) => void) => {
+        const Q = cross.flatMap((c) => [c - e, c + e]);
+        for (let q = Math.ceil(lo / EDGE_STEP) * EDGE_STEP; q < hi; q += EDGE_STEP) Q.push(q);
+        for (const p of new Set(at)) for (const q of Q) {
+          const l = h(p - e, q), r = h(p + e, q), z = Math.max(l, r);
+          const back = z - h(p - d, q), on = z - h(p + d, q);
+          if (back + on > 0.3) put(p + (r > l ? e : -e), q, z, back, on);
+        }
+      };
+      along(U, v0, v1, V, H, (p, q, z, back, on) => keep(p, q, z, 1, 0, d, back, on));
+      along(V, u0, u1, U, (p, q) => H(q, p), (p, q, z, back, on) => keep(q, p, z, 0, 1, d, back, on));
+      // crests of logs, stones and ribs: wherever the ground bends down sharply on both sides
+      for (let u = Math.ceil(u0 / EDGE_STEP) * EDGE_STEP; u < u1; u += EDGE_STEP) for (let v = Math.ceil(v0 / EDGE_STEP) * EDGE_STEP; v < v1; v += EDGE_STEP) {
+        if (u <= 0 || u >= s.len || Math.abs(v) >= s.wid / 2) continue;
+        const z = s.h(u, v);
+        for (const [du, dv] of [[4, 0], [0, 4]]) {
+          const l = H(u - du, v - dv), r = H(u + du, v + dv);
+          if (Math.abs(z - l) > 5 || Math.abs(z - r) > 5 || z - (l + r) / 2 < 0.25) continue;
+          keep(u, v, z, du / 4, dv / 4, 4, z - l, z - r);
+          break;
+        }
+      }
+    }
+    return out;
   }
 }

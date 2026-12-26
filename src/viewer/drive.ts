@@ -518,6 +518,18 @@ class BeltView {
 const GONE = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
 const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyT', 'KeyC', 'KeyV', 'KeyG', 'Space', 'ShiftLeft', 'ShiftRight', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Digit1', 'Digit2', 'Digit3', 'Escape'];
 
+/**
+ * What the camera button goes through. `turn`: where the camera stands, degrees from the vehicle's heading;
+ * `far`, `up`: how far off and how high, shares of the usual distance; `follow`: it turns with the vehicle.
+ */
+const VIEWS = [
+  { name: 'За машиной', turn: 180, far: 1, up: 0.36, follow: true, on: false },
+  { name: 'Сбоку', turn: -90, far: 0.72, up: 0.12, follow: true, on: false },
+  { name: 'Сверху', turn: 180, far: 0.02, up: 1.1, follow: true, on: false },
+  { name: 'С крыши', turn: 180, far: 0, up: 0, follow: true, on: true },
+  { name: 'Свободная', turn: 135, far: 1.35, up: 0.8, follow: false, on: false },
+];
+
 /** One ride: made on entering the mode, `stop`ped on leaving it. */
 export class TestDrive {
   readonly sim: DriveSim;
@@ -535,8 +547,11 @@ export class TestDrive {
   private gear: number;
   private readonly gears: number[];
   private twoLevers = false;
-  private chase = true;
+  private shot = 0;
+  /** the camera on the vehicle: where it stands and what it looks at, the vehicle's frame */
+  private readonly roof: { from: THREE.Vector3; to: THREE.Vector3 };
   private yaw = 0;
+  private readonly fov: number;
   private focus = new THREE.Vector3();
   private shown = 0;
   private told = 0;
@@ -562,7 +577,9 @@ export class TestDrive {
     const btn = (ic: string, label: string, title: string, run: () => void) => h('button', { type: 'button', title, 'aria-label': title, onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); run(); } }, svgEl(icon(ic)), h('span', { class: 'lbl' }, label));
     const el = (cls: string, live = false) => h('div', { class: cls, ...(live ? { role: 'status', 'aria-live': 'polite' } : {}) });
     this.els = { speed: el('drive-speed'), where: el('drive-where'), tilt: el('drive-tilt'), passed: el('drive-passed'), list: el('drive-list'), say: el('drive-say', true), hint: el('drive-hint'), gears: h('div', { class: 'toolgroup drive-gears', role: 'group', 'aria-label': 'Газ' }) };
-    this.camBtn = btn('camera', 'Камера', 'Камера: за машиной или свободная (C)', () => this.toggleCamera());
+    this.camBtn = btn('camera', 'Камера', `Сменить вид (C): ${VIEWS.map((v) => v.name.toLowerCase()).join(', ')}`, () => this.nextView());
+    const ends = m.hull.flatMap((t) => t.pts), top0 = Math.max(...ends.map((p) => p.z)), x0 = Math.min(...ends.map((p) => p.x)), x1 = Math.max(...ends.map((p) => p.x));
+    this.roof = { from: new THREE.Vector3(x0 + 0.1 * (x1 - x0), 0, top0 + 0.35 * m.base), to: new THREE.Vector3(x1 + 0.6 * m.base, 0, 0) };
     this.fieldBtn = btn('snow', 'Снег', 'Снег вокруг препятствий вместо твёрдого пола (G)', () => this.setField(this.ground.field === 'snow' ? 'floor' : 'snow'));
     this.leverBtn = btn('sliders', 'Два рычага', 'Управление бортами по отдельности (V): Q/A — левый, E/D — правый', () => this.toggleLevers());
     this.hud = h('div', { class: 'drive-hud' },
@@ -584,6 +601,7 @@ export class TestDrive {
 
     // ---- the scene
     const scene = viewer.scene;
+    this.fov = viewer.camera.fov;
     const lent = viewer.setDrive(() => this.frame());
     this.vehicle = lent.vehicle;
     this.sun = lent.light;
@@ -645,6 +663,7 @@ export class TestDrive {
     }
     this.view.dispose();
     this.hud.remove();
+    this.lens(false);
     this.viewer.setDrive(null);
   }
 
@@ -652,7 +671,7 @@ export class TestDrive {
     if (code === 'Escape') this.leave();
     else if (code === 'KeyR') this.sim.upright();
     else if (code === 'KeyT') this.toStart();
-    else if (code === 'KeyC') this.toggleCamera();
+    else if (code === 'KeyC') this.nextView();
     else if (code === 'KeyV') this.toggleLevers();
     else if (code === 'KeyG') this.setField(this.ground.field === 'snow' ? 'floor' : 'snow');
     else if (code.startsWith('Digit')) this.setGear(+code[5] - 1);
@@ -677,9 +696,10 @@ export class TestDrive {
     this.syncButtons();
   }
 
-  private toggleCamera() {
-    this.chase = !this.chase;
-    this.yaw = this.sim.heading;
+  private nextView() {
+    this.shot = (this.shot + 1) % VIEWS.length;
+    this.news = { text: `Камера: ${VIEWS[this.shot].name.toLowerCase()}`, until: performance.now() + 1300 };
+    this.lookFrom();
     this.syncButtons();
   }
 
@@ -690,8 +710,7 @@ export class TestDrive {
   }
 
   private syncButtons() {
-    this.camBtn.setAttribute('aria-pressed', String(this.chase));
-    this.camBtn.querySelector('.lbl')!.textContent = this.chase ? 'За машиной' : 'Свободная';
+    this.camBtn.querySelector('.lbl')!.textContent = VIEWS[this.shot].name;
     this.leverBtn.setAttribute('aria-pressed', String(this.twoLevers));
     fill(this.els.gears, ...(this.gears.length > 1 ? this.gears.map((v, i) => h('button', {
       type: 'button', 'aria-pressed': String(i === this.gear), title: `Полный газ — до ${Math.round(v)} км/ч (${i + 1})`,
@@ -767,18 +786,31 @@ export class TestDrive {
     return new THREE.Vector3(x, z, -y);
   }
 
-  /** The camera behind and above the vehicle. */
+  /** The camera to where the view that is on has it. */
   private lookFrom() {
     const o = this.sim.origin();
     const c = this.viewer.controls, cam = this.viewer.camera;
+    const v = VIEWS[this.shot];
+    this.lens(v.on);
     this.focus = this.world(o[0], o[1], o[2] + 45);
     this.yaw = this.sim.heading;
     const d = Math.max(620, this.m.base * 4.4);
     c.target.copy(this.focus);
-    cam.position.copy(this.focus).add(new THREE.Vector3(-Math.cos(this.yaw) * d, d * 0.36, Math.sin(this.yaw) * d));
+    const a = this.yaw + (v.turn * Math.PI) / 180;
+    cam.position.copy(this.focus).add(new THREE.Vector3(Math.cos(a) * v.far * d, v.up * d, -Math.sin(a) * v.far * d));
   }
 
-  private frame() {
+  /** The camera on the vehicle sees wider, leans with it and leaves the mouse alone. */
+  private lens(on: boolean) {
+    const { camera: cam, controls: c } = this.viewer;
+    if (c.enabled === !on) return;
+    c.enabled = !on;
+    cam.fov = on ? 62 : this.fov;
+    cam.updateProjectionMatrix();
+    if (!on) cam.up.set(0, 1, 0);
+  }
+
+  private frame(): boolean {
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
@@ -804,7 +836,14 @@ export class TestDrive {
     this.focus.copy(f);
     c.target.copy(f);
     cam.position.add(by);
-    if (this.chase && (sim.R[8] > 0.3 || sim.rides())) {
+    const view = VIEWS[this.shot];
+    if (view.on) {
+      const M = this.vehicle.matrixWorld;
+      this.vehicle.updateMatrixWorld();
+      cam.position.copy(this.roof.from).applyMatrix4(M);
+      cam.up.set(0, 0, 1).transformDirection(M);
+      cam.lookAt(this.roof.to.clone().applyMatrix4(M));
+    } else if (view.follow && (sim.R[8] > 0.3 || sim.rides())) {
       const d = Math.atan2(Math.sin(sim.heading - this.yaw), Math.cos(sim.heading - this.yaw));
       const turn = d * (1 - Math.exp(-dt * 3.6));
       this.yaw += turn;
@@ -831,6 +870,7 @@ export class TestDrive {
       this.shown = now;
       this.tell(now);
     }
+    return view.on;
   }
 
   private readonly sandColor = new THREE.Color(0xd8bd86);

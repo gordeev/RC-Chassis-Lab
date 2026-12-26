@@ -147,8 +147,7 @@ export class Viewer {
       if (b) this.onAutoPlace(b.b.id);
     });
     const loop = () => {
-      this.drive?.frame();
-      this.controls.update();
+      if (!this.drive?.frame()) this.controls.update();
       this.renderer.render(this.scene, this.camera);
       this.labels.render(this.scene, this.camera);
       requestAnimationFrame(loop);
@@ -168,13 +167,14 @@ export class Viewer {
   }
 
   /** The test drive has the scene: what the editor's view was, to give it back. */
-  private drive: { frame: () => void; back: () => void } | null = null;
+  private drive: { frame: () => boolean; back: () => void } | null = null;
 
   /**
-   * Lend the scene to the test drive: `frame` runs before every picture. The editor's floor, dimensions,
+   * Lend the scene to the test drive: `frame` runs before every picture and says whether it
+   * has placed the camera itself. The editor's floor, dimensions,
    * clashes, highlights and picking step aside; null brings all of it back as it was.
    */
-  setDrive(frame: (() => void) | null): { vehicle: THREE.Group; light: THREE.DirectionalLight } {
+  setDrive(frame: (() => boolean) | null): { vehicle: THREE.Group; light: THREE.DirectionalLight } {
     this.drive?.back();
     this.drive = null;
     const light = this.scene.children.find((o): o is THREE.DirectionalLight => o instanceof THREE.DirectionalLight && o.castShadow)!;

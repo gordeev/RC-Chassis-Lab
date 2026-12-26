@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DriveSim } from '../src/drive/sim';
 import { STEP_HEIGHTS, Terrain, type Station } from '../src/drive/terrain';
 import type { ChassisType } from '../src/model/config';
-import { attempt, kmh, ride, run, sane } from './helpers/drive';
+import { attempt, kmh, ride, run, sane, holdLine } from './helpers/drive';
 
 const ground = new Terrain();
 
@@ -57,7 +57,12 @@ describe('test drive: the proving ground', () => {
 
   it('light vehicles float in the pool, the screw vehicle swims through it', async () => {
     const { model } = await ride('screw');
-    expect(attempt(model, ground, 'бассейн', 5, 40).ok).toBe(true);
+    const st = ground.stations[9], z = st.zones.find((q) => q.label === 'бассейн')!;
+    const s = new DriveSim(model, ground);
+    s.place(...Terrain.world(st, z.u0 - 60, 0), Math.atan2(st.dir[1], st.dir[0]));
+    // (one screw reaches the far bank first and turns it: the driver holds the line)
+    for (let t = 0; t < 40 && !s.info().passed.includes('бассейн'); t += 0.02) run(s, 0.02, { throttle: 1, steer: holdLine(s, st, z) });
+    expect(s.info().passed).toContain('бассейн');
   });
 
   it('the crawler gets over hills, stairs and logs', async () => {

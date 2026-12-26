@@ -3,7 +3,7 @@ import type { Assembly } from '../../src/assembly/types';
 import { buildDriveModel, type DriveModel } from '../../src/drive/model';
 import type { DrivePart } from '../../src/drive/rig';
 import { DriveSim, IDLE, type DriveInput } from '../../src/drive/sim';
-import { Terrain } from '../../src/drive/terrain';
+import { Terrain, type Station, type Zone } from '../../src/drive/terrain';
 import type { ChassisType, Config } from '../../src/model/config';
 import { PRESETS, VARIANTS, variantConfig } from '../../src/model/presets';
 import { evalForTests } from './checkRun';
@@ -49,6 +49,14 @@ export function run(sim: DriveSim, seconds: number, input: Partial<DriveInput> =
 export function sane(sim: DriveSim): boolean {
   const o = sim.origin();
   return [...o, ...sim.matrix(), sim.vx, sim.vy, sim.vz, sim.ox, sim.oy, sim.oz, ...sim.gv, ...sim.travel].every(Number.isFinite) && Math.abs(o[2]) < 1500;
+}
+
+/** How a driver turns the wheel to stay on the middle line of the zone. */
+export function holdLine(sim: DriveSim, st: Station, z: Zone): number {
+  const o = sim.origin();
+  const [, v] = Terrain.local(st, o[0], o[1]);
+  const off = Math.sin(Math.atan2(st.dir[1], st.dir[0]) - sim.heading) - (v - (z.v0 + z.v1) / 2) / 300;
+  return Math.max(-1, Math.min(1, 3 * off));
 }
 
 /** Drive at `speed` km/h at most straight over zone `label`; what came of it. */

@@ -1,14 +1,15 @@
 import { wheelAngle } from '../assembly/check';
 import { solveSteer } from '../assembly/linkage';
-import { apply, type Mat4 } from '../cad/transform';
+import { apply } from '../cad/transform';
 import { motorChannels } from '../model/catalog/boards';
 import { axleMotors, wheelsOf, wishboned, type Config } from '../model/config';
-import { beltSpec, sprocketPitchR, type Circle2 } from '../parts/tracks';
+import { beltPath, beltSpec, sprocketPitchR, type Circle2 } from '../parts/tracks';
 import { buildRig, turnAbout, type DriveAsm, type DrivePart, type Rig, type RigRoller, type V3 } from './rig';
+import { bodyShape, drumShape, onWheel, trackShape, wheelShape, type BodyMap, type Disc, type FlankPoint, type HullTile, type Section } from './shape';
 
 /**
  * The vehicle as the test drive sees it, taken from the assembly: masses, wheels (or tracks, or drums),
- * motors, springs, and the points of the body that can touch the ground.
+ * motors, springs. What of it can touch the ground: shape.ts.
  * Units: mm, kg, s; so a force is in mN (kg·mm/s²) and 1 N/mm of a spring is 1000.
  */
 
@@ -20,8 +21,17 @@ export type DriveKind = 'car' | 'tank' | 'screw';
 export interface RollerSpec extends RigRoller {
   /** width on the ground */
   w: number;
-  /** side outline, vehicle frame XZ (a wheel: its one circle) */
+  /** side outline, vehicle frame XZ (a wheel: its one circle; a drum: small circles at its corners) */
   circles: Circle2[];
+  /** the rounds it rolls on, along its axis (a track: the lines across it that are followed) */
+  discs: Disc[];
+  /** a drum: rounds across its own axis, from end to end (`off` along X) */
+  rings: Disc[];
+  /** points of its two sides */
+  flank: FlankPoint[];
+  /** radius along the axis (a track: `edge`, its loop's outline with the normals, vehicle frame) */
+  section?: Section;
+  edge?: { x: number; z: number; nx: number; nz: number }[];
   /** index of the speed it turns with (`DriveModel.shafts`) */
   shaft: number;
   /** turns with the steering: index into `asm.steer` */
@@ -51,10 +61,6 @@ export interface MotorDrive {
   hand: 1 | -1 | 0;
 }
 
-/** A point of the body or an axle that can touch: `on` 0 = body, 1 = front axle, 2 = rear axle. */
-export interface HullPoint { x: number; y: number; z: number; part: number; on: 0 | 1 | 2 }
-export interface HullTile { x0: number; x1: number; y0: number; y1: number; z: number; pts: HullPoint[]; on: 0 | 1 | 2 }
-
 export interface DriveModel {
   kind: DriveKind;
   type: Config['type'];
@@ -78,9 +84,11 @@ export interface DriveModel {
     /** angle of the left and the right wheel at every whole degree of the inner one, from -90 */
     wheel: { l: number; r: number }[];
   } | null;
-  /** lower outline of the body, in tiles; the points of its whole shell, for lying on a side or upside down */
+  /** the body's outside, in tiles, and as maps from its six sides */
   hull: HullTile[];
-  shell: HullPoint[];
+  maps: BodyMap[];
+  /** no part stands farther than this from the centre of gravity */
+  reach: number;
   partNames: string[];
   /** volumes that float or drag in water */
   volumes: { x: number; y: number; z: number; v: number; half: number }[];
@@ -120,9 +128,6 @@ const TREAD: Record<Config['wheels']['tread'], Record<string, number>> = {
   chevron: { floor: 0.95, snow: 1.3, sand: 1.15, bottom: 1.1 },
 };
 
-const CELL = 12;
-const TILE = 4;
-
 export function buildDriveModel(cfg: Config, asm: DriveAsm, parts: Map<string, DrivePart>, limit?: { left: number; right: number } | null): DriveModel {
   const kind: DriveKind = cfg.type === 'tank' || cfg.type === 'skid' ? 'tank' : cfg.type === 'screw' ? 'screw' : 'car';
   const mid = (p: DrivePart): V3 => [(p.min[0] + p.max[0]) / 2, (p.min[1] + p.max[1]) / 2, (p.min[2] + p.max[2]) / 2];
@@ -146,7 +151,7 @@ export function buildDriveModel(cfg: Config, asm: DriveAsm, parts: Map<string, D
 
   // ---- wheels, tracks or drums
   const rollers: RollerSpec[] = [];
-  const base = { shaft: 0, steer: -1, pitch: 1, susp: null, load: 0 };
+  const base = { shaft: 0, steer: -1, pitch: 1, susp: null, load: 0, discs: [], rings: [], flank: [] };
   let circles: Circle2[] = [];
   if (cfg.type === 'tank') {
     const t = cfg.tracks;
@@ -158,9 +163,11 @@ export function buildDriveModel(cfg: Config, asm: DriveAsm, parts: Map<string, D
     const lay = (rs: number, rw: number, ri: number): Circle2[] => [...at('sprocket').map((q) => ({ ...q, r: rs })), ...at('road-wheel').map((q) => ({ ...q, r: rw })), ...at('idler').map((q) => ({ ...q, r: ri }))];
     circles = bs ? lay(Rs + bs.e + bs.t / 2, rr + bs.toothH + bs.t / 2, Rs + bs.e + bs.t / 2) : lay(Rs + t.linkThickness / 2, rr + t.linkThickness / 2, Rs - 1 + t.linkThickness / 2);
     const out = bs ? bs.t / 2 + bs.grouserH : t.linkThickness / 2;
+    const outer = circles.map((q) => ({ ...q, r: q.r + out }));
+    const length = beltPath(outer).length;
     for (const side of [1, -1] as const) rollers.push({
       ...base, kind: 'track', side, x: 0, y: (side * cfg.body.track) / 2, z: circles[0].z, r: circles[0].r, w: t.width, front: true, shaft: side > 0 ? 0 : 1,
-      circles: circles.map((q) => ({ ...q, r: q.r + out })), grip: bs ? { floor: 1.05 } : { floor: 0.85, ice: 1.5 },
+      circles: outer, ...trackShape(outer, length, t.width, [0, (side * cfg.body.track) / 2, circles[0].z]), grip: bs ? { floor: 1.05 } : { floor: 0.85, ice: 1.5 },
     });
   } else if (cfg.type === 'screw') {
     const a = cfg.augers;
@@ -168,10 +175,9 @@ export function buildDriveModel(cfg: Config, asm: DriveAsm, parts: Map<string, D
     const drums = items.flatMap((q, inst) => (/^auger-[lr]$/.test(q.p?.id ?? '') ? [{ q, inst }] : [])).sort((p, o) => o.q.at[1] - p.q.at[1] || o.q.at[0] - p.q.at[0]);
     for (const { q, inst } of drums) {
       const L = q.p.max[2] - q.p.min[2];
-      const e = Math.min(L / 2, R);
       rollers.push({
         ...base, kind: 'drum', side: q.at[1] > 0 ? 1 : -1, x: q.at[0], y: q.at[1], z: q.at[2], r: R, w: L, front: q.at[0] > -1, shaft: rollers.length, pitch: a.lead / (2 * Math.PI) / R,
-        circles: [{ x: q.at[0] - L / 2 + e, z: q.at[2], r: R }, { x: q.at[0] + L / 2 - e, z: q.at[2], r: R }], grip: {}, screw: { inst, hand: q.p.id === 'auger-l' ? 1 : -1 },
+        ...drumShape(q, q.at), grip: {}, screw: { inst, hand: q.p.id === 'auger-l' ? 1 : -1 },
       });
     }
   } else {
@@ -182,7 +188,7 @@ export function buildDriveModel(cfg: Config, asm: DriveAsm, parts: Map<string, D
       const w = wheelsOf(cfg, !front).wheels;
       rollers.push({
         ...base, kind: 'wheel', side: at[1] >= 0 ? 1 : -1, x: at[0], y: at[1], z: at[2], r: w.d / 2, w: Math.min(w.w, p.max[2] - p.min[2]), front,
-        circles: [{ x: at[0], z: at[2], r: w.d / 2 }], steer: asm.steer.findIndex((g) => g.members.includes(k)), grip: TREAD[w.tread],
+        circles: [{ x: at[0], z: at[2], r: w.d / 2 }], ...wheelShape(items[k], onWheel(items, at, w.d / 2), at), steer: asm.steer.findIndex((g) => g.members.includes(k)), grip: TREAD[w.tread],
       });
     });
   }
@@ -328,12 +334,8 @@ export function buildDriveModel(cfg: Config, asm: DriveAsm, parts: Map<string, D
 
   // ---- the body's points
   const partNames: string[] = [];
-  const { hull, shell } = bodyPoints(items, rolling, rig, partNames);
-  // rims of the wheels, tracks and drums: what it lies on when it is on its side or upside down
-  for (const r of rollers) for (const c of r.circles) for (let i = 0; i < 8; i++) {
-    const a = (i * Math.PI) / 4;
-    for (const s of [-1, 1]) shell.push({ x: c.x + c.r * Math.cos(a), y: r.y + (r.kind === 'drum' ? s * r.r * 0.7 : (s * r.w) / 2), z: c.z + c.r * Math.sin(a), part: -1, on: 0 });
-  }
+  const { hull, maps } = bodyShape(items, (p) => p.group === 'wheels' || rolling.has(p.id), rig, partNames);
+  const reach = Math.max(...hull.flatMap((t) => t.pts).map((p) => Math.hypot(p.x - cg[0], p.y - cg[1])), ...rollers.flatMap((r) => r.circles.map((o) => Math.hypot(Math.abs(o.x - cg[0]) + o.r, Math.abs(r.y - cg[1]) + Math.max(r.w, r.kind === 'drum' ? 2 * r.r : 0) / 2)))) + 5;
 
   // ---- volumes in water: parts by lumps, and the air in tyres and drums
   const lumps = new Map<string, { x: number; y: number; z: number; v: number }>();
@@ -358,92 +360,11 @@ export function buildDriveModel(cfg: Config, asm: DriveAsm, parts: Map<string, D
   const t = asm.stats.turnRadius ?? null;
   const crossed = rollers.filter((r) => r.kind === 'drum').length === 4;
   return {
-    kind, type: cfg.type, mass, cg, inertia: I, rollers, shafts, motors, locks, steer, hull, shell, partNames, volumes, rig,
+    kind, type: cfg.type, mass, cg, inertia: I, rollers, shafts, motors, locks, steer, hull, maps, reach, partNames, volumes, rig,
     wetZ: wet.length ? Math.min(...wet) : 60, topSpeed, turnRadius: t, 
     base: cfg.type === 'screw' ? Math.max(...rollers.map((r) => r.x + r.w / 2)) - Math.min(...rollers.map((r) => r.x - r.w / 2)) : cfg.body.wheelbase,
     crossed, crab: crossed && motorChannels(cfg.boards) >= 4,
   };
-}
-
-/** Lower outline of everything that does not roll, on a grid of `CELL` mm, and a coarse shell round it. */
-function bodyPoints(items: { p: DrivePart; tf: Mat4 }[], rolling: Set<string>, rig: Rig, names: string[]): { hull: HullTile[]; shell: HullPoint[] } {
-  type Cell = { x: number; y: number; z: number; part: number };
-  const low = [new Map<number, Cell>(), new Map<number, Cell>(), new Map<number, Cell>()];
-  const high = new Map<number, HullPoint>();
-  const key = (i: number, j: number) => (i + 1000) * 4096 + (j + 1000);
-  items.forEach(({ p, tf }, k) => {
-    if (!p || p.group === 'wheels' || rolling.has(p.id)) return;
-    const on = rig.front?.members.has(k) ? 1 : rig.rear?.members.has(k) ? 2 : 0;
-    // (springs and links go with neither: the axle and the frame speak for them)
-    if ((rig.front || rig.rear) && /^(susp-link|shock-(?!tower)|leaf-spring|ds-)/.test(p.id)) return;
-    let part = names.indexOf(p.name);
-    if (part < 0) part = names.push(p.name) - 1;
-    const map = low[on];
-    const n = p.positions.length / 3;
-    const v = new Float64Array(n * 3);
-    for (let i = 0; i < n; i++) {
-      const x = p.positions[i * 3], y = p.positions[i * 3 + 1], z = p.positions[i * 3 + 2];
-      v[i * 3] = tf[0] * x + tf[4] * y + tf[8] * z + tf[12];
-      v[i * 3 + 1] = tf[1] * x + tf[5] * y + tf[9] * z + tf[13];
-      v[i * 3 + 2] = tf[2] * x + tf[6] * y + tf[10] * z + tf[14];
-    }
-    const put = (i: number, j: number, x: number, y: number, z: number) => {
-      const q = key(i, j);
-      const c = map.get(q);
-      if (!c) map.set(q, { x, y, z, part });
-      else if (z < c.z - 0.01) {
-        c.x = x;
-        c.y = y;
-        c.z = z;
-        c.part = part;
-      }
-    };
-    for (let i = 0; i < n; i++) {
-      const x = v[i * 3], y = v[i * 3 + 1], z = v[i * 3 + 2];
-      put(Math.floor(x / CELL), Math.floor(y / CELL), x, y, z);
-      // the shell: the farthest point of each direction cell
-      const s = 40;
-      for (const [a, b, c, d] of [[Math.round(x / s), Math.round(y / s), 0, z], [Math.round(x / s), Math.round(z / s), y > 0 ? 1 : 2, Math.abs(y)], [Math.round(y / s), Math.round(z / s), x > 0 ? 3 : 4, Math.abs(x)]] as const) {
-        const q = key(a, b) * 8 + c;
-        const h = high.get(q);
-        const was = !h ? -Infinity : c === 0 ? h.z : c < 3 ? Math.abs(h.y) : Math.abs(h.x);
-        if (d > was) high.set(q, { x, y, z, part, on: 0 });
-      }
-    }
-    for (let t = 0; t < p.indices.length; t += 3) {
-      const a = p.indices[t] * 3, b = p.indices[t + 1] * 3, c = p.indices[t + 2] * 3;
-      const ax = v[a], ay = v[a + 1], bx = v[b], by = v[b + 1], cx = v[c], cy = v[c + 1];
-      const det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
-      if (det >= -1e-6) continue; // (faces that look down are enough, their winding runs clockwise from above)
-      const i0 = Math.floor(Math.min(ax, bx, cx) / CELL), i1 = Math.floor(Math.max(ax, bx, cx) / CELL);
-      const j0 = Math.floor(Math.min(ay, by, cy) / CELL), j1 = Math.floor(Math.max(ay, by, cy) / CELL);
-      if (i1 - i0 < 1 && j1 - j0 < 1) continue;
-      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
-        const x = (i + 0.5) * CELL, y = (j + 0.5) * CELL;
-        const s = ((x - ax) * (cy - ay) - (cx - ax) * (y - ay)) / det, r = ((bx - ax) * (y - ay) - (x - ax) * (by - ay)) / det;
-        if (s < 0 || r < 0 || s + r > 1) continue;
-        put(i, j, x, y, v[a + 2] + s * (v[b + 2] - v[a + 2]) + r * (v[c + 2] - v[a + 2]));
-      }
-    }
-  });
-  const hull: HullTile[] = [];
-  low.forEach((map, on) => {
-    const tiles = new Map<number, HullTile>();
-    for (const c of map.values()) {
-      if (c.z > 160) continue;
-      const q = key(Math.floor(c.x / (CELL * TILE)), Math.floor(c.y / (CELL * TILE)));
-      const t = tiles.get(q) ?? { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, z: Infinity, pts: [], on: on as 0 | 1 | 2 };
-      t.x0 = Math.min(t.x0, c.x);
-      t.x1 = Math.max(t.x1, c.x);
-      t.y0 = Math.min(t.y0, c.y);
-      t.y1 = Math.max(t.y1, c.y);
-      t.z = Math.min(t.z, c.z);
-      t.pts.push({ ...c, on: on as 0 | 1 | 2 });
-      tiles.set(q, t);
-    }
-    hull.push(...tiles.values());
-  });
-  return { hull, shell: [...high.values()] };
 }
 
 /** Centre and axis (unit, to the left) of a roller with the wheels turned, vehicle frame, springs at rest. */
