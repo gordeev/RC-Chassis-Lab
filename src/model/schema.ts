@@ -176,7 +176,7 @@ export const SECTIONS: Section[] = [
       { kind: 'number', path: 'augers.bladeH', label: 'Высота лопасти', unit: 'мм', min: 2, max: 40, step: 0.5, hint: 'Выше — цепче в рыхлом, но больше нужен момент' },
       { kind: 'number', path: 'augers.lead', label: 'Шаг спирали', unit: 'мм', min: 20, max: 300, step: 1, hint: 'Сколько машина проходит за оборот шнека без пробуксовки. Меньше шаг — больше тяга, ниже скорость' },
       { kind: 'number', path: 'augers.starts', label: 'Лопастей на шнек', min: 1, max: 4, step: 1 },
-      { kind: 'info', text: (c) => `Длина шнека ${Math.round(c.body.length - 2 * (AUGER_BEAM_T + AUGER_GAP))} мм — от длины шасси; печатается стоя. Левый и правый — зеркальные.` },
+      { kind: 'info', text: (c) => `Длина шнека ${Math.round(c.body.length - 2 * (AUGER_BEAM_T + AUGER_GAP))} мм — от длины шасси; печатается стоя. Левый и правый — зеркальные. На снегу, песке и ковре машина разворачивается на месте; на твёрдом полу два шнека катят её боком, а не поворачивают.` },
     ],
   },
   {

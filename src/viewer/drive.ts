@@ -41,9 +41,10 @@ function speckle(g: CanvasRenderingContext2D, w: number, base: string, dots: str
 
 const FONT = "'DIN Alternate', Bahnschrift, 'D-DIN', 'Arial Narrow', sans-serif";
 const MAT = '#17392f';
+const SNOW = '#c3d0da';
 
 /** Side of a ground texture's square, mm. */
-const TILE: Record<Surface, number> = { floor: 500, wood: 420, stone: 240, sand: 260, carpet: 200, ice: 500, bottom: 200 };
+const TILE: Record<Surface, number> = { floor: 500, snow: 500, wood: 420, stone: 240, sand: 260, carpet: 200, ice: 500, bottom: 200 };
 
 function groundTexture(s: Surface): THREE.CanvasTexture {
   return texture(canvas(512, 512, (g) => {
@@ -67,6 +68,7 @@ function groundTexture(s: Surface): THREE.CanvasTexture {
         lines(W / 50, 'rgb(110 180 155 / 0.09)', 1);
         lines(W / 5, 'rgb(130 200 172 / 0.26)', 1.6);
         break;
+      case 'snow': speckle(g, W, '#dfe7ec', ['#d3dde4', '#edf2f5', '#cbd7df', '#f6f9fa'], 2600, 7, 29); break;
       case 'wood': {
         speckle(g, W, '#c39a66', ['#b98f5b', '#caa371', '#bd9460'], 900, 7, 3);
         const r = rng(5);
@@ -239,6 +241,41 @@ class Spray {
 }
 
 /** The proving ground as three.js objects (Z-up, turned with its group). */
+/** Pressed snow behind the wheels, tracks and screws: the last stretch of it. */
+class Trail {
+  readonly mesh: THREE.InstancedMesh;
+  private readonly n = 2400;
+  private next = 0;
+  private readonly was: { x: number; y: number; a: number }[] = [];
+  private readonly d = new THREE.Object3D();
+
+  constructor() {
+    this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ color: 0x8397a6, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), this.n);
+    this.mesh.frustumCulled = false;
+    this.mesh.receiveShadow = true;
+    this.mesh.count = 0;
+  }
+
+  /** Roller `i` stands at (x, y), pressing a patch of 2·long × 2·wide along `a`. */
+  press(i: number, x: number, y: number, a: number, long: number, wide: number) {
+    const w = this.was[i];
+    if (w && Math.hypot(x - w.x, y - w.y) < Math.min(long, wide) && Math.abs(Math.sin((a - w.a) / 2)) * 2 * Math.max(long, wide) < Math.min(long, wide)) return;
+    this.was[i] = { x, y, a };
+    this.d.position.set(x, y, 0.4);
+    this.d.rotation.z = a;
+    this.d.scale.set(2 * long, 2 * wide, 1);
+    this.d.updateMatrix();
+    this.mesh.setMatrixAt(this.next, this.d.matrix);
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.next = (this.next + 1) % this.n;
+    this.mesh.count = Math.max(this.mesh.count, this.next || this.n);
+  }
+
+  clear() {
+    this.mesh.count = this.next = this.was.length = 0;
+  }
+}
+
 class GroundView {
   readonly group = new THREE.Group();
   private readonly floor: THREE.Mesh;
@@ -246,14 +283,18 @@ class GroundView {
   private water: { mesh: THREE.Mesh; base: Float32Array } | null = null;
   private readonly signs: THREE.Group[] = [];
   readonly spray = new Spray();
+  readonly trail = new Trail();
+  private readonly marks: THREE.MeshBasicMaterial[] = [];
+  /** everything that is bare field: it changes with the season */
+  private readonly field: THREE.MeshStandardMaterial[] = [];
+  private readonly fieldMaps: Record<Terrain['field'], THREE.Texture>;
 
   constructor(ground: Terrain) {
     this.group.rotation.x = -Math.PI / 2;
     // the floor goes on for ever: a sheet that follows the vehicle, with holes where the stations lie
-    const map = groundTexture('floor');
+    this.fieldMaps = { floor: groundTexture('floor'), snow: groundTexture('snow') };
     const size = 40000;
-    map.repeat.set(size / TILE.floor, size / TILE.floor);
-    const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.94 });
+    const mat = new THREE.MeshStandardMaterial({ map: this.fieldMaps.floor, roughness: 0.94 });
     const rects = ground.stations.map((s) => {
       const a = Terrain.world(s, 0, -s.wid / 2), b = Terrain.world(s, s.len, s.wid / 2);
       return new THREE.Vector4(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]));
@@ -264,11 +305,24 @@ class GroundView {
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vAt;\nuniform vec4 holes[${rects.length}];`)
         .replace('void main() {', `void main() {\nfor (int i = 0; i < ${rects.length}; i++) { vec4 r = holes[i]; if (vAt.x > r.x && vAt.x < r.z && -vAt.z > r.y && -vAt.z < r.w) discard; }`);
     };
-    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
+    this.field.push(mat);
+    const sheet = new THREE.PlaneGeometry(size, size), uv = sheet.getAttribute('uv');
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * size) / TILE.floor, (uv.getY(i) * size) / TILE.floor);
+    this.floor = new THREE.Mesh(sheet, mat);
     this.floor.receiveShadow = true;
-    this.group.add(this.floor, this.spray.mesh);
+    this.group.add(this.floor, this.spray.mesh, this.trail.mesh);
     const mats = new Map<Surface, THREE.MeshStandardMaterial>();
     for (const s of ground.stations) this.group.add(this.station(s, mats));
+  }
+
+  /** Snow or the bare mat between the stations. */
+  setField(f: Terrain['field']) {
+    for (const m of this.field) {
+      m.map = this.fieldMaps[f];
+      m.color.set(f === 'snow' ? 0xc9ced2 : m === this.field[0] ? 0xffffff : 0xc8d8d0);
+    }
+    for (const m of this.marks) m.color.set(f === 'snow' ? 0x4a3a14 : 0xffffff);
+    this.trail.clear();
   }
 
   private station(s: Station, mats: Map<Surface, THREE.MeshStandardMaterial>): THREE.Group {
@@ -277,10 +331,11 @@ class GroundView {
     g.rotation.z = Math.atan2(s.dir[1], s.dir[0]);
     let mat = mats.get(s.surface);
     if (!mat) {
-      const map = groundTexture(s.surface);
+      const map = s.surface === 'floor' ? this.fieldMaps.floor : groundTexture(s.surface);
       mat = new THREE.MeshStandardMaterial({ map, roughness: s.surface === 'ice' ? 0.06 : s.surface === 'wood' ? 0.7 : 0.95 });
-      mat.color.set({ floor: 0xc8d8d0, sand: 0xc4b08a, wood: 0xcfc2ae, carpet: 0x7a7a7a, stone: 0xb4b4b0, ice: 0xffffff, bottom: 0xa8c4cc }[s.surface]);
+      mat.color.set({ floor: 0xc8d8d0, snow: 0xc9ced2, sand: 0xc4b08a, wood: 0xcfc2ae, carpet: 0x7a7a7a, stone: 0xb4b4b0, ice: 0xffffff, bottom: 0xa8c4cc }[s.surface]);
       mats.set(s.surface, mat);
+      if (s.surface === 'floor') this.field.push(mat);
     }
     const { geo, us, vs } = stationGeometry(s);
     const smooth = s.surface === 'sand';
@@ -326,6 +381,7 @@ class GroundView {
       const t = floorText(z.mark, 78, on && s.surface === 'wood' ? '#4a3212' : '#f3d462');
       t.position.set(u, v, at(u) + 0.8);
       if (on) t.rotation.set(0, -Math.atan2(at(u + 20) - at(u - 20), 40), -Math.PI / 2, 'YXZ');
+      if (!on || s.surface !== 'wood') this.marks.push(t.material as THREE.MeshBasicMaterial);
       g.add(t);
     }
     return g;
@@ -399,6 +455,7 @@ class GroundView {
   }
 
   dispose() {
+    for (const t of Object.values(this.fieldMaps)) t.dispose();
     this.group.traverse((o) => {
       const q = o as THREE.Mesh;
       q.geometry?.dispose();
@@ -459,7 +516,7 @@ class BeltView {
 }
 
 const GONE = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
-const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyT', 'KeyC', 'KeyV', 'Space', 'ShiftLeft', 'ShiftRight', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Digit1', 'Digit2', 'Digit3', 'Escape'];
+const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyT', 'KeyC', 'KeyV', 'KeyG', 'Space', 'ShiftLeft', 'ShiftRight', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Digit1', 'Digit2', 'Digit3', 'Escape'];
 
 /** One ride: made on entering the mode, `stop`ped on leaving it. */
 export class TestDrive {
@@ -488,6 +545,9 @@ export class TestDrive {
   private readonly out: (() => void)[] = [];
   private readonly els: Record<'speed' | 'where' | 'tilt' | 'passed' | 'list' | 'say' | 'hint' | 'gears', HTMLElement>;
   private readonly camBtn: HTMLButtonElement;
+  private readonly fieldBtn: HTMLButtonElement;
+  /** seconds the steering key has been held where two screws cannot turn */
+  private sideways = 0;
   private readonly leverBtn: HTMLButtonElement;
 
   constructor(private readonly viewer: Viewer, private readonly host: HTMLElement, private readonly m: DriveModel, parts: Map<string, DrivePart>, private readonly leave: () => void) {
@@ -503,6 +563,7 @@ export class TestDrive {
     const el = (cls: string, live = false) => h('div', { class: cls, ...(live ? { role: 'status', 'aria-live': 'polite' } : {}) });
     this.els = { speed: el('drive-speed'), where: el('drive-where'), tilt: el('drive-tilt'), passed: el('drive-passed'), list: el('drive-list'), say: el('drive-say', true), hint: el('drive-hint'), gears: h('div', { class: 'toolgroup drive-gears', role: 'group', 'aria-label': 'Газ' }) };
     this.camBtn = btn('camera', 'Камера', 'Камера: за машиной или свободная (C)', () => this.toggleCamera());
+    this.fieldBtn = btn('snow', 'Снег', 'Снег вокруг препятствий вместо твёрдого пола (G)', () => this.setField(this.ground.field === 'snow' ? 'floor' : 'snow'));
     this.leverBtn = btn('sliders', 'Два рычага', 'Управление бортами по отдельности (V): Q/A — левый, E/D — правый', () => this.toggleLevers());
     this.hud = h('div', { class: 'drive-hud' },
       h('div', { class: 'drive-top' },
@@ -511,7 +572,7 @@ export class TestDrive {
           h('span', { class: 'sep' }),
           btn('reset', 'На колёса', 'Поставить на колёса, где стоит (R)', () => this.sim.upright()),
           btn('undo', 'К старту', 'Вернуть на старт (T)', () => this.toStart()),
-          h('span', { class: 'sep' }), this.camBtn, m.kind === 'car' ? null : this.leverBtn),
+          h('span', { class: 'sep' }), this.camBtn, this.fieldBtn, m.kind === 'car' ? null : this.leverBtn),
         h('div', { class: 'drive-card' }, this.els.passed, this.els.list)),
       this.els.say,
       h('div', { class: 'drive-foot' },
@@ -531,8 +592,8 @@ export class TestDrive {
     const was = { l: sh.left, r: sh.right, t: sh.top, b: sh.bottom, bg: scene.background };
     Object.assign(sh, { left: -750, right: 750, top: 750, bottom: -750 });
     sh.updateProjectionMatrix();
-    scene.background = new THREE.Color(MAT);
-    scene.fog = new THREE.Fog(MAT, 5000, 15000);
+    // screws are made for snow: there they turn on the spot
+    this.setField(m.kind === 'screw' ? 'snow' : 'floor');
     this.out.push(() => {
       Object.assign(sh, { left: was.l, right: was.r, top: was.t, bottom: was.b });
       sh.updateProjectionMatrix();
@@ -593,7 +654,17 @@ export class TestDrive {
     else if (code === 'KeyT') this.toStart();
     else if (code === 'KeyC') this.toggleCamera();
     else if (code === 'KeyV') this.toggleLevers();
+    else if (code === 'KeyG') this.setField(this.ground.field === 'snow' ? 'floor' : 'snow');
     else if (code.startsWith('Digit')) this.setGear(+code[5] - 1);
+  }
+
+  private setField(f: Terrain['field']) {
+    this.ground.field = f;
+    this.view.setField(f);
+    const far = f === 'snow' ? SNOW : MAT;
+    this.viewer.scene.background = new THREE.Color(far);
+    this.viewer.scene.fog = new THREE.Fog(far, 5000, 15000);
+    this.fieldBtn.setAttribute('aria-pressed', String(f === 'snow'));
   }
 
   private toStart() {
@@ -628,8 +699,8 @@ export class TestDrive {
     }, `${v < 10 ? +v.toFixed(1) : Math.round(v)}`)) : []), this.gears.length > 1 ? h('span', { class: 'drive-unit' }, 'км/ч') : null);
     const k = (s: string) => h('kbd', {}, s);
     const move = this.twoLevers ? [k('Q'), k('A'), ' левый борт ', k('E'), k('D'), ' правый ', k('W'), k('S'), ' оба']
-      : [k('W'), k('S'), ' газ, назад ', k('A'), k('D'), this.m.kind === 'car' ? ' руль' : this.m.kind === 'screw' ? ' боком, на мягком — поворот' : ' поворот, на месте тоже'];
-    fill(this.els.hint, h('span', {}, ...move), h('span', {}, k('пробел'), ' тормоз ', k('Shift'), ' медленно'), h('span', {}, k('R'), ' на колёса ', k('T'), ' к старту ', k('C'), ' камера'), h('span', {}, 'мышь — обзор, колесо — ближе'));
+      : [k('W'), k('S'), ' газ, назад ', k('A'), k('D'), this.m.kind === 'car' ? ' руль' : this.m.kind === 'screw' ? ' поворот, на твёрдом — боком' : ' поворот, на месте тоже'];
+    fill(this.els.hint, h('span', {}, ...move), h('span', {}, k('пробел'), ' тормоз ', k('Shift'), ' медленно'), h('span', {}, k('R'), ' на колёса ', k('T'), ' к старту ', k('C'), ' камера ', k('G'), ' снег'), h('span', {}, 'мышь — обзор, колесо — ближе'));
   }
 
   /** Arrows for a finger (shown on touch screens). */
@@ -709,6 +780,7 @@ export class TestDrive {
     const { sim, m } = this;
     const input = this.input(dt);
     sim.advance(dt, input);
+    this.sideways = m.kind === 'screw' && !input.levers && Math.abs(input.steer) > 0.3 && !sim.bites() ? this.sideways + dt : 0;
 
     // ---- the vehicle
     const moves = poseRig(m.rig, m.rollers, { steer: sim.steer, q: sim.travel, path: sim.path }, this.steerCache);
@@ -774,6 +846,8 @@ export class TestDrive {
       if (st?.surface === 'sand') {
         this.view.rut(px, py, sim.heading, long, wide, sim.sink[i]);
         if (Math.random() < dt * Math.min(60, slip / 12)) this.view.spray.add([px + R[0] * back * r.r * 0.6, py + R[1] * back * r.r * 0.6, pz - r.r * 0.7], [R[0] * back * (150 + slip * 0.5) + (Math.random() - 0.5) * 160, R[1] * back * (150 + slip * 0.5) + (Math.random() - 0.5) * 160, 250 + Math.random() * Math.min(900, slip * 0.7)], this.sandColor);
+      } else if (!st && ground.field === 'snow') {
+        if (sim.pressed[i] > 0) this.view.trail.press(i, px, py, Math.atan2(R[1], R[0]) + (r.kind === 'wheel' && r.front ? (sim.steer * Math.PI) / 180 : 0), long, r.kind === 'drum' ? r.r * 0.45 : wide);
       } else if (st?.water !== undefined && pz - r.r < st.water && Math.random() < dt * Math.min(50, (v + slip) / 14)) {
         this.view.spray.add([px, py, st.water + 1], [sim.vx * 0.5 + (Math.random() - 0.5) * 420, sim.vy * 0.5 + (Math.random() - 0.5) * 420, 260 + Math.random() * Math.min(1100, v * 0.8 + 200)], this.waterColor);
       }
@@ -796,8 +870,9 @@ export class TestDrive {
       fill(e.list, ...i.passed.slice(-6).reverse().map((t) => h('div', {}, svgEl(icon('ok')), t)));
     } else if (!e.passed.childElementCount) fill(e.passed, h('span', {}, 'Пройдено'), h('b', {}, `0 из ${all}`));
     const bad = i.stuck?.text ?? (i.wet > 2 ? `Вода выше электроники на ${Math.round(i.wet)} мм` : '');
-    const text = bad || (now < this.news.until ? this.news.text : '');
-    if (e.say.textContent !== text) e.say.textContent = text;
+    const text = bad || (now < this.news.until ? this.news.text : this.sideways > 0.6 ? 'На твёрдом два шнека не поворачивают, а катят машину боком. Поворот — на снегу (G), песке и ковре' : '');
+    // (an old text stays while its plate fades out)
+    if (text && e.say.textContent !== text) e.say.textContent = text;
     e.say.className = `drive-say${text ? ' on' : ''}${bad ? ' bad' : ''}`;
   }
 }

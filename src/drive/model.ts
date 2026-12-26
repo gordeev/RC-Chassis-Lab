@@ -107,10 +107,10 @@ function motorPower(c: Config): number {
 
 /** Grip of a tread on each surface against plain rubber (see SURFACE in sim.ts). */
 const TREAD: Record<Config['wheels']['tread'], Record<string, number>> = {
-  slick: { floor: 1.05, sand: 0.7, bottom: 0.8, stone: 0.95, carpet: 0.95 },
-  knobby: { floor: 0.95, sand: 1.05, bottom: 1.05 },
-  crawler: { floor: 1.05, sand: 1, stone: 1.2, wood: 1.1 },
-  chevron: { floor: 0.95, sand: 1.15, bottom: 1.1 },
+  slick: { floor: 1.05, snow: 0.8, sand: 0.7, bottom: 0.8, stone: 0.95, carpet: 0.95 },
+  knobby: { floor: 0.95, snow: 1.25, sand: 1.05, bottom: 1.05 },
+  crawler: { floor: 1.05, snow: 1.2, sand: 1, stone: 1.2, wood: 1.1 },
+  chevron: { floor: 0.95, snow: 1.3, sand: 1.15, bottom: 1.1 },
 };
 
 const CELL = 12;

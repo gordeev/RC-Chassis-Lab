@@ -4,10 +4,10 @@
  * Every station is written once in its own frame: `u` from its entrance onward, `v` across it (0 = its middle).
  */
 
-export type Surface = 'floor' | 'wood' | 'stone' | 'sand' | 'carpet' | 'ice' | 'bottom';
+export type Surface = 'floor' | 'snow' | 'wood' | 'stone' | 'sand' | 'carpet' | 'ice' | 'bottom';
 
 export const SURFACE_NAME: Record<Surface, string> = {
-  floor: 'пол', wood: 'фанера', stone: 'камни', sand: 'песок', carpet: 'ковёр', ice: 'лёд', bottom: 'дно бассейна',
+  floor: 'пол', snow: 'снег', wood: 'фанера', stone: 'камни', sand: 'песок', carpet: 'ковёр', ice: 'лёд', bottom: 'дно бассейна',
 };
 
 /** A stretch to drive through: passed when the vehicle's middle goes in at one end (u0) and out at the other. */
@@ -293,6 +293,8 @@ export class Terrain {
   readonly stations: Station[];
   /** the drawn field: everything outside is floor */
   readonly half = 3000;
+  /** what lies between the stations: a hard floor, or packed snow (screws turn on that only) */
+  field: 'floor' | 'snow' = 'floor';
   private readonly peak = new Map<number, number>();
 
   constructor(stations?: Station[]) {
@@ -332,7 +334,12 @@ export class Terrain {
   }
 
   surface(x: number, y: number): Surface {
-    return this.stationAt(x, y)?.surface ?? 'floor';
+    return this.kind(this.stationAt(x, y));
+  }
+
+  /** What a station is made of, null = the field itself (a station of bare floor changes with it). */
+  kind(s: Station | null): Surface {
+    return s && s.surface !== 'floor' ? s.surface : this.field;
   }
 
   /** Water level at a point, null on dry ground. */

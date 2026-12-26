@@ -25,6 +25,7 @@ export const IDLE: DriveInput = { throttle: 0, steer: 0, brake: false, limit: 1,
 /** Grip and drag of the ground: friction, rolling resistance, and the friction of the bare body on it. */
 const SURFACE: Record<Surface, { mu: number; roll: number; body: number }> = {
   floor: { mu: 0.9, roll: 0.018, body: 0.3 },
+  snow: { mu: 0.32, roll: 0.05, body: 0.1 },
   wood: { mu: 0.85, roll: 0.018, body: 0.32 },
   stone: { mu: 0.8, roll: 0.03, body: 0.4 },
   sand: { mu: 0.6, roll: 0.03, body: 0.5 },
@@ -32,6 +33,8 @@ const SURFACE: Record<Surface, { mu: number; roll: number; body: number }> = {
   ice: { mu: 0.1, roll: 0.01, body: 0.06 },
   bottom: { mu: 0.55, roll: 0.02, body: 0.25 },
 };
+/** Ground that a screw's blade cuts into. */
+const SOFT = new Set<Surface>(['snow', 'sand', 'carpet']);
 /** Pressure a sand of the box carries per mm of depth, mN/mm² per mm (Bekker's k for dry sand). */
 const SAND_K = 1.5;
 const WATER = 1e-6; // kg/mm³
@@ -41,6 +44,12 @@ const ROSE = Array.from({ length: 12 }, (_, i) => [Math.cos((i * Math.PI) / 6), 
 const SWEEPS = 12;
 /** Fastest turn on the spot, rad/s. */
 const TURN = 5.5;
+/** The same of two screws, whose long blades scrape the ground all the way round. */
+const SCREW_TURN = 2.5;
+/** Two screws turning against each other on a hard floor roll the vehicle sideways: no faster than this, mm/s. */
+const SCREW_SIDE = 350;
+/** How deep wheels and blades press packed snow and a carpet, mm. */
+const GIVE: Partial<Record<Surface, number>> = { snow: 4, carpet: 3 };
 
 interface Contact {
   key: number;
@@ -100,7 +109,8 @@ export class DriveSim {
   readonly path: Float64Array;
   readonly sink: Float64Array;
   private readonly dig: Float64Array;
-  private readonly pressed: Float64Array;
+  /** load on every roller, mN (smoothed) */
+  readonly pressed: Float64Array;
   steer = 0;
   time = 0;
   readonly passed: string[] = [];
@@ -337,13 +347,17 @@ export class DriveSim {
 
   /** Throttle of a motor, -1 … 1. */
   private demand(side: 1 | -1 | 0, input: DriveInput): number {
-    const k = input.limit;
+    let k = input.limit;
     if (side === 0) return input.throttle * k;
     if (input.levers) return (side > 0 ? input.levers.l : input.levers.r) * k;
+    const screw = this.m.kind === 'screw', bites = screw && this.bites();
+    // screws that lost their hold on a hard floor spin the vehicle like a top: the driver lets the gas go
+    if (screw && !bites) k *= Math.max(0, Math.min(1, input.steer ? 1.6 - Math.abs(this.oz) : 1.3 - 4 * Math.abs(this.oz)));
     // turning on the move slows the inner side down to a stop; on the spot the sides run against each other.
     // Fast ones turn with less than their full speed, like the mixer of a real one: nobody steers a top
     const t = input.throttle;
-    const turn = (side > 0 ? -1 : 1) * input.steer * Math.min(k, (TURN * this.halfTrack) / this.m.topSpeed);
+    const rim = !screw ? TURN * this.halfTrack : bites ? SCREW_TURN * this.halfTrack : SCREW_SIDE * this.m.rollers[0].pitch;
+    const turn = (side > 0 ? -1 : 1) * input.steer * Math.min(k, rim / this.m.topSpeed);
     const u = Math.abs(t) > 0.05 ? t * k + turn * Math.max(0.6, Math.abs(t)) * 0.85 : turn;
     return Math.max(-k, Math.min(k, u));
   }
@@ -367,16 +381,31 @@ export class DriveSim {
     return null;
   }
 
-  /** Ground height, sand lowered by the rut `sink`. */
+  private rut(surf: Surface, sink: number): number {
+    return surf === 'sand' ? sink : Math.min(sink, GIVE[surf] ?? 0);
+  }
+
+  /** Do the screws' blades bite here, so that they can turn the vehicle? On a hard floor they only roll. */
+  bites(): boolean {
+    return this.m.rollers.every((_, i) => {
+      const o = this.arm(this.at[i].at);
+      const x = this.x + o[0], y = this.y + o[1];
+      const level = this.stationAt(x, y)?.water;
+      const surf = this.surfaceAt(x, y);
+      return SOFT.has(surf) || (level !== undefined && this.height(x, y) < level - 20);
+    });
+  }
+
+  /** Ground height, soft ground lowered by the rut `sink`. */
   private height(x: number, y: number, sink = 0): number {
     for (const s of this.near) {
       const dx = x - s.at[0], dy = y - s.at[1];
       const u = dx * s.dir[0] + dy * s.dir[1];
       if (u < 0 || u > s.len) continue;
       const v = -dx * s.dir[1] + dy * s.dir[0];
-      if (v >= -s.wid / 2 && v <= s.wid / 2) return s.h(u, v) - (s.surface === 'sand' ? sink : s.surface === 'carpet' ? Math.min(sink, 3) : 0);
+      if (v >= -s.wid / 2 && v <= s.wid / 2) return s.h(u, v) - this.rut(this.ground.kind(s), sink);
     }
-    return 0;
+    return -this.rut(this.ground.field, sink);
   }
 
   // ---------------------------------------------------------------- contacts of a wheel, a track, a drum
@@ -459,7 +488,7 @@ export class DriveSim {
   }
 
   private surfaceAt(x: number, y: number): Surface {
-    return this.stationAt(x, y)?.surface ?? 'floor';
+    return this.ground.kind(this.stationAt(x, y));
   }
 
   /** The nearest points of the ground's profile to (cu, cv) within `far`, one per dip and corner, nearest first. */
@@ -907,9 +936,9 @@ export class DriveSim {
       this.dof(a, w.shaft, -p * e);
       dir(b, (p * tx + hand * sx) * e, (p * ty + hand * sy) * e, (p * tz + hand * sz) * e);
       this.dof(b, w.shaft, e);
-      const bite = c.surf === 'sand' || c.surf === 'carpet';
+      const bite = SOFT.has(c.surf);
       a.mu = c.surf === 'ice' ? 0.35 : bite ? 0.85 : g.mu * 0.8;
-      b.mu = c.surf === 'ice' ? 0.05 : bite ? 0.2 : 0.13;
+      b.mu = c.surf === 'ice' ? 0.05 : c.surf === 'snow' ? 0.08 : bite ? 0.2 : 0.13;
     } else {
       dir(a, tx, ty, tz);
       if (w) this.dof(a, w.shaft, -1);
@@ -946,7 +975,7 @@ export class DriveSim {
       this.seal(r);
       r.hi = SURFACE[surf].roll * (w.kind === 'track' ? 2 : 1) * N * h;
       r.lo = -r.hi;
-      if (surf !== 'sand' && surf !== 'carpet') return;
+      if (!SOFT.has(surf)) return;
       // pushing sand aside: the rut's cross-section times the pressure it takes
       const z = this.sink[i];
       const face = w.kind === 'drum' ? w.r : w.w;
@@ -1004,7 +1033,7 @@ export class DriveSim {
         this.sink[k] += (want - this.sink[k]) * Math.min(1, h / 0.06);
       } else {
         this.dig[k] = 0;
-        this.sink[k] += ((surf === 'carpet' ? 3 : 0) - this.sink[k]) * Math.min(1, h / 0.06);
+        this.sink[k] += ((GIVE[surf] ?? 0) - this.sink[k]) * Math.min(1, h / 0.06);
       }
     });
   }
@@ -1142,7 +1171,7 @@ export class DriveSim {
     const deg = 180 / Math.PI;
     const o = this.origin();
     const st = this.ground.stationAt(o[0], o[1]);
-    const surf = st?.surface ?? 'floor';
+    const surf = this.ground.kind(st);
     return {
       speed: (this.forward * 3.6) / 1000,
       pitch: Math.asin(Math.max(-1, Math.min(1, R[2]))) * deg,
