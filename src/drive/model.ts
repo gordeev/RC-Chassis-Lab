@@ -1,6 +1,7 @@
 import { wheelAngle } from '../assembly/check';
 import { solveSteer } from '../assembly/linkage';
 import { apply, type Mat4 } from '../cad/transform';
+import { motorChannels } from '../model/catalog/boards';
 import { axleMotors, wheelsOf, wishboned, type Config } from '../model/config';
 import { beltSpec, sprocketPitchR, type Circle2 } from '../parts/tracks';
 import { buildRig, turnAbout, type DriveAsm, type DrivePart, type Rig, type RigRoller, type V3 } from './rig';
@@ -46,6 +47,8 @@ export interface MotorDrive {
   /** what holds the shafts with the throttle released */
   hold: number;
   side: 1 | -1 | 0;
+  /** the thread of the screw it turns, 0 = not a screw */
+  hand: 1 | -1 | 0;
 }
 
 /** A point of the body or an axle that can touch: `on` 0 = body, 1 = front axle, 2 = rear axle. */
@@ -87,6 +90,10 @@ export interface DriveModel {
   turnRadius: number | null;
   /** wheelbase, or the length on the ground */
   base: number;
+  /** four screws, the threads crossed: they turn it on the spot on any ground */
+  crossed: boolean;
+  /** and a motor channel for each: it drives sideways too */
+  crab: boolean;
   rig: Rig;
 }
 
@@ -158,13 +165,13 @@ export function buildDriveModel(cfg: Config, asm: DriveAsm, parts: Map<string, D
   } else if (cfg.type === 'screw') {
     const a = cfg.augers;
     const R = a.d / 2 + a.bladeH;
-    for (const side of [1, -1] as const) {
-      const q = items.find((o) => o.p?.id === (side > 0 ? 'auger-l' : 'auger-r'))!;
+    const drums = items.flatMap((q, inst) => (/^auger-[lr]$/.test(q.p?.id ?? '') ? [{ q, inst }] : [])).sort((p, o) => o.q.at[1] - p.q.at[1] || o.q.at[0] - p.q.at[0]);
+    for (const { q, inst } of drums) {
       const L = q.p.max[2] - q.p.min[2];
       const e = Math.min(L / 2, R);
       rollers.push({
-        ...base, kind: 'drum', side, x: q.at[0], y: q.at[1], z: q.at[2], r: R, w: L, front: true, shaft: side > 0 ? 0 : 1, pitch: a.lead / (2 * Math.PI) / R,
-        circles: [{ x: q.at[0] - L / 2 + e, z: q.at[2], r: R }, { x: q.at[0] + L / 2 - e, z: q.at[2], r: R }], grip: {},
+        ...base, kind: 'drum', side: q.at[1] > 0 ? 1 : -1, x: q.at[0], y: q.at[1], z: q.at[2], r: R, w: L, front: q.at[0] > -1, shaft: rollers.length, pitch: a.lead / (2 * Math.PI) / R,
+        circles: [{ x: q.at[0] - L / 2 + e, z: q.at[2], r: R }, { x: q.at[0] + L / 2 - e, z: q.at[2], r: R }], grip: {}, screw: { inst, hand: q.p.id === 'auger-l' ? 1 : -1 },
       });
     }
   } else {
@@ -216,7 +223,7 @@ export function buildDriveModel(cfg: Config, asm: DriveAsm, parts: Map<string, D
   const wheelsF = rollers.filter((r) => r.kind === 'wheel' && r.front), wheelsR = rollers.filter((r) => r.kind === 'wheel' && !r.front);
   const xF = wheelsF[0]?.x ?? 0, xR = wheelsR[0]?.x ?? 0;
   const shareF = xF > xR ? Math.max(0.1, Math.min(0.9, (cg[0] - xR) / (xF - xR))) : 0.5;
-  for (const r of rollers) r.load = (mass * G * (r.kind === 'wheel' ? (r.front ? shareF : 1 - shareF) : 1)) / 2;
+  for (const r of rollers) r.load = (mass * G * (r.kind === 'wheel' ? (r.front ? shareF : 1 - shareF) : 2 / rollers.length)) / 2;
 
   const partMass = (k: number) => items[k].m;
   for (const front of [true, false]) {
@@ -247,7 +254,7 @@ export function buildDriveModel(cfg: Config, asm: DriveAsm, parts: Map<string, D
   const locks: DriveModel['locks'] = [];
   const spinMass = (r: RollerSpec): number => {
     if (r.kind === 'track') return items.filter((q) => q.p && rolling.has(q.p.id) && Math.sign(q.at[1]) === r.side).reduce((s, q) => s + q.m, 0) * 0.8;
-    if (r.kind === 'drum') return items.filter((q) => q.p?.id.startsWith('auger-') && Math.sign(q.at[1]) === r.side && rolling.has(q.p.id)).reduce((s, q) => s + q.m, 0) * 0.5;
+    if (r.screw) return items[r.screw.inst].m * 0.5;
     return items.filter((q) => q.p?.group === 'wheels' && Math.sign(q.at[1]) === r.side && Math.sign(q.at[0]) === (r.front ? 1 : -1)).reduce((s, q) => s + q.m, 0) * 0.7;
   };
   const shaft = (side: ShaftSpec['side'], list: RollerSpec[]): number => {
@@ -271,12 +278,13 @@ export function buildDriveModel(cfg: Config, asm: DriveAsm, parts: Map<string, D
     const R = rollers.find((r) => list.includes(r.shaft))!.r;
     const add = (n * 0.5 * rotor * (0.35 * cfg.motor.d) ** 2 * ratio ** 2) / R ** 2;
     for (const s of list) shafts[s].mass += Math.min(add, mass * 1.5) / list.length;
-    motors.push({ shafts: list, force, speed, side, hold: force * (geared ? 0.5 : 0.05) });
+    const hand = rollers.find((r) => list.includes(r.shaft))!.screw?.hand ?? 0;
+    motors.push({ shafts: list, force, speed, side, hand, hold: force * (geared ? 0.5 : 0.05) });
   };
   if (cfg.type === 'tank' || cfg.type === 'screw') {
     const pull = cfg.type === 'screw' ? 1 / rollers[0].pitch : 1;
     // (the blades slide along themselves all the time: most of a drum's drag)
-    for (const r of rollers) drive([shaft(r.side, [r])], nMotors / 2, r.side, pull, cfg.type === 'screw' ? 0.14 : 0.04);
+    for (const r of rollers) drive([shaft(r.side, [r])], nMotors / rollers.length, r.side, pull, cfg.type === 'screw' ? 0.14 : 0.04);
   } else if (cfg.type === 'skid') {
     for (const r of rollers) {
       const s = shaft(r.side, [r]);
@@ -348,9 +356,12 @@ export function buildDriveModel(cfg: Config, asm: DriveAsm, parts: Map<string, D
   const wet = items.filter((q) => q.p && (q.p.finish === 'battery' || q.p.finish === 'pcb' || q.p.finish === 'servo')).map((q) => q.at[2]);
 
   const t = asm.stats.turnRadius ?? null;
+  const crossed = rollers.filter((r) => r.kind === 'drum').length === 4;
   return {
     kind, type: cfg.type, mass, cg, inertia: I, rollers, shafts, motors, locks, steer, hull, shell, partNames, volumes, rig,
-    wetZ: wet.length ? Math.min(...wet) : 60, topSpeed, turnRadius: t, base: cfg.type === 'screw' ? rollers[0].w : cfg.body.wheelbase,
+    wetZ: wet.length ? Math.min(...wet) : 60, topSpeed, turnRadius: t, 
+    base: cfg.type === 'screw' ? Math.max(...rollers.map((r) => r.x + r.w / 2)) - Math.min(...rollers.map((r) => r.x - r.w / 2)) : cfg.body.wheelbase,
+    crossed, crab: crossed && motorChannels(cfg.boards) >= 4,
   };
 }
 

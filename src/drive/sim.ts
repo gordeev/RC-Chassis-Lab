@@ -1,4 +1,4 @@
-import { G, rollerAt, type DriveModel, type HullPoint, type RollerSpec } from './model';
+import { G, rollerAt, type DriveModel, type HullPoint, type MotorDrive, type RollerSpec } from './model';
 import { SURFACE_NAME, Terrain, type Station, type Surface, type Zone } from './terrain';
 
 /**
@@ -18,9 +18,11 @@ export interface DriveInput {
   limit: number;
   /** the two sides on their own (tank, skid, screw), -1 … 1 */
   levers: { l: number; r: number } | null;
+  /** sideways, + = left: four screws only (`DriveModel.crab`) */
+  crab: number;
 }
 
-export const IDLE: DriveInput = { throttle: 0, steer: 0, brake: false, limit: 1, levers: null };
+export const IDLE: DriveInput = { throttle: 0, steer: 0, brake: false, limit: 1, levers: null, crab: 0 };
 
 /** Grip and drag of the ground: friction, rolling resistance, and the friction of the bare body on it. */
 const SURFACE: Record<Surface, { mu: number; roll: number; body: number }> = {
@@ -129,6 +131,8 @@ export class DriveSim {
   private zoneIn = new Map<Zone, -1 | 1 | 0>();
   private zoneU = new Map<Station, number>();
   private stuckFor = 0;
+  /** seconds the driver has asked for sideways only and not got it */
+  private aside = 0;
   private stuckAt = { x: 0, y: 0, a: 0 };
   private hold = { hull: new Map<number, number>(), wall: 0, blunt: 0 };
   private last: DriveInput = IDLE;
@@ -367,24 +371,29 @@ export class DriveSim {
     if (this.R[8] > -0.3) return input;
     const screw = this.m.kind === 'screw', w = screw ? 1 : -1;
     const { levers: l } = input;
-    const same = this.m.kind === 'tank' || (screw && !this.bites()); // (screws on a hard floor roll sideways)
+    const same = this.m.kind === 'tank' || (screw && !this.turns()); // (two screws on a hard floor roll sideways)
     return { ...input, throttle: w * input.throttle, steer: same ? input.steer : -input.steer, levers: l && { l: w * l.r, r: w * l.l } };
   }
 
   /** Throttle of a motor, -1 … 1. */
-  private demand(side: 1 | -1 | 0, input: DriveInput): number {
+  private demand(mo: MotorDrive, input: DriveInput): number {
+    const { m } = this;
+    const { side } = mo;
     let k = input.limit;
     if (side === 0) return input.throttle * k;
     if (input.levers) return (side > 0 ? input.levers.l : input.levers.r) * k;
-    const screw = this.m.kind === 'screw', bites = screw && this.bites();
+    const screw = m.kind === 'screw', turns = !screw || this.turns();
     // screws that lost their hold on a hard floor spin the vehicle like a top: the driver lets the gas go
-    if (screw && !bites) k *= Math.max(0, Math.min(1, input.steer ? 1.6 - Math.abs(this.oz) : 1.3 - 4 * Math.abs(this.oz)));
+    if (!turns) k *= Math.max(0, Math.min(1, input.steer ? 1.6 - Math.abs(this.oz) : 1.3 - 4 * Math.abs(this.oz)));
     // turning on the move slows the inner side down to a stop; on the spot the sides run against each other.
     // Fast ones turn with less than their full speed, like the mixer of a real one: nobody steers a top
     const t = input.throttle;
-    const rim = !screw ? TURN * this.halfTrack : bites ? SCREW_TURN * this.halfTrack : SCREW_SIDE * this.m.rollers[0].pitch;
-    const turn = (side > 0 ? -1 : 1) * input.steer * Math.min(k, rim / this.m.topSpeed);
-    const u = Math.abs(t) > 0.05 ? t * k + turn * Math.max(0.6, Math.abs(t)) * 0.85 : turn;
+    const roll = screw ? SCREW_SIDE * m.rollers[0].pitch : 0;
+    const rim = !screw ? TURN * this.halfTrack : turns ? SCREW_TURN * this.halfTrack : roll;
+    const turn = (side > 0 ? -1 : 1) * input.steer * Math.min(k, rim / m.topSpeed);
+    // sideways all four screws turn the same way round: their threads push against each other, their blades roll
+    const crab = m.crab ? -mo.hand * input.crab * Math.min(k, roll / m.topSpeed) : 0;
+    const u = (Math.abs(t) > 0.05 ? t * k + turn * Math.max(0.6, Math.abs(t)) * 0.85 : turn) + crab;
     return Math.max(-k, Math.min(k, u));
   }
 
@@ -411,7 +420,12 @@ export class DriveSim {
     return surf === 'sand' ? sink : Math.min(sink, GIVE[surf] ?? 0);
   }
 
-  /** Do the screws' blades bite here, so that they can turn the vehicle? On a hard floor they only roll. */
+  /** Can the screws turn the vehicle here? Two of them only where the blades bite: on a hard floor they roll it sideways. */
+  turns(): boolean {
+    return this.m.crossed || this.bites();
+  }
+
+  /** Do the screws' blades bite here? On a hard floor they only roll. */
   bites(): boolean {
     return this.m.rollers.every((_, i) => {
       const o = this.arm(this.at[i].at);
@@ -837,7 +851,7 @@ export class DriveSim {
 
   private rowsOfMotors(h: number, input: DriveInput): void {
     this.m.motors.forEach((mo, i) => {
-      const u = this.demand(mo.side, input);
+      const u = this.demand(mo, input);
       const r = this.row();
       let v = 0;
       for (const s of mo.shafts) {
@@ -966,7 +980,7 @@ export class DriveSim {
     if (w?.kind === 'drum') {
       // the blade's edge on the ground: it holds across itself and slides along itself (its thread: right on
       // the left drum, left on the right one)
-      const p = w.pitch, e = 1 / Math.hypot(1, p), hand = w.side;
+      const p = w.pitch, e = 1 / Math.hypot(1, p), hand = w.screw!.hand;
       dir(a, (tx - hand * p * sx) * e, (ty - hand * p * sy) * e, (tz - hand * p * sz) * e);
       this.dof(a, w.shaft, -p * e);
       dir(b, (p * tx + hand * sx) * e, (p * ty + hand * sy) * e, (p * tz + hand * sz) * e);
@@ -1159,8 +1173,10 @@ export class DriveSim {
         } else if (u < z.u0 || u > z.u1) this.zoneIn.set(z, 0);
       }
     }
-    const pushing = !input.brake && this.m.motors.some((mo) => Math.abs(this.demand(mo.side, input)) > 0.1 * input.limit);
+    const pushing = !input.brake && this.m.motors.some((mo) => Math.abs(this.demand(mo, input)) > 0.1 * input.limit);
     this.stuckFor = pushing ? this.stuckFor + h : 0;
+    const across = Math.abs(this.vy * Math.cos(this.heading) - this.vx * Math.sin(this.heading));
+    this.aside = input.crab && !input.throttle && !input.steer && across < 60 ? this.aside + h : 0;
     // a new count from every place it gets to
     if (Math.hypot(this.x - this.stuckAt.x, this.y - this.stuckAt.y) > 25 || Math.abs(Math.sin(this.heading - this.stuckAt.a)) > 0.2) {
       this.stuckAt = { x: this.x, y: this.y, a: this.heading };
@@ -1178,6 +1194,7 @@ export class DriveSim {
   private why(): StuckWhy {
     const { m } = this;
     if (this.R[8] < 0.3 && !this.rides()) return { text: this.lies() };
+    if (this.aside > 1 && this.bites()) return { text: 'В рыхлом лопасти зарываются: боком едет только по твёрдому' };
     if (this.stuckFor < 1.4) return null;
     const W = m.mass * G;
     let part = -1, most = 0, hull = 0;

@@ -54,7 +54,14 @@ export interface Rig {
 }
 
 /** Rollers the rig refers to (see `RollerSpec` in model.ts). */
-export interface RigRoller { kind: 'wheel' | 'track' | 'drum'; side: 1 | -1; x: number; y: number; z: number; r: number; front: boolean }
+export interface RigRoller {
+  kind: 'wheel' | 'track' | 'drum';
+  side: 1 | -1;
+  x: number; y: number; z: number; r: number;
+  front: boolean;
+  /** a drum's instance, and its thread: 1 = right-hand (part `auger-l`), -1 = left-hand */
+  screw?: { inst: number; hand: 1 | -1 };
+}
 
 const centre = (p: DrivePart, m: Mat4): V3 => apply(m, [(p.min[0] + p.max[0]) / 2, (p.min[1] + p.max[1]) / 2, (p.min[2] + p.max[2]) / 2]);
 
@@ -159,10 +166,7 @@ export function buildRig(cfg: Config, asm: DriveAsm, parts: Map<string, DrivePar
   });
 
   rollers.forEach((r, i) => {
-    if (r.kind === 'drum') {
-      const k = asm.instances.findIndex((q) => q.part === (r.side > 0 ? 'auger-l' : 'auger-r'));
-      if (k >= 0) rig.spins.push({ k, r: i, at: [0, r.y, r.z], ratio: r.side, along: 'x' });
-    }
+    if (r.screw) rig.spins.push({ k: r.screw.inst, r: i, at: [0, r.y, r.z], ratio: r.screw.hand, along: 'x' });
     if (r.kind !== 'track') return;
     const { length } = beltPath(circles, 8);
     const loop: Rig['loops'][number] = { r: i, side: r.side, circles, length, links: [], belts: [], pitch: 0 };

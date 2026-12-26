@@ -1,5 +1,6 @@
 /**
- * Screw-propelled vehicle: the helical drums ("augers") and the two cross beams that carry them.
+ * Screw-propelled vehicle: the helical drums ("augers"), the two cross beams that carry them and, with four
+ * drums, the posts between their noses.
  * A drum prints standing on its rear end; every blade flank facing the bed is a 45° cone at most.
  */
 import type { S3, V2 } from '../cad/csg';
@@ -7,7 +8,7 @@ import { box, cyl, diff, extrude, inter, mirror, move, poly, revolve, rotate, un
 import { circleHull, gearRootR, involuteGear } from '../cad/profiles';
 import { screwSpec } from '../model/catalog/hardware';
 import type { BearingSpec, MotorSpec } from '../model/catalog/types';
-import { AUGER_BEAM_T, AUGER_GAP } from '../model/config';
+import { AUGER_BEAM_T, AUGER_GAP, AUGER_POST_T } from '../model/config';
 import { countersink, holeZ, screwClear } from './common';
 import { dShape, type ShaftBore } from './wheels';
 
@@ -283,6 +284,47 @@ export function augerBeam(o: AugerBeamOpts): { node: S3; holes: [number, number]
   const at: number[] = W >= 70 ? [-hy, 0, hy] : [-hy, hy];
   for (const y of at) cuts.push(move(rotate(screwClear(o.screw, tol, 40), 90, 0, 0), y, 0, T + hx));
   return { node: diff(union(...parts, ...adds), ...cuts), holes: at.map((y) => [hx, y]), ties, faceScrews };
+}
+
+/** How far the foot of a post reaches in from the hull's edge. */
+export const augerPostFoot = (W: number, screw: number): number => Math.max(screwSpec(screw).headD + 5.6, Math.min(16, 0.15 * W));
+
+/**
+ * Four drums: the post between the two noses of one side (+Y; the other is the same part turned round). Print
+ * orientation as the beam's: X across, Y up from the hull's top, Z the thickness, one face on the bed; the foot
+ * stands on the other one along the hull's edge, so the middle of the hull stays free. A headless screw goes
+ * through both noses' bearings, a nut let into each face. `holes`: the hull screws as [from the post's middle
+ * along the vehicle, across].
+ */
+export function augerPost(o: Pick<AugerBeamOpts, 'yA' | 'zA' | 'W' | 'axM' | 'screw' | 'tol'>): { node: S3; holes: [number, number][]; foot: { len: number; x0: number; x1: number } } {
+  const T = AUGER_POST_T;
+  const ax = screwSpec(o.axM);
+  const head = screwSpec(o.screw).headD;
+  const rib = 2.4;
+  const x1 = o.W / 2 - 0.5;
+  const x0 = x1 - augerPostFoot(o.W, o.screw);
+  const at = [T + head / 2 + 1.5, T + 1.5 * head + 5];
+  const len = at[1] + head / 2 + 1.5 - T;
+  const top = Math.max(o.zA * 0.75, AUGER_FOOT.t + 8);
+  const plate = extrude(poly(circleHull([{ x: o.yA, y: o.zA, r: augerBeamR(null, o.axM) }], [[x0, 0], [x1, 0], [x0, top], [x1, top]])), T);
+  const foot = move(box(x1 - x0, AUGER_FOOT.t, len, 'x'), (x0 + x1) / 2, 0, T);
+  const gusset = move(rotate(extrude(poly([[0, 0], [len - 1, 0], [0, Math.min(top - 1, len)]]), rib), 0, -90, 0), x1, AUGER_FOOT.t - 0.5, T - 0.01);
+  const af = ax.nutAF + o.tol;
+  const nut = move(rotate(cyl(af / Math.sqrt(3), 20, { seg: 6 }), 0, 0, 90), o.yA, o.zA, 0);
+  const y = (x0 + x1 - rib) / 2;
+  return {
+    node: diff(
+      union(plate, foot, gusset),
+      move(holeZ(ax.clearance + o.tol, 60), o.yA, o.zA, 0),
+      move(nut, 0, 0, T - ax.nutH - 0.2),
+      move(nut, 0, 0, ax.nutH + 0.2 - 20),
+      // nothing below the hull's top over the hull itself
+      move(box(o.W + 0.4, 200, 100, 'xz'), 0, -200, 0),
+      ...at.map((z) => move(rotate(screwClear(o.screw, o.tol, 40), 90, 0, 0), y, 0, z)),
+    ),
+    holes: at.map((z) => [z - T / 2, y]),
+    foot: { len, x0, x1 },
+  };
 }
 
 /** The drum of the other side: the opposite hand. */

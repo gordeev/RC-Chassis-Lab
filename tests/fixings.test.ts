@@ -114,7 +114,7 @@ group('the shopping list has exactly the screws and nuts that stand on the model
     const bought = (re: RegExp) => Object.fromEntries(asm.bom.filter((b) => re.test(b.name)).map((b) => [`${b.name} ${b.spec}`, b.qty]));
     const kind = (f: Fixing) => screwHead(f.m, cfg.print.screwHead, f.grub ? 'grub' : f.csk ? 'csk' : 'head').name;
     expect(bought(/^(Винт|Болт|Установочный винт)/)).toEqual(count(asm.fixings!.map((f) => `${kind(f)} M${f.m}×${f.len}`)));
-    expect(bought(/^Гайка/)).toEqual(count(asm.fixings!.filter((f) => f.nut).map((f) => `${f.nut === 'lock' ? 'Гайка самоконтрящаяся DIN 985' : 'Гайка DIN 934'} M${f.m}`)));
+    expect(bought(/^Гайка/)).toEqual(count(asm.fixings!.filter((f) => f.nut).flatMap((f) => (f.twin ? [f, f] : [f])).map((f) => `${f.nut === 'lock' ? 'Гайка самоконтрящаяся DIN 985' : 'Гайка DIN 934'} M${f.m}`)));
   });
 });
 

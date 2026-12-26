@@ -6,7 +6,7 @@
 import { BATTERIES, BOARDS, LINEARS, MOTORS, SERVOS, SPRINGS } from './catalog';
 import { VARIANTS } from './presets';
 import { BEARINGS, bearingBore, bearingForShaft, bearingLabel, wheelBearingFor } from './catalog/hardware';
-import { AUGER_BEAM_T, AUGER_GAP, axleBearing, axleMotors, hasWheels, sideShaftMotor, tankSideShaft, wishboned, type Config } from './config';
+import { augerLength, axleBearing, axleMotors, hasWheels, sideShaftMotor, tankSideShaft, wishboned, type Config } from './config';
 
 type Show = (c: Config) => boolean;
 
@@ -172,11 +172,12 @@ export const SECTIONS: Section[] = [
     icon: 'auger',
     show: augers,
     fields: [
+      { kind: 'segmented', path: 'augers.count', label: 'Сколько шнеков', options: [{ value: 2, label: '2' }, { value: 4, label: '4' }], hint: 'Четыре коротких, по два на борт, у каждого свой мотор: навивка крест-накрест, машина разворачивается на месте и на твёрдом полу. Два длинных проще и дешевле, но поворачивают только на рыхлом' },
       { kind: 'number', path: 'augers.d', label: 'Диаметр барабана', unit: 'мм', min: 24, max: 160, step: 1, hint: 'Без лопастей. Чем толще барабан, тем меньше тонет в снегу и грязи' },
       { kind: 'number', path: 'augers.bladeH', label: 'Высота лопасти', unit: 'мм', min: 2, max: 40, step: 0.5, hint: 'Выше — цепче в рыхлом, но больше нужен момент' },
       { kind: 'number', path: 'augers.lead', label: 'Шаг спирали', unit: 'мм', min: 20, max: 300, step: 1, hint: 'Сколько машина проходит за оборот шнека без пробуксовки. Меньше шаг — больше тяга, ниже скорость' },
       { kind: 'number', path: 'augers.starts', label: 'Лопастей на шнек', min: 1, max: 4, step: 1 },
-      { kind: 'info', text: (c) => `Длина шнека ${Math.round(c.body.length - 2 * (AUGER_BEAM_T + AUGER_GAP))} мм — от длины шасси; печатается стоя. Левый и правый — зеркальные. На снегу, песке и ковре машина разворачивается на месте; на твёрдом полу два шнека катят её боком, а не поворачивают.` },
+      { kind: 'info', text: (c) => `Длина шнека ${Math.round(augerLength(c.body.length, c.augers.count))} мм — от длины шасси; печатается стоя. Левый и правый — зеркальные${c.augers.count === 4 ? ', спереди стоят крест-накрест. Машина разворачивается на месте и на снегу, и на твёрдом полу; по твёрдому едет и боком, если у каждого мотора свой канал (два двухканальных драйвера).' : '. На снегу, песке и ковре машина разворачивается на месте; на твёрдом полу два шнека катят её боком, а не поворачивают.'}` },
     ],
   },
   {

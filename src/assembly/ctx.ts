@@ -34,6 +34,8 @@ export interface BoltOpts {
   pin?: boolean;
   washer?: number;
   nutAt?: number;
+  /** two nuts, one in each face of the part */
+  twin?: boolean;
   drawn?: string[];
   into?: string[];
   /** the turning part it sits in: any side of it comes up to the tool */
@@ -119,11 +121,11 @@ export class Ctx {
     this.fixings.push({
       a: [tip[0], tip[1], tip[2]], b: [b[0], b[1], b[2]], m, what, len,
       ...(o.nut ? { nut: o.nut } : {}), ...(o.trap ? { trap: true } : {}), ...(o.rest ? { rest: true } : {}), ...(o.csk ? { csk: true } : {}), ...(o.grub ? { grub: true } : {}),
-      ...(o.drawn ? { drawn: o.drawn } : {}), ...(o.into ? { into: o.into } : {}), ...(o.spins ? { spins: o.spins } : {}), ...(o.pin ? { pin: true } : {}), ...(o.washer ? { washer: o.washer } : {}), ...(o.nutAt ? { nutAt: o.nutAt } : {}),
+      ...(o.drawn ? { drawn: o.drawn } : {}), ...(o.into ? { into: o.into } : {}), ...(o.spins ? { spins: o.spins } : {}), ...(o.pin ? { pin: true } : {}), ...(o.washer ? { washer: o.washer } : {}), ...(o.nutAt ? { nutAt: o.nutAt } : {}), ...(o.twin ? { twin: true } : {}),
     });
     const head = screwHead(m, this.cfg.print.screwHead, o.grub ? 'grub' : o.csk ? 'csk' : 'head');
     this.buy('hardware', head.name, `M${m}×${len}`, 1, undefined, o.note ?? what);
-    if (o.nut) this.buy('hardware', o.nut === 'lock' ? 'Гайка самоконтрящаяся DIN 985' : 'Гайка DIN 934', `M${m}`, 1);
+    if (o.nut) this.buy('hardware', o.nut === 'lock' ? 'Гайка самоконтрящаяся DIN 985' : 'Гайка DIN 934', `M${m}`, o.twin ? 2 : 1);
   }
 
   /** The screws through a plate (bottom at `z0`, `t` thick) into what stands on it (see `MountHole`). */

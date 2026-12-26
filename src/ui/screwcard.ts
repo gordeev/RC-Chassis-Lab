@@ -24,8 +24,8 @@ export function screwText(n: number, fix: Fixing[], access: ScrewAccess[], kind:
   const way = a.way === null ? '' : { straight: 'прямо', side: 'коротким концом, сбоку', slant: 'шаром, под углом', spanner: 'сбоку' }[a.way];
   const rows: [string, string][] = [['Инструмент', way ? `${tool}, ${way}` : tool]];
   if (f.nut) {
-    const hold = f.trap ? 'в гнезде, держать не надо' : f.rest ? 'упирается в стенку, держать не надо' : `держать ключом ${sp.nutAF.toString().replace('.', ',')}${a.nutWay === 'side' ? ' сбоку' : ''}`;
-    rows.push(['Гайка', `M${f.m}${f.nut === 'lock' ? ' самоконтрящаяся' : ''}: ${hold}`]);
+    const hold = f.twin ? 'по одной с каждой стороны, обе в гнёздах' : f.trap ? 'в гнезде, держать не надо' : f.rest ? 'упирается в стенку, держать не надо' : `держать ключом ${sp.nutAF.toString().replace('.', ',')}${a.nutWay === 'side' ? ' сбоку' : ''}`;
+    rows.push([f.twin ? 'Гайки' : 'Гайка', `M${f.m}${f.nut === 'lock' ? ' самоконтрящаяся' : ''}: ${hold}`]);
   } else rows.push(['Резьба', f.into?.length ? 'в покупной детали' : f.grub ? 'в пластике, упирается в вал' : 'нарезает в пластике']);
   if (a.holds.length) rows.push(['Держит', list(a.holds.map(name))]);
   const first = [...a.parts.map(name), ...a.screws.map((k) => `винт (${fix[k].what})`)];

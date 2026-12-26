@@ -507,7 +507,8 @@ input[type='color'] { width: 44px; height: 28px; padding: 2px; border: 1px solid
 .drive-unit { padding: 0 6px 0 3px; color: var(--ink-3); font-size: 12px; }
 .drive-hint { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px 12px; color: var(--ink-2); font-size: 12.5px; }
 .drive-hint kbd { display: inline-block; min-width: 20px; padding: 0 5px; margin-right: 2px; border: 1px solid var(--line); border-radius: 4px; background: var(--raise); color: var(--ink); font: 600 12px/18px var(--f-tech); text-align: center; }
-.drive-pads { display: none; justify-content: space-between; }
+.drive-pads { display: none; justify-content: space-between; flex-wrap: wrap; gap: 10px 0; }
+.drive-pads > .aside { flex: 0 0 100%; }
 .drive-pads > div { display: flex; gap: 10px; }
 .drive-pads .pad { width: 62px; height: 62px; border: 1px solid var(--line); border-radius: 50%; background: rgb(14 36 31 / 0.7); color: var(--ink); font-size: 20px; touch-action: none; user-select: none; -webkit-user-select: none; }
 .drive-pads .pad:active { background: var(--mark); color: var(--mark-ink); }

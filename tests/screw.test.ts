@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { buildAssembly } from '../src/assembly/build';
 import { poseClashes } from '../src/assembly/check';
 import { makeCheckOps } from '../src/cad/checkOps';
 import type { MeshData } from '../src/cad/evalManifold';
 import { mul, rotZ, type Mat4 } from '../src/cad/transform';
-import { AUGER_BEAM_T, AUGER_GAP, normalizeConfig, type Config } from '../src/model/config';
+import { AUGER_BEAM_T, AUGER_GAP, augerHull, augerLength, normalizeConfig, type Config } from '../src/model/config';
 import { paramLimits } from '../src/model/limits';
 import { PRESETS, VARIANTS, presetConfig, variantConfig } from '../src/model/presets';
 import { describe as report, evalForTests, runChecks } from './helpers/checkRun';
@@ -59,7 +60,7 @@ describe('screw-propelled vehicle («Разное»)', () => {
       const { ev } = await evalForTests(r.asm);
       const ops = makeCheckOps(ev, r.asm, r.meshes);
       const drums = r.asm.instances.map((i, k) => (/^auger-[lr]$/.test(i.part) ? k : -1)).filter((k) => k >= 0);
-      expect(drums).toHaveLength(2);
+      expect(drums).toHaveLength(c.augers.count);
       // the gear on the drum's end meshes with the pinion: whole teeth only
       const step = c.motor.gearbox ? 17 : (360 / c.drive.spur) * 3;
       for (let k = 1; k < 20; k += 3) {
@@ -117,5 +118,42 @@ describe('screw-propelled vehicle («Разное»)', () => {
     expect(await msgs({ augers: { d: 24 } }, 'mini-n20')).toMatch(/error: Барабан Ø24 мм тонок/);
     expect(await msgs({ body: { length: 300 } })).toMatch(/error: Шнек 284 мм печатается стоя и выше стола/);
     expect(await msgs({ augers: { lead: 260 } })).toMatch(/warn: Шаг лопастей 260 мм велик/);
+  });
+
+  it('four drums: the front half is the rear one turned round, so the threads cross', () => {
+    const asm = buildAssembly(screw({}, 'quad'));
+    const drums = asm.instances.filter((i) => /^auger-[lr]$/.test(i.part)).map((i) => {
+      const m = i.m, L = augerLength(asm.stats.overall[0], 4);
+      return { hand: i.part, x: m[12] + (m[8] * L) / 2, y: m[13] };
+    });
+    expect(drums).toHaveLength(4);
+    const at = (x: number, y: number) => drums.find((d) => Math.sign(d.x) === x && Math.sign(d.y) === y)!.hand;
+    expect(at(1, 1)).toBe(at(-1, -1));
+    expect(at(1, -1)).toBe(at(-1, 1));
+    expect(at(1, 1)).not.toBe(at(1, -1));
+    const qty = (re: RegExp) => asm.bom.filter((b) => re.test(`${b.name} ${b.spec}`)).reduce((n, b) => n + b.qty, 0);
+    expect(qty(/^Мотор /)).toBe(4);
+    expect(qty(/^Подшипник/)).toBe(4);
+    expect(qty(/^Драйвер/)).toBe(2);
+    expect(asm.parts.filter((p) => p.role === 'print' && p.id.startsWith('auger')).map((p) => p.id).sort()).toEqual(['auger-beam-rear', 'auger-l', 'auger-post', 'auger-r']);
+  });
+
+  it('any two-drum preset takes four, whole or with the reason why not', async () => {
+    for (const [v, patch] of [['', {}], ['mini-n20', {}], ['m370', { body: { length: 240 } }]] as const) {
+      const r = await runChecks(screw({ ...patch, augers: { count: 4 } }, v));
+      expect(r.res.clashes, report(r.asm, r.res)).toHaveLength(0);
+      expect([...r.asm.warnings, ...r.res.warnings].filter((w) => w.level !== 'info').map((w) => w.msg)).toEqual([]);
+      expect(r.asm.warnings.some((w) => /второй двухканальный драйвер/.test(w.msg)), v).toBe(true);
+    }
+    const short = screw({ body: { length: 120 }, augers: { count: 4 } }, 'mini-n20');
+    expect(buildAssembly(short).warnings.map((w) => w.msg).join()).toMatch(/Шнек 46 мм короче.*удлините шасси до 150 мм/);
+    expect(paramLimits(screw({}, 'quad'))['body.length'].max).toBe(augerHull(256, 4));
+  });
+
+  it('old links and saves without the count are two drums', () => {
+    const c = screw({}, 'quad') as unknown as { augers: Record<string, unknown> };
+    expect(screw({ augers: { count: 3 } }).augers.count).toBe(2);
+    delete c.augers.count;
+    expect(normalizeConfig(c, presetConfig('screw'))!.augers.count).toBe(2);
   });
 });

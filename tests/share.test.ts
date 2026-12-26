@@ -82,7 +82,7 @@ function makeBaseConfig(): Config {
       tensioner: false,
       spring: { L0: 20, D: 5, d: 0.5, n: 0 },
     },
-    augers: { d: 60, lead: 90, starts: 3, bladeH: 8 },
+    augers: { count: 2, d: 60, lead: 90, starts: 3, bladeH: 8 },
     motor: {
       id: 'n20-6v',
       name: 'N20 6V 200rpm',

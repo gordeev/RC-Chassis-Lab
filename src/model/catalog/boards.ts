@@ -174,3 +174,7 @@ export const BOARDS: BoardSpec[] = [
     holeD: 2.75,
   },
 ];
+
+/** Motors that can be driven apart from each other: a driver has two channels, a speed controller one. */
+export const motorChannels = (boards: readonly BoardSpec[]): number =>
+  boards.reduce((n, b) => n + (b.motorOut ?? (b.role === 'driver' ? 2 : b.role === 'esc' ? 1 : 0)), 0);

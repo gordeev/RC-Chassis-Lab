@@ -53,9 +53,9 @@ export function flatSuite(cars: Car[]) {
       expect(yaw).toBeGreaterThan(1);
       expect(way / yaw).toBeGreaterThan(0.7 * m.turnRadius!);
       expect(way / yaw).toBeLessThan(1.4 * m.turnRadius!);
-    } else if (m.kind === 'tank') {
-      // on the spot
-      expect(yaw).toBeGreaterThan(6);
+    } else if (m.kind === 'tank' || m.crossed) {
+      // on the spot (four screws: slower, their blades scrape)
+      expect(yaw).toBeGreaterThan(m.crossed ? 4 : 6);
       expect(yaw).toBeLessThan(40);
       expect(way / yaw).toBeLessThan(40);
     } else {

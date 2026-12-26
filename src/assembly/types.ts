@@ -135,6 +135,8 @@ export interface Fixing {
   washer?: number;
   /** a trapped nut starts this far from `a` */
   nutAt?: number;
+  /** a second nut like it, in the other face of the part (a headless screw through it) */
+  twin?: boolean;
   /** the screw's own mock-ups (the screw, its nut), where the preview shows them: not in its way */
   drawn?: string[];
   /** bought parts it is driven into: their mock-ups do not show the threaded hole */

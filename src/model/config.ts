@@ -174,8 +174,10 @@ export interface Config {
     spring: TensionSpring;
   };
 
-  /** screw-propelled vehicle: the two helical drums, as long as the hull (body.length) between its beams */
+  /** screw-propelled vehicle: the helical drums, as long as the hull (body.length) between its beams */
   augers: {
+    /** 2 as long as the hull, or 4 half as long: two a side of opposite hand, a motor on each */
+    count: 2 | 4;
     /** drum outer Ø without the blades */
     d: number;
     /** advance per turn, mm */
@@ -381,6 +383,7 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   t.spring = normalizeTensionSpring(t.spring);
 
   const au = c.augers;
+  au.count = au.count === 4 ? 4 : 2;
   au.d = clamp(au.d, 24, 160);
   au.lead = clamp(au.lead, 20, 300);
   au.starts = Math.round(clamp(au.starts, 1, 4));
@@ -467,6 +470,13 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
 /** Screw-propelled vehicle: end beam thickness and the drum's gap to it — the drum fills the hull's length between them. */
 export const AUGER_BEAM_T = 7;
 export const AUGER_GAP = 1;
+/** Four drums: thickness of the post between the noses of two on one side. */
+export const AUGER_POST_T = 10;
+/** Length of one drum on a hull `len` long, and the hull that takes drums `drum` long. */
+export const augerLength = (len: number, count: 2 | 4): number =>
+  (count === 4 ? (len - 2 * AUGER_BEAM_T - AUGER_POST_T - 4 * AUGER_GAP) / 2 : len - 2 * (AUGER_BEAM_T + AUGER_GAP));
+export const augerHull = (drum: number, count: 2 | 4): number =>
+  (count === 4 ? 2 * drum + 2 * AUGER_BEAM_T + AUGER_POST_T + 4 * AUGER_GAP : drum + 2 * (AUGER_BEAM_T + AUGER_GAP));
 
 /** Independent front suspension on double wishbones (a buggy's plate chassis only). */
 export const wishboned = (c: Config): boolean => c.type === 'buggy' && c.suspension.front === 'wishbone';

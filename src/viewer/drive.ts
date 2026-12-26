@@ -592,8 +592,8 @@ export class TestDrive {
     const was = { l: sh.left, r: sh.right, t: sh.top, b: sh.bottom, bg: scene.background };
     Object.assign(sh, { left: -750, right: 750, top: 750, bottom: -750 });
     sh.updateProjectionMatrix();
-    // screws are made for snow: there they turn on the spot
-    this.setField(m.kind === 'screw' ? 'snow' : 'floor');
+    // two screws turn on the spot on snow only
+    this.setField(m.kind === 'screw' && !m.crossed ? 'snow' : 'floor');
     this.out.push(() => {
       Object.assign(sh, { left: was.l, right: was.r, top: was.t, bottom: was.b });
       sh.updateProjectionMatrix();
@@ -699,7 +699,8 @@ export class TestDrive {
     }, `${v < 10 ? +v.toFixed(1) : Math.round(v)}`)) : []), this.gears.length > 1 ? h('span', { class: 'drive-unit' }, 'км/ч') : null);
     const k = (s: string) => h('kbd', {}, s);
     const move = this.twoLevers ? [k('Q'), k('A'), ' левый борт ', k('E'), k('D'), ' правый ', k('W'), k('S'), ' оба']
-      : [k('W'), k('S'), ' газ, назад ', k('A'), k('D'), this.m.kind === 'car' ? ' руль' : this.m.kind === 'screw' ? ' поворот, на твёрдом — боком' : ' поворот, на месте тоже'];
+      : [k('W'), k('S'), ' газ, назад ', k('A'), k('D'), this.m.kind === 'car' ? ' руль' : this.m.kind === 'screw' && !this.m.crossed ? ' поворот, на твёрдом — боком' : ' поворот, на месте тоже',
+        ...(this.m.crab ? [' ', k('Q'), k('E'), ' боком'] : [])];
     fill(this.els.hint, h('span', {}, ...move), h('span', {}, k('пробел'), ' тормоз ', k('Shift'), ' медленно'), h('span', {}, k('R'), ' на колёса ', k('T'), ' к старту ', k('C'), ' камера ', k('G'), ' снег'), h('span', {}, 'мышь — обзор, колесо — ближе'));
   }
 
@@ -716,7 +717,8 @@ export class TestDrive {
       for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) b.addEventListener(t, up);
       return b;
     };
-    return h('div', { class: 'drive-pads' }, h('div', {}, pad('ArrowLeft', '◀', 'Влево'), pad('ArrowRight', '▶', 'Вправо')), h('div', {}, pad('ArrowDown', '▼', 'Назад'), pad('ArrowUp', '▲', 'Газ')));
+    const aside = this.m.crab ? h('div', { class: 'aside' }, pad('KeyQ', '⇤', 'Боком влево'), pad('KeyE', '⇥', 'Боком вправо')) : null;
+    return h('div', { class: 'drive-pads' }, aside, h('div', {}, pad('ArrowLeft', '◀', 'Влево'), pad('ArrowRight', '▶', 'Вправо')), h('div', {}, pad('ArrowDown', '▼', 'Назад'), pad('ArrowUp', '▲', 'Газ')));
   }
 
   // ---------------------------------------------------------------- every frame
@@ -728,6 +730,7 @@ export class TestDrive {
     const ease = (from: number, to: number) => (Math.sign(to) !== Math.sign(from) && from ? 0 : from) + Math.max(-dt * 4, Math.min(dt * 4, to - (Math.sign(to) !== Math.sign(from) && from ? 0 : from)));
     let brake = on('Space');
     let steer = 0;
+    let crab = 0;
     if (this.twoLevers) {
       const both = axis(on('KeyW', 'ArrowUp'), on('KeyS', 'ArrowDown'));
       this.levers.l = ease(this.levers.l, both || axis(on('KeyQ'), on('KeyA')));
@@ -735,6 +738,7 @@ export class TestDrive {
     } else {
       this.throttle = ease(this.throttle, axis(on('KeyW', 'ArrowUp'), on('KeyS', 'ArrowDown')));
       steer = axis(on('KeyA', 'ArrowLeft'), on('KeyD', 'ArrowRight'));
+      if (this.m.crab) crab = axis(on('KeyQ'), on('KeyE'));
     }
     let throttle = this.throttle;
     let levers = this.twoLevers ? { ...this.levers } : null;
@@ -747,6 +751,7 @@ export class TestDrive {
       else {
         if (Math.abs(gas) > 0.05) throttle = gas;
         steer ||= -dead(pad.axes[0]);
+        if (this.m.crab) crab ||= -dead(pad.axes[2]);
       }
       brake ||= !!pad.buttons[0]?.pressed;
       pad.buttons.forEach((b, i) => {
@@ -755,7 +760,7 @@ export class TestDrive {
       });
     }
     const slow = on('ShiftLeft', 'ShiftRight') ? 0.35 : 1;
-    return { throttle, steer, brake, levers, limit: (this.gears[this.gear] / (this.m.topSpeed * 0.0036)) * slow };
+    return { throttle, steer, brake, levers, crab, limit: (this.gears[this.gear] / (this.m.topSpeed * 0.0036)) * slow };
   }
 
   private world(x: number, y: number, z: number): THREE.Vector3 {
@@ -780,7 +785,7 @@ export class TestDrive {
     const { sim, m } = this;
     const input = this.input(dt);
     sim.advance(dt, input);
-    this.sideways = m.kind === 'screw' && !input.levers && Math.abs(input.steer) > 0.3 && !sim.bites() ? this.sideways + dt : 0;
+    this.sideways = m.kind === 'screw' && !input.levers && Math.abs(input.steer) > 0.3 && !sim.turns() ? this.sideways + dt : 0;
 
     // ---- the vehicle
     const moves = poseRig(m.rig, m.rollers, { steer: sim.steer, q: sim.travel, path: sim.path }, this.steerCache);

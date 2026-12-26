@@ -1,6 +1,6 @@
 import { MICRO_FORK, microLayout } from '../parts/microaxle';
 import { sideShaftGears, sideShaftReach } from '../parts/components';
-import { AUGER_BEAM_T, AUGER_GAP, axleBearing, axleMotors, gearSizes, hasWheels, sideShaftMotor, trackOf, wheelsOf, wishboned, type Config } from './config';
+import { augerHull, axleBearing, axleMotors, gearSizes, hasWheels, sideShaftMotor, trackOf, wheelsOf, wishboned, type Config } from './config';
 
 /**
  * Allowed range of the parameters whose sensible range depends on other
@@ -199,7 +199,7 @@ export function paramLimits(c: Config): Record<string, Limit> {
     setMax('augers.d', c.body.track - c.body.width - 6 - 2 * c.augers.bladeH, `Шнеки заденут корпус ${mm(c.body.width)} мм при колее ${mm(c.body.track)} мм`);
     setMax('augers.bladeH', (c.body.track - c.body.width - 6 - c.augers.d) / 2, `Лопасти заденут корпус ${mm(c.body.width)} мм при колее ${mm(c.body.track)} мм`);
     setMax('body.clearance', Math.floor(D / 2 - c.body.thickness - 4), `Днище висит под осями шнеков (ось на высоте ${mm(D / 2)} мм)`);
-    setMax('body.length', Math.floor(c.print.bedZ + 2 * (AUGER_BEAM_T + AUGER_GAP)), `Шнек печатается стоя: выше ${mm(c.print.bedZ)} мм стол по Z не даёт`);
+    setMax('body.length', Math.floor(augerHull(c.print.bedZ, c.augers.count)), `Шнек печатается стоя: выше ${mm(c.print.bedZ)} мм стол по Z не даёт`);
   }
 
   return out;

@@ -12,7 +12,7 @@ const pose = (r: Ride, o: { steer?: number; q?: number[]; path?: number } = {}) 
 const to = (m: Map<number, Mat4>, k: number, p: [number, number, number]) => apply(m.get(k) ?? identity(), p);
 
 describe('test drive: the parts move as the vehicle does', () => {
-  it.each<[ChassisType, string]>([['buggy', ''], ['truck', ''], ['crawler', 'links'], ['skid', ''], ['tank', ''], ['screw', ''], ['buggy', 'prerunner']])('%s %s: at rest every part is where the assembly has it', async (type, v) => {
+  it.each<[ChassisType, string]>([['buggy', ''], ['truck', ''], ['crawler', 'links'], ['skid', ''], ['tank', ''], ['screw', ''], ['screw', 'quad'], ['buggy', 'prerunner']])('%s %s: at rest every part is where the assembly has it', async (type, v) => {
     const r = await ride(type, v);
     for (const [k, m] of pose(r)) m.forEach((c, i) => expect(c, `instance ${k}`).toBeCloseTo(identity()[i], 3));
   });

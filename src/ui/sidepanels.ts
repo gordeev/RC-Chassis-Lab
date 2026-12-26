@@ -244,7 +244,7 @@ export function statsStrip(host: HTMLElement, v: BuildView, cfg: Config) {
   }
   if (v.checks?.ground) items.push(['Клиренс', `${Math.max(0, Math.round(v.checks.ground.z))} мм`]);
   if (v.stats.turnRadius) items.push(['Разворот', `R ${Math.round(v.stats.turnRadius)} мм`]);
-  else if (cfg.steering.kind === 'skid') items.push(['Разворот', cfg.type === 'screw' ? 'на месте, на рыхлом' : 'на месте']);
+  else if (cfg.steering.kind === 'skid') items.push(['Разворот', cfg.type === 'screw' && cfg.augers.count === 2 ? 'на месте, на рыхлом' : 'на месте']);
   if (v.stats.trackLinks) items.push(['Траки', `${v.stats.trackLinks} на борт`]);
   if (v.stats.beltTeeth) items.push(['Ремень', `${v.stats.beltTeeth} зубьев`]);
   items.push(['Пластик', `≈ ${Math.round(filamentGrams(v.parts, v.counts))} г`]);
