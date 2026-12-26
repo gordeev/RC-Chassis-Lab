@@ -799,7 +799,7 @@ export class TestDrive {
     this.focus.copy(f);
     c.target.copy(f);
     cam.position.add(by);
-    if (this.chase && !(sim.R[8] < 0.3)) {
+    if (this.chase && (sim.R[8] > 0.3 || sim.rides())) {
       const d = Math.atan2(Math.sin(sim.heading - this.yaw), Math.cos(sim.heading - this.yaw));
       const turn = d * (1 - Math.exp(-dt * 3.6));
       this.yaw += turn;
@@ -839,7 +839,7 @@ export class TestDrive {
     m.rollers.forEach((r, i) => {
       const px = M[0] * r.x + M[4] * r.y + M[8] * r.z + M[12], py = M[1] * r.x + M[5] * r.y + M[9] * r.z + M[13], pz = M[2] * r.x + M[6] * r.y + M[10] * r.z + M[14];
       const st = ground.stationAt(px, py);
-      const turn = sim.gv[r.shaft] * (r.kind === 'drum' ? r.pitch : 1);
+      const turn = sim.ahead(r);
       const slip = Math.abs(turn - sim.forward), v = Math.hypot(sim.vx, sim.vy);
       const back = -Math.sign(turn || 1);
       const long = r.kind === 'wheel' ? 0.35 * r.r : r.kind === 'track' ? m.base / 2 : r.w / 2, wide = (r.kind === 'drum' ? r.r * 0.9 : r.w * 0.55);

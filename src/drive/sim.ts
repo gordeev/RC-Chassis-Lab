@@ -219,11 +219,17 @@ export class DriveSim {
     return Math.atan2(this.R[1], this.R[0]);
   }
 
+  /** How fast a roller would carry the vehicle ahead (its own forward) if it did not slip, mm/s. */
+  ahead(r: RollerSpec): number {
+    return this.gv[r.shaft] * (r.kind === 'drum' ? r.pitch : this.R[8] < 0 ? -1 : 1);
+  }
+
   /** Go on by `dt` s (any frame time). */
-  advance(dt: number, input: DriveInput): void {
+  advance(dt: number, keys: DriveInput): void {
     this.left += Math.min(dt, 0.1);
     while (this.left >= HARD_STEP) {
       this.left -= HARD_STEP;
+      const input = this.handsOver(keys);
       let v = Math.hypot(this.vx, this.vy, this.vz) + Math.hypot(this.ox, this.oy, this.oz) * 150;
       for (let i = 0; i < this.m.rollers.length; i++) v = Math.max(v, 0.3 * Math.abs(this.gv[this.m.rollers[i].shaft]));
       const parts = v > 9000 ? 4 : v > 3000 ? 2 : 1;
@@ -343,6 +349,26 @@ export class DriveSim {
     if (this.at.length && Math.abs(this.steer - this.atDeg) < 0.01) return;
     this.atDeg = this.steer;
     this.at = this.m.rollers.map((r) => rollerAt(this.m, r, this.steer));
+  }
+
+  /** On its back, but on the wheels, tracks or screws and not on the body: it drives on. */
+  rides(): boolean {
+    if (this.R[8] > -0.3) return false;
+    let hull = 0;
+    for (const v of this.hold.hull.values()) hull += v;
+    return hull < 0.25 * this.m.mass * G;
+  }
+
+  /**
+   * What the driver does about an overturned vehicle, so that the keys still mean ahead, back, left and right
+   * of the ground: its wheels and tracks now pull the other way (screws do not), its sides have changed places.
+   */
+  private handsOver(input: DriveInput): DriveInput {
+    if (this.R[8] > -0.3) return input;
+    const screw = this.m.kind === 'screw', w = screw ? 1 : -1;
+    const { levers: l } = input;
+    const same = this.m.kind === 'tank' || (screw && !this.bites()); // (screws on a hard floor roll sideways)
+    return { ...input, throttle: w * input.throttle, steer: same ? input.steer : -input.steer, levers: l && { l: w * l.r, r: w * l.l } };
   }
 
   /** Throttle of a motor, -1 … 1. */
@@ -581,8 +607,9 @@ export class DriveSim {
       }
     });
     const P = this.prof;
-    for (let k = 0; k < at.length - 1; k++) {
-      const p = at[k], q = at[k + 1];
+    // (the last pair is the run back: over the top, or the one on the ground when it lies on its back)
+    for (let k = 0; k < at.length; k++) {
+      const p = at[k], q = at[(k + 1) % at.length];
       const d = Math.hypot(q.a - p.a, q.b - p.b);
       const n = Math.atan2(q.b - p.b, q.a - p.a) - Math.acos(Math.max(-1, Math.min(1, (p.r - q.r) / d)));
       const nu = Math.cos(n), nv = Math.sin(n);
@@ -642,7 +669,9 @@ export class DriveSim {
       if (this.z + low > (this.near.length ? this.ground.maxOver(this.x + x0 - e, this.y + y0 - e, this.x + x1 + e, this.y + y1 + e) : 0) + 4) continue;
       for (const p of t.pts) test(p);
     }
-    if (upside) for (const p of m.shell) test(p);
+    // rims stand in for wheels, tracks and drums that lie on their side; on its back they roll as ever
+    const aside = Math.abs(R[5]) > 0.85;
+    if (upside) for (const p of m.shell) if (p.part >= 0 || aside) test(p);
     if (!found.length) return;
     found.sort((a, b) => b.depth - a.depth);
     const kept: Contact[] = [];
@@ -914,6 +943,12 @@ export class DriveSim {
       az = R[2] * a[0] + R[5] * a[1] + R[8] * a[2];
     }
     let tx = ay * c.nz - az * c.ny, ty = az * c.nx - ax * c.nz, tz = ax * c.ny - ay * c.nx;
+    // (a screw pushes along its own axis, whichever side of it is down)
+    if (w?.kind === 'drum' && tx * R[0] + ty * R[1] + tz * R[2] < 0) {
+      tx = -tx;
+      ty = -ty;
+      tz = -tz;
+    }
     let l = Math.hypot(tx, ty, tz);
     if (l < 0.2) {
       tx = 0;
@@ -1022,7 +1057,7 @@ export class DriveSim {
       this.pressed[k] += (load[k] - this.pressed[k]) * a;
       const o = this.arm(this.at[k].at);
       const surf = this.surfaceAt(this.x + o[0], this.y + o[1]);
-      const slip = Math.abs(this.gv[w.shaft] * (w.kind === 'drum' ? w.pitch : 1) - this.forward);
+      const slip = Math.abs(this.ahead(w) - this.forward);
       if (surf === 'sand') {
         // a spinning wheel throws the sand out from under itself; rolling on it climbs out of its hole
         this.dig[k] = Math.max(0, Math.min(0.45 * w.r, this.dig[k] + h * (slip * 0.008 - (Math.abs(this.forward) * this.dig[k]) / (1.5 * w.r))));
@@ -1076,8 +1111,7 @@ export class DriveSim {
       const o = this.arm(this.at[i].at);
       const f = Math.max(0, Math.min(1, (level - (this.z + o[2]) + w.r) / (2 * w.r)));
       if (!f || !inPool(this.x + o[0], this.y + o[1])) return;
-      const turn = this.gv[w.shaft] * (w.kind === 'drum' ? w.pitch : 1);
-      const slip = turn - this.forward;
+      const slip = this.ahead(w) - this.forward;
       const area = w.kind === 'drum' ? 2.2 * Math.PI * w.r * w.r : w.w * w.r * 0.35;
       const max = 0.4 * Math.abs(slip) * m.mass / m.rollers.length / h;
       const F = Math.sign(slip) * Math.min(max, 0.5 * WATER * area * f * slip * slip);
@@ -1116,7 +1150,7 @@ export class DriveSim {
       for (const z of s.zones) {
         const across = v > z.v0 && v < z.v1;
         const side = this.zoneIn.get(z) ?? 0;
-        if (!across || this.R[8] < 0.3) this.zoneIn.set(z, 0);
+        if (!across || (this.R[8] < 0.3 && !this.rides())) this.zoneIn.set(z, 0);
         else if (before < z.u0 && u >= z.u0) this.zoneIn.set(z, 1);
         else if (before > z.u1 && u <= z.u1 && z.both) this.zoneIn.set(z, -1);
         else if ((side === 1 && u >= z.u1) || (side === -1 && u <= z.u0)) {
@@ -1134,9 +1168,16 @@ export class DriveSim {
     }
   }
 
+  /** What an overturned vehicle lies on, when it is a part of the body. */
+  private lies(): string {
+    const [k] = [...this.hold.hull].sort((a, b) => b[1] - a[1])[0] ?? [-1];
+    const name = this.R[8] < -0.5 && k >= 0 ? `, лежит на «${this.m.partNames[k].replace(/ \(.*\)$/, '')}»` : '';
+    return `Перевернулась${name}: R — поставить на колёса`;
+  }
+
   private why(): StuckWhy {
     const { m } = this;
-    if (this.R[8] < 0.3) return { text: 'Перевернулась: R — поставить на колёса' };
+    if (this.R[8] < 0.3 && !this.rides()) return { text: this.lies() };
     if (this.stuckFor < 1.4) return null;
     const W = m.mass * G;
     let part = -1, most = 0, hull = 0;
