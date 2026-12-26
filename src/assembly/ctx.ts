@@ -61,8 +61,8 @@ export class Ctx {
   }
 
   /** Record a screw: tip `a`, head seat `b` (see `Fixing`). */
-  fix(a: V3, b: V3, m: number, what: string, o: { nut?: boolean; csk?: boolean; drawn?: string[] } = {}): void {
-    this.fixings.push({ a: [a[0], a[1], a[2]], b: [b[0], b[1], b[2]], m, what, ...(o.nut ? { nut: true } : {}), ...(o.csk ? { csk: true } : {}), ...(o.drawn ? { drawn: o.drawn } : {}) });
+  fix(a: V3, b: V3, m: number, what: string, o: { nut?: boolean; trap?: boolean; csk?: boolean; drawn?: string[] } = {}): void {
+    this.fixings.push({ a: [a[0], a[1], a[2]], b: [b[0], b[1], b[2]], m, what, ...(o.nut ? { nut: true } : {}), ...(o.trap ? { trap: true } : {}), ...(o.csk ? { csk: true } : {}), ...(o.drawn ? { drawn: o.drawn } : {}) });
   }
 
   /**

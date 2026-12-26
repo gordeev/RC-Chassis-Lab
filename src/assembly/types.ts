@@ -118,6 +118,8 @@ export interface Fixing {
   m: number;
   what: string;
   nut?: boolean;
+  /** the nut sits in a pocket of the part at the tip, flush with `a` */
+  trap?: boolean;
   csk?: boolean;
   /** the screw's own mock-ups (the screw, its nut), where the preview shows them: not in its way */
   drawn?: string[];

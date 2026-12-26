@@ -46,10 +46,31 @@ describe('bumpers on wave springs', () => {
 
   it('the springs are parts of their own, the same one at each corner of a ladder frame', () => {
     const c = sprung('truck');
-    expect([count(c, 'bumper'), count(c, 'bumper-spring'), count(c, 'bumper-spring-front')]).toEqual([2, 4, 0]);
+    // both springs of an end hang on one pair of tongues under the rails' top flanges: one part an end
+    expect([count(c, 'bumper'), count(c, 'bumper-spring'), count(c, 'bumper-spring-front')]).toEqual([2, 2, 0]);
     const rigid = normalizeConfig({ body: { bumperMount: 'rigid' } } as never, c);
     expect(bought(c, /^Гайка DIN 934/, 'M3') - bought(rigid, /^Гайка DIN 934/, 'M3')).toBe(4);
     expect(bought(c, /^Винт DIN 912/, 'M3×10') - bought(rigid, /^Винт DIN 912/, 'M3×10')).toBe(4);
+  });
+
+  // the lugs of old stood on edge over the leaf springs' hanger bolts, their nuts out of reach inside the channel
+  it.each([['truck', ''], ['truck', 'short'], ['crawler', ''], ['crawler', 'links']] as const)('%s %s: the bumper goes on a ladder frame from above', (type, variant) => {
+    const make = (body: object) => buildAssembly(sprung(type, variant, { body }));
+    const flange = (a: ReturnType<typeof buildAssembly>) => a.parts.filter((p) => p.id.startsWith('frame-rail')).map((p) => JSON.stringify(p.node));
+    const rails = flange(make({}));
+    for (const body of [{}, { bumperMount: 'rigid' }]) {
+      const asm = make(body);
+      const screws = asm.fixings!.filter((f) => f.what === 'бампер к лонжерону');
+      expect(screws).toHaveLength(8); // two a rail end
+      for (const f of screws) {
+        expect([f.a[0], f.a[1]]).toEqual([f.b[0], f.b[1]]); // upright, the head on top, the nut held in the tongue
+        expect(f.b[2]).toBeGreaterThan(f.a[2]);
+        expect(f.trap).toBe(true);
+      }
+      expect(flange(asm)).toEqual(rails);
+    }
+    // the rails do not change with the bumper: one that breaks, or comes later, is printed alone
+    expect(flange(make({ bumpers: false }))).toEqual(rails);
   });
 
   it('a softer or stiffer spring fits the same bar', () => {
@@ -90,7 +111,8 @@ describe('bumpers on wave springs', () => {
     for (const c of [sprung('truck'), sprung('buggy', 'drift'), sprung('truck', '', { body: { bumperWaves: 3, bumperWaveT: 1.2 } })]) {
       for (const p of buildAssembly(c).parts.filter((q) => q.id.startsWith('bumper'))) {
         expect(shells(ev, p.node), p.id).toBe(1);
-        expect(overhang(ev, p.node), p.id).toBeLessThan(60); // the nut pockets' roofs, bridged
+        // only the nut pockets' roofs, bridged: two in a plain part, four more in a ladder frame's tongues
+        expect(overhang(ev, p.node), p.id).toBeLessThan(p.id === 'bumper-spring' && c.type === 'truck' ? 130 : 60);
       }
     }
   });

@@ -2,7 +2,7 @@
 import type { S3 } from '../cad/csg';
 import { box, cyl, diff, extrude, move, poly, rect, rotate, union } from '../cad/csg';
 import { regularPolygon } from '../cad/profiles';
-import { bumperSocket } from './bumperspring';
+import { bumperSocket, railTongues, type RailTongue } from './bumperspring';
 import { screwClear, slotZ } from './common';
 import { screwSpec } from '../model/catalog/hardware';
 
@@ -134,7 +134,7 @@ export function crossMember(o: { span: number; w: number; h: number; t: number; 
   return diff(union(bar, flange(1), flange(-1), ...(o.extra ?? [])), ...holes, ...notches, ...(o.extraCuts ?? []));
 }
 
-/** Upright lugs of a ladder-frame bumper: they slide into the rail channels and bolt through the webs. */
+/** Upright lugs of a bumper between two side plates: they bolt through the plates. */
 export interface BumperLugs {
   /** lug centre |y| */
   y: number;
@@ -156,11 +156,11 @@ export const BUMPER_SKIN = 6;
 /**
  * Bumper: curved bar along Y (local X out of the vehicle), base z=0, its back edge at x ≥ 0 (0 at the
  * ends). Mounted by flat tabs that bolt under a plate: at (x, ±y) for each of `holes` (x < 0), by
- * default at (1 − depth, ±tabSpan/2); or by two upright lugs that slide into the frame rail channels
- * and bolt through the webs (holes along Y); or, on springs, by `sockets` at ±y — that bar is modelled
- * as printed, on its top face.
+ * default at (1 − depth, ±tabSpan/2); or by two upright lugs that slide between the frame's side plates
+ * and bolt through them (holes along Y); or by two flat tongues in the frame rail channels; or, on
+ * springs, by `sockets` at ±y — that bar is modelled as printed, on its top face.
  */
-export function bumper(o: { W: number; depth: number; h: number; tabSpan: number; m: number; tol: number; lugs?: BumperLugs; holes?: [number, number][]; sockets?: number }): S3 {
+export function bumper(o: { W: number; depth: number; h: number; tabSpan: number; m: number; tol: number; lugs?: BumperLugs; tongue?: RailTongue; holes?: [number, number][]; sockets?: number }): S3 {
   const back = bumperBack(o.W, o.depth);
   const pts: [number, number][] = [];
   const n = 12;
@@ -176,6 +176,10 @@ export function bumper(o: { W: number; depth: number; h: number; tabSpan: number
   if (o.sockets !== undefined) {
     const so = [-1, 1].map((k) => bumperSocket({ y: k * o.sockets!, back, skin: BUMPER_SKIN, m: o.m, tol: o.tol }));
     return diff(union(bar, ...so.map((q) => q.add)), ...so.map((q) => q.cut));
+  }
+  if (o.tongue) {
+    const g = railTongues(o.tongue, (y) => back(y) + 3, o.m, o.tol);
+    return diff(union(bar, ...g.add), ...g.cut);
   }
   if (o.lugs) {
     const g = o.lugs;

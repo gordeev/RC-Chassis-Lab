@@ -18,7 +18,7 @@ import { ARM_DRAG } from './drag';
 import { POST_LOW, centreRange, placeByHand, type Area, type Solid } from './place';
 import { boxesOf } from '../cad/bounds';
 import { linkageFrontX, solveSteer, sweepSteer, type SteerKin } from './linkage';
-import { BUMPER_H, SOCKET_SCREW, SOCKET_WALL, SPRING_W, SPRING_WALL, blockLen, bumperSocket, bumperSpring, waveCalc, waveLen, waveTravel, type SpringFoot, type Wave } from '../parts/bumperspring';
+import { BUMPER_H, SOCKET_SCREW, SOCKET_WALL, SPRING_W, SPRING_WALL, blockLen, bumperSocket, bumperSpring, tongueT, waveCalc, waveLen, waveTravel, type RailTongue, type SpringFoot, type Wave } from '../parts/bumperspring';
 import { BUMPER_SKIN, bumper, bumperBack, chassisPlate, crossMember, frameRail, type BumperLugs, type Keepout, type MountHole } from '../parts/chassis';
 import { KEY, buttSplit, cutPlan, dovetailSpan, dovetailSplit, maxPieceLen, railSplice, spliceScrews } from '../parts/split';
 import {
@@ -1731,18 +1731,20 @@ function addWishbones(ctx: Ctx, s: Surface, o: { x: number; z: number; zTop: num
 
 /**
  * Front and rear bumpers. With `under` the tabs bolt to the underside of a
- * plate whose bottom is at zBase (holes go into `s`). With `lugs` (ladder frame)
- * two upright lugs slide into the rail channel ends and bolt through the webs;
- * the bumper base is at zBase and its back edge at xf / xr.
+ * plate whose bottom is at zBase (holes go into `s`). With `frame` two upright lugs slide between the side
+ * plates and bolt through them, or (ladder frame) two flat tongues go into the rail channels, their screws from
+ * above through the top flange (`flange` thick) into nuts in the tongues; the bumper base is at zBase and its
+ * back edge at xf / xr.
  * `frontRoom`: the half-width the steered tyres leave ahead between two X. `reach`: how far something low
  * under the nose / behind the tail stands past the bar's back edge (negative: short of it).
  * On springs (body.bumperMount) the same tabs or lugs belong to wave springs, the bar plugs onto their ends.
  */
-function addBumpers(ctx: Ctx, xf: number, xr: number, zBase: number, W: number, under: boolean, s?: Surface, lugs?: BumperLugs, frontRoom: (x0: number, x1: number) => number = () => Infinity, reach: { f?: number; r?: number } = {}): void {
+function addBumpers(ctx: Ctx, xf: number, xr: number, zBase: number, W: number, under: boolean, s?: Surface, frame?: { lugs?: BumperLugs; tongue?: RailTongue; flange?: number }, frontRoom: (x0: number, x1: number) => number = () => Infinity, reach: { f?: number; r?: number } = {}): void {
   const c = ctx.cfg;
   const depth = 18;
   const m = c.print.screw;
-  const off = lugs ? 0 : 6;
+  const { lugs, tongue } = frame ?? {};
+  const off = frame ? 0 : 6;
   const raw = [reach.f ?? -Infinity, reach.r ?? -Infinity];
   const offF = off + Math.max(0, raw[0]);
   const offR = off + Math.max(0, raw[1]);
@@ -1755,7 +1757,7 @@ function addBumpers(ctx: Ctx, xf: number, xr: number, zBase: number, W: number, 
   if (sprung) {
     const reachOut = SPRING_WALL + waveLen(wave) + blockLen(m);
     /** Where a spring starts: 1 mm past the plate's end (a rail's), or past what stands out there. */
-    const start = (k: 0 | 1) => (lugs ? 0 : Math.max(1 - off, Math.min(0, raw[k])));
+    const start = (k: 0 | 1) => (frame ? 0 : Math.max(1 - off, Math.min(0, raw[k])));
     const sf = start(0);
     // the bar as it stands and pushed in; beside the springs the tyres turn too
     const barX = xf + offF + sf + reachOut - depth / 2 - BUMPER_SKIN;
@@ -1785,11 +1787,11 @@ function addBumpers(ctx: Ctx, xf: number, xr: number, zBase: number, W: number, 
         const xe = f ? xf : xr;
         const sx = f ? 1 : -1;
         const o = f ? offF : offR;
-        const w = lugs ? Math.max(bw, 2 * (lugs.y + cheek)) : f ? bwF : bw;
-        const holes = lugs || !s ? null : bumperHoles(ctx, s, xe, sx, w, depth, o);
-        const at0 = lugs ? lugs.y : Math.abs(holes?.[0]?.[1] ?? Math.min(w * 0.5, W - 20) / 2);
+        const w = frame ? Math.max(bw, 2 * ((lugs?.y ?? tongue!.holeY) + cheek)) : f ? bwF : bw;
+        const holes = frame || !s ? null : bumperHoles(ctx, s, xe, sx, w, depth, o);
+        const at0 = lugs ? lugs.y : tongue ? tongue.holeY : Math.abs(holes?.[0]?.[1] ?? Math.min(w * 0.5, W - 20) / 2);
         // the waves stand in line with the screws, unless they would meet in the middle or stand out past the bar
-        const y = lugs ? at0 : Math.max(outer + 0.4, Math.min(at0, w / 2 - cheek, (f ? beside : Infinity) - outer));
+        const y = frame ? at0 : Math.max(outer + 0.4, Math.min(at0, w / 2 - cheek, (f ? beside : Infinity) - outer));
         const x0 = start(end);
         const plug = bumperSocket({ y, back: bumperBack(w, depth), skin: BUMPER_SKIN, m, tol: c.print.tol });
         const tail = f ? '-front' : '';
@@ -1799,15 +1801,15 @@ function addBumpers(ctx: Ctx, xf: number, xr: number, zBase: number, W: number, 
         const tf = (x: number, yy: number, zz: number, flip = false) => (flip ? T().rot(180, 0, 0) : T()).move(x, yy, zz).then(f ? T() : T().rot(0, 0, 180)).move(xe + sx * o, 0, 0);
         ctx.place(barId, tf(x0 + reachOut - plug.front, 0, z + BUMPER_H, true), [sx, 0, 0]);
         if (holes && !holes.length) continue; // nothing to bolt to (said above)
-        const note = `Сменная: винт в бампере и ${lugs ? 'винты лонжерона' : 'винт под плитой'}. Печать плашмя, стенки сплошные; лучше PETG`;
-        const single = !!lugs || (holes!.length === 1 && Math.abs(y - at0) < 0.01);
-        const foot = (ys: number[]): SpringFoot => (lugs ? { lug: lugs } : { tabs: holes!.flatMap(([hx, hy]) => (single ? [[hx - x0, 0]] : hy ? ys.map((q) => [hx - x0, Math.sign(q) * hy]) : [[hx - x0, 0]]) as [number, number][]) });
+        const note = `Сменная: винт в бампере и ${lugs ? 'винты борта' : tongue ? 'по два винта в лонжеронах' : 'винт под плитой'}. Печать плашмя, стенки сплошные; лучше PETG`;
+        const single = !!lugs || (!tongue && holes!.length === 1 && Math.abs(y - at0) < 0.01);
+        const foot = (ys: number[]): SpringFoot => (lugs ? { lug: lugs } : tongue ? { tongue } : { tabs: holes!.flatMap(([hx, hy]) => (single ? [[hx - x0, 0]] : hy ? ys.map((q) => [hx - x0, Math.sign(q) * hy]) : [[hx - x0, 0]]) as [number, number][]) });
         const at = single ? [0] : [-y, y];
         const spId = part(`bumper-spring${tail}`, single ? `Пружина бампера${f ? ' переднего' : ''}` : `Пружина бампера${f ? ' переднего' : ''}, двойная`, ['spring', at, foot(at), wave],
           () => bumperSpring({ wave, at, foot: foot(at), m, tol: c.print.tol }), note);
         for (const yy of single ? [-y, y] : [0]) ctx.place(spId, tf(x0, yy, z), [sx * 0.5, 0, 0]);
         const xs = x0 + reachOut - blockLen(m) / 2;
-        for (const yy of [-y, y]) ctx.fix([xe + sx * (o + xs), yy, z], [xe + sx * (o + xs), yy, z + BUMPER_H], m, 'бампер к пружине');
+        for (const yy of [-y, y]) ctx.fix([xe + sx * (o + xs), yy, z], [xe + sx * (o + xs), yy, z + BUMPER_H], m, 'бампер к пружине', { trap: true });
         springs += 2;
       }
       if (springs) {
@@ -1832,8 +1834,8 @@ function addBumpers(ctx: Ctx, xf: number, xr: number, zBase: number, W: number, 
     const holesR = under && s ? bumperHoles(ctx, s, xr, -1, bw, depth, offR) : null;
     const make = (bw: number, id: string, name: string, holes: [number, number][] | null) => {
       const tabSpan = Math.min(bw * 0.5, W - 20);
-      const node = bumper({ W: bw, depth, h: BUMPER_H, tabSpan, m, tol: c.print.tol, ...(lugs ? { lugs } : {}), ...(holes ? { holes } : {}) });
-      return printPart(ctx, id, name, 'chassis', node, { finish: 'accent', note: lugs ? 'PETG/TPU; ушами в концы лонжеронов, винты снаружи через стенку' : 'PETG/TPU' });
+      const node = bumper({ W: bw, depth, h: BUMPER_H, tabSpan, m, tol: c.print.tol, ...(frame ? { lugs, tongue } : {}), ...(holes ? { holes } : {}) });
+      return printPart(ctx, id, name, 'chassis', node, { finish: 'accent', note: lugs ? 'PETG/TPU; ушами между бортами, винты снаружи через борт' : tongue ? 'PETG/TPU; гайки вдавить в языки снизу, языки — в концы лонжеронов, винты сверху через полку' : 'PETG/TPU' });
     };
     const rear = make(bw, 'bumper', 'Бампер', holesR);
     const sameHoles = JSON.stringify(holesF) === JSON.stringify(holesR);
@@ -1845,11 +1847,16 @@ function addBumpers(ctx: Ctx, xf: number, xr: number, zBase: number, W: number, 
   }
   if (lugs) {
     const n = 2 * 2 * lugs.holesX.length;
-    ctx.screw(m, Math.ceil(3 + lugs.t + 2.4 + 1), n, 'бамперы к лонжеронам');
+    ctx.screw(m, Math.ceil(3 + lugs.t + 2.4 + 1), n, 'бамперы к бортам');
     ctx.nut(m, n);
-  } else if (!(under && s)) {
-    ctx.screw(m, c.body.thickness + 6, 4);
-    ctx.nut(m, 4);
+  } else if (tongue) {
+    const top = z + tongue.t + (frame!.flange ?? 0);
+    for (const [xe, sx] of [[xf, 1], [xr, -1]] as const) for (const hx of tongue.holesX) for (const sy of [-1, 1]) {
+      ctx.fix([xe + sx * hx, sy * tongue.holeY, z], [xe + sx * hx, sy * tongue.holeY, top], m, 'бампер к лонжерону', { trap: true });
+    }
+    const n = 2 * 2 * tongue.holesX.length;
+    ctx.screw(m, top - z, n, 'бамперы к лонжеронам: сверху, в гайки в языках бампера');
+    ctx.nut(m, n, false);
   }
 }
 
@@ -1964,6 +1971,31 @@ function addSteerWells(ctx: Ctx, s: Surface, x: number, kp: number, wi: number, 
 
 // ------------------------------------------------------------------ solid-axle trucks (truck / crawler)
 
+/**
+ * Where the bumpers' screws go through the rails' top flanges, |x|: `end` is the rail's end. Holes that are there
+ * already (a spring hanger's, drilled through both flanges) are used again; a new one keeps off them.
+ */
+function tongueScrews(end: number, holes: { x: number; m: number }[], m: number): number[] {
+  const sp = screwSpec(m);
+  const last = end - 1 - sp.clearance / 2 - 1.6;
+  const there = holes.map((h) => ({ x: Math.abs(h.x), m: h.m }));
+  // at both ends of the rail: the bumpers are alike
+  const both = there.filter((h) => h.m >= m - 0.01 && h.m < m + 0.6 && h.x > end - 26 && h.x <= last + 0.5 && holes.filter((q) => Math.abs(Math.abs(q.x) - h.x) < 0.01).length > 1).map((h) => h.x);
+  const own: number[] = [];
+  for (let x = last; x > end - 21; x -= 0.5) if (there.every((h) => Math.abs(h.x - x) >= (sp.clearance + screwSpec(h.m).clearance) / 2 + 1.6)) own.push(x);
+  const apart = Math.max(8, sp.headD + 2);
+  let best: [number, number] | null = null;
+  let score = -Infinity;
+  const all = [...both, ...own];
+  for (const a of all) for (const b of all) {
+    if (b - a < apart) continue;
+    // as few new holes as there can be, then a base of 9 mm or so near the end
+    const v = 20 * (Number(both.includes(a)) + Number(both.includes(b))) - Math.abs(b - a - 9) - 0.5 * (last - b);
+    if (v > score) [score, best] = [v, [a, b]];
+  }
+  return best ?? all.slice(0, 1);
+}
+
 function buildSolidAxle(ctx: Ctx): void {
   const c = ctx.cfg;
   const tol = c.print.tol;
@@ -2058,8 +2090,8 @@ function buildSolidAxle(ctx: Ctx): void {
   } else {
     // the tray hangs under the rails: its underside clears the tie rod (which swings back under it at lock);
     // the rails stand as high over the drag link: that much the axle can rise on its springs before they meet.
-    // A bumper close to the axle clears the servo's horn
-    const nose = c.body.bumpers && L / 2 + 6 < wb / 2 + drag.x + HORN_HUB_R + 0.5 ? R + drag.hornTop + 0.5 - railT : 0;
+    // A bumper close to the axle (it hangs on tongues under the rails' top flanges) clears the servo's horn
+    const nose = c.body.bumpers && L / 2 + 6 < wb / 2 + drag.x + HORN_HUB_R + 0.5 ? R + drag.hornTop + 0.5 - (railH - railT - tongueT(c.print.screw, tol)) : 0;
     const least = Math.max(Math.max(tieTop, dragTop) + t + 0.5, nose);
     if (frameBottom < least) {
       ctx.warn('info', `Рама поднята на ${(least - frameBottom).toFixed(0)} мм, чтобы пройти над мостами, рулевыми тягами и серво`);
@@ -2502,11 +2534,25 @@ function buildSolidAxle(ctx: Ctx): void {
   }
 
   // ---- frame: rails, tray, top deck, cross members, bumpers
-  // cross members (14 mm wide, the whole channel height) behind the bumper tabs, or inboard of the
+  // cross members (14 mm wide, the whole channel height) behind the bumpers' tongues, or inboard of the
   // axle when the overhang is short (or the servo's horn stands up between low rails there)
   const hornUp = R + drag.hornTop + 1 > frameBottom + railT;
+  // the bumpers' tongues in the channel ends, screwed through the top flange. The rails keep the room and the holes
+  // without bumpers too: any of them goes on later, nothing else is printed again
+  const tongue: RailTongue = {
+    y0: flangeY - fsp.nutAF / 2 - 2.1,
+    y1: railY - railT / 2 - 0.25,
+    t: tongueT(c.print.screw, tol),
+    holesX: tongueScrews(L / 2, flangeHoles, c.print.screw).map((x) => x - L / 2 - 1),
+    holeY: flangeY,
+  };
+  const tongueX = L / 2 + 1 + Math.min(...tongue.holesX) - 5; // their inner ends
+  for (const hx of tongue.holesX) for (const sx of [-1, 1]) {
+    const x = sx * (L / 2 + 1 + hx);
+    if (!flangeHoles.some((h) => Math.abs(h.x - x) < 0.01)) flangeHoles.push({ x, m: c.print.screw });
+  }
   const xmXs = [1, -1].map((sx) => {
-    const out = L / 2 - 26;
+    const out = Math.min(L / 2 - 26, tongueX - 8);
     const geo = geoms[sx > 0 ? 'front' : 'rear'];
     const past = Math.max(geo.rp + 4, sx > 0 && hornUp ? drag.x + HORN_HUB_R + 1 : 0);
     return sx * (out - 7 > wb / 2 + past ? out : wb / 2 - geo.rp - 4 - 7);
@@ -2554,24 +2600,11 @@ function buildSolidAxle(ctx: Ctx): void {
   // cross members sit between the flanges, screwed through the web
   const xmH = railH - 2 * railT - 0.4;
   for (const cx of xmXs) railHoles.push({ x: cx, z: railH / 2, m: c.print.screw, fix: { inT: 3, outT: 0, nut: true, what: 'поперечина' } });
-  // bumpers: upright lugs slide into the channel ends (between the end cross member and the rail end)
-  // and bolt through the webs; above the nuts of flange bolts near the end
-  let lugs: BumperLugs | undefined;
-  let lugZ0 = 0;
-  if (c.body.bumpers) {
-    const t = Math.min(4, F - railT - 0.6);
-    const lugL = 17;
-    const nutsBelow = flangeHoles.some((h) => Math.abs(h.x) > L / 2 - lugL - 5);
-    lugZ0 = railT + Math.max(0.3, Math.min(nutsBelow ? 4.5 : 0.3, railH - 2 * railT - 0.3 - 7));
-    const h = railH - railT - 0.3 - lugZ0;
-    lugs = { y: railY - railT / 2 - 0.2 - t / 2, t, h, x0: -lugL - 1, holesX: [-lugL + 3, -6], holeZ: railH / 2 - lugZ0 };
-    for (const hx of lugs.holesX) for (const sx of [-1, 1]) railHoles.push({ x: sx * (L / 2 + 1 + hx), z: railH / 2, m: c.print.screw, fix: { inT: t + 0.2, outT: 0, nut: true, what: 'бампер к лонжерону' } });
-  }
   // a rail longer than the bed: butt joints, each with a splice plate bolted to the outside of the web
   // (screws from inside the channel, nuts in the plate), away from every hole and cross member
   const splice = railSplice({ w: railH - 0.6, thick: 4.5, m: c.print.screw, tol });
   const railAvoid: [number, number][] = [
-    // web holes: their screw heads/nuts on the outer face stay off the plate (cross members, bumper lugs, brackets)
+    // web holes: their screw heads/nuts on the outer face stay off the plate (cross members, brackets)
     ...railHoles.map((h): [number, number] => [h.x - splice.len / 2 - 4, h.x + splice.len / 2 + 4]),
     // vertical flange bolts: the cut itself stays clear of them
     ...flangeHoles.map((h): [number, number] => [h.x - 5, h.x + 5]),
@@ -2621,7 +2654,7 @@ function buildSolidAxle(ctx: Ctx): void {
   for (const cx of xmXs) ctx.place(xmId, T().move(cx, 0, frameBottom + railT + 0.2), [0, 0, 0.4]);
   ctx.screw(c.print.screw, 10, 4 + railHoles.length);
   ctx.nut(c.print.screw, 4 + railHoles.length);
-  if (lugs) addBumpers(ctx, L / 2 + 1, -L / 2 - 1, frameBottom + lugZ0, W + 20, false, undefined, lugs);
+  if (c.body.bumpers) addBumpers(ctx, L / 2 + 1, -L / 2 - 1, frameTop - railT - tongue.t, W + 20, false, undefined, { tongue, flange: railT });
   ctx.dim('Колёсная база', [-wb / 2, ht + g.w / 2 + 8, 0.5], [wb / 2, ht + g.w / 2 + 8, 0.5]);
   ctx.dim('Клиренс под мостом', [wb / 2 + geoms.front.rp + 6, 0, 0], [wb / 2 + geoms.front.rp + 6, 0, R - geoms.front.rp]);
   ctx.dim('Клиренс рамы', [0, -W / 2 - 6, 0], [0, -W / 2 - 6, clearEff]);
@@ -3874,7 +3907,7 @@ function buildAxleMotors(ctx: Ctx): void {
     const holesX = lugL >= 14 ? [-lugL + 3, -5] : [-lugL / 2];
     const lugs: BumperLugs = { y: inner - 0.2 - 2, t: 4, h: l.topZ - l.archZ - 1.2, x0: -lugL - 1, holesX, holeZ: (l.topZ - l.archZ - 1.2) / 2 };
     for (const f of [1, -1]) for (const hx of holesX) nutSide(f * (L / 2 + 1 + hx), l.archZ + 0.6 + lugs.holeZ, 4.2, 'бампер к борту');
-    addBumpers(ctx, L / 2 + 1, -L / 2 - 1, l.archZ + 0.6, Math.max(W + 10, c.body.track * 0.8), false, undefined, lugs);
+    addBumpers(ctx, L / 2 + 1, -L / 2 - 1, l.archZ + 0.6, Math.max(W + 10, c.body.track * 0.8), false, undefined, { lugs });
   }
   const plateId = printPart(ctx, 'micro-plate', 'Борт рамы', 'chassis', microSidePlate(l, { L, clear, holes: plateHoles, windows: c.body.lightening !== 'none' }), { finish: 'accent', note: 'Печать плашмя, бобышками вверх; левый и правый одинаковые' });
   ctx.place(plateId, T().rot(90, 0, 0).move(0, -inner, clear), [0, -1, 0]);

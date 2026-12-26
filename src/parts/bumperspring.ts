@@ -108,10 +108,39 @@ export function waveCalc(w: Wave, material: string): { k: number; travel: number
   return { k: (E * BUMPER_H * w.t ** 3) / 12 / sum, travel, strain: ((travel * w.a * w.t) / 2 / sum) * curved, limit };
 }
 
-/** What the spring bolts to the chassis with: flat tabs under a plate (screws at x < 0) or an upright lug in a rail. */
+/**
+ * Flat tongues of a ladder-frame bumper: they slide into the rail channels against the underside of the top flange.
+ * Its screws go down through the flange into nuts pressed into the tongue from below.
+ */
+export interface RailTongue {
+  /** across the channel, y > 0 side */
+  y0: number;
+  y1: number;
+  /** thickness: the bumper's bed is the tongue's underside */
+  t: number;
+  /** screws: x < 0 (behind the bar), and their y */
+  holesX: number[];
+  holeY: number;
+}
+
+/** The tongue's thickness: a nut and 1.8 mm over it, to half a millimetre. */
+export const tongueT = (m: number, tol: number): number => Math.ceil(2 * (screwSpec(m).nutH + tol + 1.8)) / 2;
+
+/** Both tongues, reaching to x = `x1(y)`: what to add and to cut. */
+export function railTongues(g: RailTongue, x1: (y: number) => number, m: number, tol: number): { add: S3[]; cut: S3[] } {
+  const x0 = Math.min(...g.holesX) - 5;
+  const y = (g.y0 + g.y1) / 2;
+  return {
+    add: [-1, 1].map((s) => move(box(x1(y) - x0, g.y1 - g.y0, g.t, 'y'), x0, s * y, 0)),
+    cut: [-1, 1].flatMap((s) => g.holesX.flatMap((x) => [move(screwClear(m, tol), x, s * g.holeY, 0), move(nutTrap(m, tol, 0), x, s * g.holeY, -0.01)])),
+  };
+}
+
+/** What the spring bolts to the chassis with: flat tabs under a plate (screws at x < 0), an upright lug at a side plate or two tongues in the frame rails. */
 export interface SpringFoot {
   tabs?: [number, number][];
   lug?: { t: number; h: number; x0: number; holesX: number[]; holeZ: number };
+  tongue?: RailTongue;
 }
 
 /**
@@ -123,7 +152,7 @@ export function bumperSpring(o: { wave: Wave; at: number[]; foot: SpringFoot; m:
   const L = SPRING_WALL + waveLen(wave);
   const Lb = blockLen(m);
   const tabs = foot.tabs ?? [];
-  const half = Math.max(...at.map(Math.abs), ...tabs.map(([, y]) => Math.abs(y))) + SPRING_W / 2;
+  const half = Math.max(foot.tongue?.y1 ?? 0, Math.max(...at.map(Math.abs), ...tabs.map(([, y]) => Math.abs(y))) + SPRING_W / 2);
   const solids: S3[] = [move(box(SPRING_WALL, 2 * half, BUMPER_H, 'y'), 0, 0, 0)];
   const cuts: S3[] = [];
   const outline = extrude(poly(waveOutline(wave)), BUMPER_H);
@@ -134,6 +163,11 @@ export function bumperSpring(o: { wave: Wave; at: number[]; foot: SpringFoot; m:
   for (const [x, y] of tabs) {
     solids.push(move(box(1 - (x - 5), SPRING_W, 3, 'y'), x - 5, y, 0));
     cuts.push(move(screwClear(m, tol), x, y, 0));
+  }
+  if (foot.tongue) {
+    const g = railTongues(foot.tongue, () => 1, m, tol);
+    solids.push(...g.add);
+    cuts.push(...g.cut);
   }
   if (foot.lug) {
     const g = foot.lug;
