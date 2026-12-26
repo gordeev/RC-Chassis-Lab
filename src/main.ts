@@ -12,6 +12,7 @@ import { autoBlock, dragBlock } from './assembly/drag';
 import { ParamPanel } from './ui/panel';
 import { partScrews, screwCard, screwText } from './ui/screwcard';
 import { SidePanels, partCard, statsStrip, type BuildView, type RemedyState } from './ui/sidepanels';
+import type { TestDrive } from './viewer/drive';
 import { Viewer } from './viewer/viewer';
 import type { FromWorker, ToWorker } from './worker/protocol';
 import { problemKey } from './assembly/remedies';
@@ -136,6 +137,8 @@ const viewGroup = tools.firstElementChild!;
 const toolcol = h('div', { class: 'toolcol' });
 tools.replaceChild(toolcol, viewGroup);
 toolcol.append(viewGroup, h('div', { class: 'toolrow' }, h('div', { class: 'toolgroup', role: 'group', 'aria-label': 'Раскладка' }, moveBtn), steerGroup));
+const driveBtn = h('button', { type: 'button', title: 'Прокатиться на этой машине по полигону', onclick: () => void startDrive() }, svgEl(icon('flag')), h('span', {}, 'Тест-драйв'));
+toolcol.lastElementChild!.append(h('div', { class: 'toolgroup' }, driveBtn));
 stage.append(busy, tools, stats, card, status, empty);
 
 const viewer = new Viewer(stage);
@@ -235,6 +238,9 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
       if (m.seq !== inFlight) break;
       inFlight = 0;
       empty.hidden = true;
+      const again = !!drive; // another vehicle picked on the way: the drive goes on with it
+      endDrive();
+      built = m;
       const counts = new Map<string, number>();
       for (const i of m.asm.instances) counts.set(i.part, (counts.get(i.part) ?? 0) + 1);
       last = { parts: m.parts, counts, bom: m.asm.bom, warnings: m.asm.warnings, stats: m.asm.stats, checks: null };
@@ -260,6 +266,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
       } else {
         busy.classList.remove('on');
         tellDropped();
+        if (again) void startDrive();
       }
       break;
     }
@@ -695,6 +702,50 @@ window.addEventListener('hashchange', () => {
     restore(c);
   }
 });
+
+// ------------------------------------------------------------------ test drive
+
+let drive: TestDrive | null = null;
+/** the last build as the worker gave it, and what the editor's tools were doing before the drive */
+let built: Extract<FromWorker, { type: 'result' }> | null = null;
+let movedBefore = false;
+
+async function startDrive() {
+  if (drive || !built) return;
+  if (inFlight) return toast('Сборка ещё считается — чуть позже');
+  const m = built;
+  driveBtn.disabled = true;
+  try {
+    const [{ TestDrive }, { buildDriveModel }] = await Promise.all([import('./viewer/drive'), import('./drive/model')]);
+    if (m !== built || drive) return;
+    const mesh = new Map(m.meshes.map((q) => [q.id, q]));
+    const parts = new Map(m.parts.map((p) => [p.id, { ...p, positions: mesh.get(p.id)!.positions, indices: mesh.get(p.id)!.indices }]));
+    const model = buildDriveModel(cfg, m.asm, parts, last?.checks?.steer ?? null);
+    movedBefore = moveBtn.getAttribute('aria-pressed') === 'true';
+    setMoveMode(false);
+    steerStop();
+    closeMenu();
+    app.classList.add('driving');
+    drive = new TestDrive(viewer, stage, model, parts, endDrive);
+  } catch (e) {
+    viewer.setDrive(null);
+    app.classList.remove('driving');
+    toast(`Тест-драйв не запустился: ${(e as Error).message}`, 'error');
+  } finally {
+    driveBtn.disabled = false;
+  }
+}
+
+/** Back to the editor as it was left. */
+function endDrive() {
+  if (!drive) return;
+  drive.stop();
+  drive = null;
+  app.classList.remove('driving');
+  closeMenu();
+  setMoveMode(movedBefore);
+  setSteer(steerDeg);
+}
 
 // ------------------------------------------------------------------ boot
 

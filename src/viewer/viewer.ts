@@ -5,6 +5,7 @@ import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRe
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ScrewAccess } from '../assembly/fasten';
 import type { Block, Dimension, Finish, Fixing, Instance } from '../assembly/types';
+import type { Mat4 } from '../cad/transform';
 import type { ScrewHead } from '../model/catalog/hardware';
 import type { MeshPayload, PartMeta } from '../worker/protocol';
 import { ScrewLayer } from './screws';
@@ -146,6 +147,7 @@ export class Viewer {
       if (b) this.onAutoPlace(b.b.id);
     });
     const loop = () => {
+      this.drive?.frame();
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
       this.labels.render(this.scene, this.camera);
@@ -163,6 +165,58 @@ export class Viewer {
     this.labels.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+  }
+
+  /** The test drive has the scene: what the editor's view was, to give it back. */
+  private drive: { frame: () => void; back: () => void } | null = null;
+
+  /**
+   * Lend the scene to the test drive: `frame` runs before every picture. The editor's floor, dimensions,
+   * clashes, highlights and picking step aside; null brings all of it back as it was.
+   */
+  setDrive(frame: (() => void) | null): { vehicle: THREE.Group; light: THREE.DirectionalLight } {
+    this.drive?.back();
+    this.drive = null;
+    const light = this.scene.children.find((o): o is THREE.DirectionalLight => o instanceof THREE.DirectionalLight && o.castShadow)!;
+    if (frame) {
+      const c = this.controls;
+      const was = { opts: { ...this.opts }, pose: this.pose, list: this.instList, at: this.camera.position.clone(), to: c.target.clone(), far: c.maxDistance, near: c.minDistance, pan: c.enablePan, sun: light.position.clone() };
+      const own = [this.ground, this.grid];
+      for (const o of own) o.visible = false;
+      this.root.remove(this.dimGroup, this.clashGroup);
+      this.setHover(null);
+      const back = () => {
+        for (const o of own) o.visible = true;
+        this.root.add(this.dimGroup, this.clashGroup);
+        this.root.position.set(0, 0, 0);
+        this.root.rotation.set(-Math.PI / 2, 0, 0);
+        this.root.updateMatrixWorld(true);
+        light.position.copy(was.sun);
+        light.target.position.set(0, 0, 0);
+        light.target.updateMatrixWorld();
+        this.camera.position.copy(was.at);
+        Object.assign(c, { maxDistance: was.far, minDistance: was.near, enablePan: was.pan });
+        c.target.copy(was.to);
+        // (another vehicle may have been picked on the way)
+        this.pose = was.list === this.instList ? was.pose : new Map();
+        this.setOptions(was.opts);
+      };
+      this.drive = { frame, back };
+      this.setOptions({ explode: 0, dims: false, screws: false });
+    } else if (this.needsFit) {
+      this.fit();
+      this.needsFit = false;
+    }
+    this.refreshHighlight();
+    return { vehicle: this.root, light };
+  }
+
+  /** The driven vehicle: where its frame stands (Z-up world) and the instances that moved in it. */
+  setDrivePose(at: Mat4, moves: Map<number, Mat4>) {
+    this.root.matrix.makeRotationX(-Math.PI / 2).multiply(new THREE.Matrix4().fromArray(at));
+    this.root.matrix.decompose(this.root.position, this.root.quaternion, this.root.scale);
+    this.pose = new Map([...moves].map(([k, m]) => [this.instList[k], new THREE.Matrix4().fromArray(m)]));
+    this.applyTransforms();
   }
 
   setColors(plastic: string, accent: string) {
@@ -271,7 +325,7 @@ export class Viewer {
     this.applyTransforms();
     this.applyVisibility();
     this.setDims(dims);
-    if (this.needsFit) {
+    if (this.needsFit && !this.drive) {
       this.fit();
       this.needsFit = false;
     }
@@ -318,6 +372,7 @@ export class Viewer {
 
   /** The screws go where the parts their heads rest on went; an exploded view draws them out as well. */
   private placeScrews() {
+    if (!this.opts.screws) return; // placed when they are shown
     this.screws.place((k) => {
       const i = this.instList[k];
       return i ? this.instMatrix(i).multiply(new THREE.Matrix4().fromArray(i.m).invert()) : null;
@@ -395,6 +450,7 @@ export class Viewer {
       this.applyTransforms();
       this.clashGroup.visible = this.opts.explode === 0;
     }
+    if (o.screws) this.placeScrews();
     if (prevEdges !== this.opts.edges || o.showBought !== undefined || o.xray !== undefined || o.dims !== undefined || o.edges !== undefined || o.screws !== undefined) this.applyVisibility();
     this.labels.domElement.style.display = this.opts.dims ? '' : 'none';
   }
@@ -484,7 +540,7 @@ export class Viewer {
   }
 
   private onPointerMove(e: PointerEvent) {
-    if (e.buttons || this.drag) return;
+    if (e.buttons || this.drag || this.drive) return;
     if (!this.moveMode && this.screwAt(e) !== null) {
       this.setHover(null);
       this.renderer.domElement.style.cursor = 'pointer';
@@ -613,6 +669,7 @@ export class Viewer {
   }
 
   private pick(e: PointerEvent) {
+    if (this.drive) return;
     const n = this.screwAt(e);
     if (n !== null) {
       this.onScrew(n);
@@ -631,8 +688,8 @@ export class Viewer {
   private refreshHighlight() {
     for (const v of this.parts.values()) {
       const base = this.material(v.meta.finish);
-      const on = v.meta.id === this.selected || v.meta.id === this.hovered || this.hoverBlock.has(v.meta.id);
-      const bad = this.clashParts.has(v.meta.id);
+      const on = !this.drive && (v.meta.id === this.selected || v.meta.id === this.hovered || this.hoverBlock.has(v.meta.id));
+      const bad = !this.drive && this.clashParts.has(v.meta.id);
       if (on || bad) {
         const m = base.clone();
         m.emissive = new THREE.Color(on ? (v.meta.id === this.selected ? 0x3d8bff : 0x2a5db0) : 0x8a1810);

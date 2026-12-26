@@ -472,3 +472,60 @@ input[type='color'] { width: 44px; height: 28px; padding: 2px; border: 1px solid
 .filter-banner b { color: var(--ink); font-weight: 600; }
 .filter-name { min-width: 0; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .filter-banner .btn { flex: none; }
+
+/* ------------------------------------------------------------------ test drive */
+.tools { align-items: flex-start; }
+.app.driving { grid-template-columns: minmax(0, 1fr); }
+.driving > .params, .driving > .side, .driving .stage > :is(.tools, .stats, .card, .status, .busy) { display: none; }
+.driving .stage { grid-column: 1; touch-action: none; }
+.driving .stage::before, .driving .stage::after { display: none; }
+.drive-hud { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; justify-content: space-between; padding: 16px; pointer-events: none; }
+.drive-hud :is(button, .toolgroup) { pointer-events: auto; }
+.drive-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.drive-card, .drive-dash, .drive-hint { background: rgb(14 36 31 / 0.85); border: 1px solid var(--line-soft); border-radius: var(--r-m); backdrop-filter: blur(6px); }
+.drive-card { min-width: 172px; padding: 8px 12px; }
+.drive-passed, .drive-where, .drive-tilt { display: flex; align-items: baseline; gap: 7px; color: var(--ink-3); font-size: 13px; }
+.drive-passed { justify-content: space-between; }
+.drive-hud b { font: 700 15px var(--f-tech); color: var(--ink); font-variant-numeric: tabular-nums; }
+.drive-list { display: grid; gap: 3px; color: var(--ink-2); font-size: 13px; }
+.drive-list:not(:empty) { margin-top: 7px; }
+.drive-list div { display: flex; align-items: center; gap: 6px; }
+.drive-list .ico { color: var(--ok); }
+.drive-list svg { width: 14px; height: 14px; }
+.drive-say { align-self: center; max-width: min(560px, 100%); margin: auto 0 14px; padding: 9px 16px; border-radius: var(--r-m); background: var(--ok); color: var(--mat-deep); font-weight: 600; text-align: center; opacity: 0; transition: opacity 0.25s; }
+.drive-say.on { opacity: 1; }
+.drive-say.bad { background: var(--warn); }
+.drive-foot { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px; }
+.drive-dash { display: flex; align-items: center; gap: 16px; padding: 8px 10px 8px 14px; }
+.drive-speed { display: flex; align-items: baseline; gap: 6px; min-width: 112px; color: var(--ink-3); font-size: 13px; }
+.drive-speed b { min-width: 46px; font-size: 32px; line-height: 1; color: var(--mark); text-align: right; }
+.drive-state { display: grid; gap: 1px; min-width: 176px; }
+.drive-tilt b { min-width: 24px; }
+.drive-gears { background: none; }
+.drive-gears button { font: 700 15px var(--f-tech); }
+.drive-gears:empty { display: none; }
+.drive-unit { padding: 0 6px 0 3px; color: var(--ink-3); font-size: 12px; }
+.drive-hint { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px 12px; color: var(--ink-2); font-size: 12.5px; }
+.drive-hint kbd { display: inline-block; min-width: 20px; padding: 0 5px; margin-right: 2px; border: 1px solid var(--line); border-radius: 4px; background: var(--raise); color: var(--ink); font: 600 12px/18px var(--f-tech); text-align: center; }
+.drive-pads { display: none; justify-content: space-between; }
+.drive-pads > div { display: flex; gap: 10px; }
+.drive-pads .pad { width: 62px; height: 62px; border: 1px solid var(--line); border-radius: 50%; background: rgb(14 36 31 / 0.7); color: var(--ink); font-size: 20px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.drive-pads .pad:active { background: var(--mark); color: var(--mark-ink); }
+@media (pointer: coarse) {
+  .drive-pads { display: flex; order: 1; margin-top: 10px; }
+  .drive-hint { display: none; }
+}
+@container (max-width: 900px) {
+  .drive-hint span:nth-child(n + 3) { display: none; }
+}
+@container (max-width: 640px) {
+  .drive-hud { padding: 10px; }
+  .drive-card { min-width: 0; }
+  .drive-list { display: none; }
+  .drive-dash { flex-wrap: wrap; gap: 6px 14px; }
+  .drive-hint { display: none; }
+}
+@media (max-width: 980px) {
+  .app.driving { height: 100dvh; }
+  .driving .stage { flex: 1; height: auto; min-height: 0; }
+}

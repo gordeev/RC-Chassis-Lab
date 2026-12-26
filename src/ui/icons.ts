@@ -39,6 +39,7 @@ export const ICONS: Record<string, string> = {
   chevron: P('<path d="m9 6 6 6-6 6"/>'),
   cart: P('<path d="M3 4h2l2.5 11h11L21 8H7"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>'),
   layers: P('<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>'),
+  flag: P('<path d="M5 21V4h13l-2.5 4.5L18 13H5"/>'),
   menu: P('<path d="M4 6h16M4 12h16M4 18h16"/>'),
   sliders: P('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'),
 };
