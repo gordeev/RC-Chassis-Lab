@@ -10,7 +10,7 @@ import { cyl, type S3 } from '../cad/csg';
 import { apply, mul, translation, type Mat4 } from '../cad/transform';
 import { screwSpec } from '../model/catalog/hardware';
 import { alignZ } from '../parts/steering';
-import { LOCK_NUT_EXTRA } from './ctx';
+import { HULL_PROUD, LOCK_NUT_EXTRA } from './ctx';
 import { solveSteer } from './linkage';
 import { partParams } from './params';
 import type { Assembly, Explain, SteerGroup, Warning } from './types';
@@ -422,6 +422,31 @@ export function checkAssembly(asm: Assembly, ops: CheckOps, opts: { clearance: n
     else passed.push(`Реальный клиренс ${z} мм (ниже всех — «${names.get(g.part)}»)`);
   }
 
+  // ---- a tank climbs with its tracks: nothing else may meet an obstacle first
+  const proud = outOfTracks(asm, infos);
+  if (proud) {
+    for (const end of ['front', 'rear'] as const) {
+      const all = proud[end];
+      if (!all.length) continue;
+      const worst = all[0];
+      // a bumper covers what is behind it: take it off and the hull draws back by itself
+      const list = worst.part.startsWith('bumper') ? [worst] : all;
+      if (worst.part.startsWith('hull-plate') && asm.warnings.some((w) => w.key === HULL_PROUD)) continue;
+      const mm = Math.round(worst.by);
+      const more = list.length > 1 ? ` (и ещё ${list.slice(1, 3).map((q) => `«${names.get(q.part)}»`).join(', ')}${list.length > 3 ? '…' : ''})` : '';
+      warnings.push({
+        // a note for a bumper, put there on purpose, and for the tail: the nose meets every step
+        level: end === 'front' && !worst.part.startsWith('bumper') ? 'warn' : 'info',
+        msg: `${end === 'front' ? 'Спереди' : 'Сзади'} за гусеницы на ${mm} мм выступает «${names.get(worst.part)}»${more}: ${end === 'front' ? 'на препятствие танк упрётся этим, а не заедет' : 'задним ходом на препятствие танк упрётся этим'}`,
+        paths: proudFix(list.map((q) => q.part)),
+        scope: partParams(worst.part) ?? [],
+        parts: list.map((q) => q.part),
+        key: `proud:${end}:${problemId(worst.part)}`,
+      });
+    }
+    if (!proud.front.length && !proud.rear.length) passed.push('Препятствие спереди и сзади первыми встречают гусеницы');
+  }
+
   // ---- fastening: every screw finds a hole in each part on its shank, and room for its head and nut
   const fix = asm.fixings ?? [];
   if (fix.length && ops.probe) {
@@ -474,6 +499,57 @@ function explainOf(list: Explain[], a: string, b: string): Explain | undefined {
 
 function fmtVol(v: number): string {
   return v >= 1000 ? `${(v / 1000).toFixed(1)} см³` : `${Math.round(v)} мм³`;
+}
+
+/** Standing out of the tracks by less than this does not stop a tank, mm. */
+const PROUD_MIN = 0.5;
+
+/**
+ * Parts that stand out of the tracks' side outline ahead and behind, the farthest first; null without tracks.
+ * An obstacle comes as a wall, a ramp or a step's edge from below: the outline is compared in every direction
+ * from straight ahead to steeply down.
+ */
+export function outOfTracks(asm: Assembly, infos: readonly (ShapeInfo | undefined)[]): { front: { part: string; by: number }[]; rear: { part: string; by: number }[] } | null {
+  const N = 29; // every 3°, up to 84° below the horizon
+  const dirs = Array.from({ length: N }, (_, k) => [Math.cos((k * Math.PI) / 60), Math.sin((k * Math.PI) / 60)]);
+  const track = new Float64Array(2 * N).fill(-Infinity);
+  const others = new Map<string, Float64Array>();
+  asm.instances.forEach((inst, i) => {
+    const info = infos[i];
+    if (!info) return;
+    let h: Float64Array = track;
+    if (!inst.part.startsWith('track-')) {
+      h = others.get(inst.part) ?? new Float64Array(2 * N).fill(-Infinity);
+      others.set(inst.part, h);
+    }
+    const m = inst.m;
+    const pos = info.positions;
+    for (let v = 0; v < pos.length; v += 3) {
+      const x = m[0] * pos[v] + m[4] * pos[v + 1] + m[8] * pos[v + 2] + m[12];
+      const z = m[2] * pos[v] + m[6] * pos[v + 1] + m[10] * pos[v + 2] + m[14];
+      for (let k = 0; k < N; k++) {
+        const down = dirs[k][1] * z;
+        const along = dirs[k][0] * x;
+        if (along - down > h[k]) h[k] = along - down;
+        if (-along - down > h[N + k]) h[N + k] = -along - down;
+      }
+    }
+  });
+  if (track[0] === -Infinity) return null;
+  const side = (from: number) => [...others]
+    .map(([part, h]) => ({ part, by: Math.max(...dirs.map((_, k) => h[from + k] - track[from + k])) }))
+    .filter((q) => q.by > PROUD_MIN)
+    .sort((a, b) => b.by - a.by);
+  return { front: side(0), rear: side(N) };
+}
+
+/** Settings that take parts (the farthest out first) back behind the tracks. */
+function proudFix(parts: string[]): string[] {
+  if (parts[0].startsWith('bumper')) return ['body.bumpers'];
+  if (parts.includes('tt-cradle')) return ['drive.motorTurn', 'body.wheelbase'];
+  if (/^(spur|pinion)-/.test(parts[0])) return ['drive.spur', 'drive.module', 'tracks.sprocketTeeth'];
+  if (parts[0].startsWith('motor')) return ['tracks.sprocketTeeth', 'drive.spur'];
+  return ['body.wheelbase', 'body.clearance', 'body.length'];
 }
 
 /** Settings that lift the lowest part off the ground, by part id. */

@@ -278,7 +278,7 @@ export const VARIANTS: Variant[] = [
     hint: 'Два N20, база 103, узкие гусеницы 20 мм, 1S LiPo, ESP32-C3 + TB6612',
     patch: () => ({
       name: 'Мини-танк N20',
-      body: { wheelbase: 103, track: 102, clearance: 12, length: 210, width: 96, lightening: 'slots' },
+      body: { wheelbase: 103, track: 102, clearance: 12, length: 134, width: 96, lightening: 'slots' },
       tracks: { width: 20, pitch: 12.5, sprocketTeeth: 11, roadWheels: 2, roadWheelD: 19, linkThickness: 3.5 },
       motor: must(getMotor('n20'), 'motor'),
       battery: { ...must(getBattery('lipo-1s-600'), 'battery'), series: 1, parallel: 1 },
@@ -288,7 +288,7 @@ export const VARIANTS: Variant[] = [
   {
     type: 'tank', id: 'm130', title: 'На моторах 130',
     hint: 'Два мотора 130 с шестернями, колея 160',
-    patch: () => ({ name: 'Танк на 130', body: { width: 120, track: 160 }, motor: must(getMotor('130'), 'motor') }),
+    patch: () => ({ name: 'Танк на 130', body: { width: 120, track: 160, length: 186 }, motor: must(getMotor('130'), 'motor') }),
   },
   {
     type: 'skid', id: 'mini-n20', title: 'Мини на N20',

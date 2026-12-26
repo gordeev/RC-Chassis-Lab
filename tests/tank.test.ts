@@ -166,7 +166,8 @@ describe('tank bumpers (user: «the bumpers toggle does nothing on the tank»)',
       expect(r.asm.instances.filter((i) => i.part.startsWith('bumper')).length).toBe(2);
       expect(r.res.clashes, notes).toEqual([]);
       const ws = [...r.asm.warnings, ...r.res.warnings];
-      expect(ws.filter((w) => w.level === 'error' || /бампер/i.test(w.msg)).map((w) => w.msg), notes).toEqual([]);
+      // (that a bumper stands out of the tracks is a note, not a fault of its mounting)
+      expect(ws.filter((w) => w.level === 'error' || (/бампер/i.test(w.msg) && !/^(Спереди|Сзади) за гусеницы/.test(w.msg))).map((w) => w.msg), notes).toEqual([]);
       // bolted (no «бампер без крепления» above): two screws per bumper, merged into the BOM lines of their
       // size, or a post's screw made 3 mm longer
       const m3 = (asm: typeof r.asm) => asm.bom.filter((l) => l.category === 'hardware' && /^Винт DIN/.test(l.name) && /^M3×/.test(l.spec)).reduce((n, l) => n + l.qty, 0);

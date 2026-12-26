@@ -9,6 +9,9 @@ import type { Assembly, Block, BomItem, Dimension, Explain, Fixing, Instance, Pa
 /** A DIN 985 lock nut is this much taller than a plain one (DIN 934). */
 export const LOCK_NUT_EXTRA = 1.6;
 
+/** Key of the warning that a tank's hull stands out of its tracks: the checks do not say it again. */
+export const HULL_PROUD = 'proud:hull';
+
 /** The stock length of a socket cap screw (DIN 912) at least `len` long. */
 export function stockScrew(len: number): number {
   return [4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 25, 30, 35, 40, 45, 50, 60].find((s) => s >= len - 0.5) ?? Math.ceil(len / 5) * 5;

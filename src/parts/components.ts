@@ -67,8 +67,9 @@ export function motorOutput(m: MotorSpec): { p: V3; axis: 'z' | 'x'; tip: number
  * Print orientation: base on the bed. Local frame of the result: motor axis
  * along +Y, motor face against the plate at y=0, motor axis height `axisZ`
  * above the base bottom; base spans x ∈ [-baseL/2, baseL/2], y ∈ [-depth, wall].
+ * `screwsX`: with an axle bearing, the base screws keep within these x (the plate below ends there), beside the can.
  */
-export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: number; screw: number; bearingD?: number; bearingB?: number; bearingAt?: [number, number] }): { node: S3; toMount: Tf; baseHoles: [number, number][]; baseT: number; foot: [number, number, number, number] } {
+export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: number; screw: number; bearingD?: number; bearingB?: number; bearingAt?: [number, number]; screwsX?: [number, number] }): { node: S3; toMount: Tf; baseHoles: [number, number][]; baseT: number; foot: [number, number, number, number] } {
   const w = o.wall;
   const r = m.d / 2;
   const depth = Math.min(m.len * 0.75, 40);
@@ -139,7 +140,11 @@ export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: 
   const base = move(box(plateL, w - baseY0, baseT, 'x'), pcx, baseY0, 0);
   const holes: [number, number][] = coax
     ? [[-earX, -depth / 2], [earX, -depth / 2]]
-    : [[px0 + 5, -depth - 4], [px1 - 5, -depth - 4]];
+    : [px0 + 5, px1 - 5].map((x) => {
+      const near = r + o.tol + head / 2 + 0.6; // beside the can, which runs over the base
+      const [lo, hi] = o.screwsX ?? [-Infinity, Infinity];
+      return [x < 0 ? Math.max(x, Math.min(lo, -near)) : Math.min(x, Math.max(hi, near)), -depth - 4];
+    });
   const straps = coax ? [] : [move(zipTieSlots(cradleW + 3), 0, -depth / 2, 0)];
   let node = union(face, cradle, base);
   node = diff(node, canCut, canCutTop, ...gbCut, ...cavity, ...cuts, ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)), ...straps);

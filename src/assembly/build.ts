@@ -10,7 +10,7 @@ import { Tf, apply, mul, type Mat4 } from '../cad/transform';
 import { getMotor } from '../model/catalog';
 import { bearingLabel, screwSpec } from '../model/catalog/hardware';
 import { AUGER_BEAM_T, AUGER_GAP, axleBearing, axleMotors, gearSizes, sideShaftMotor, tankSideShaft, trackOf, wheelsOf, wishboned, type Config } from '../model/config';
-import { Ctx, LOCK_NUT_EXTRA, stockScrew } from './ctx';
+import { Ctx, HULL_PROUD, LOCK_NUT_EXTRA, stockScrew } from './ctx';
 import { rotationAbout, steerPose } from './check';
 import type { SpringSpec } from '../model/catalog/types';
 import type { Assembly, Finish, PartDef } from './types';
@@ -316,8 +316,10 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
   const { deck, deckL, deckW, comp, towersFallback, sideBySide, dl, dw, pL, pW } = P;
   // a deck that does not fit is reported below and not built: the battery keeps to its own room
   const stackL = !sideBySide && c.boards.length && P.fits ? pL : 0;
+  // longer than the span (the few mm it may be): over both ends alike, not all of it on the neighbour behind
+  const spill = Math.max(0, Math.min(8, Math.max(lx, stackL) - span)) / 2;
   const bx = comp ? (x0 + x1) / 2 : anchor === 'end'
-    ? sideBySide ? x1 - lx / 2 : x1 - Math.max(lx, stackL) / 2
+    ? sideBySide ? x1 - lx / 2 : x1 - Math.max(lx, stackL) / 2 + spill
     : sideBySide ? x0 + lx / 2 : (x0 + x1) / 2;
   // set by hand: the nearest room round what stands on the plate already
   const half = Math.max(maxW / 2 - (byHand.rim ?? 0), Math.min(maxW, Math.max(ly, c.boards.length ? deck.w + 8 : 0)) / 2);
@@ -561,7 +563,7 @@ function sideDriveWidth(c: Config): number {
  * (gears outboard of it, the motor inboard). `fitBetween` [lo, hi]: slide yFace (as little as possible)
  * so the whole stage — motor tail to spur hub — lies within lo…hi, e.g. between two bearing blocks.
  */
-function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: number; side: 1 | -1; yFace: number; tag: string; forward: 1 | -1; fitBetween?: [number, number] }): { x0: number; x1: number; yMin: number; yMax: number; ratio: number; stageW: number; yFace: number; top: number } {
+function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: number; side: 1 | -1; yFace: number; tag: string; forward: 1 | -1; fitBetween?: [number, number]; plateX?: [number, number] }): { x0: number; x1: number; yMin: number; yMax: number; ratio: number; stageW: number; yFace: number; top: number } {
   const c = ctx.cfg;
   const m = c.motor;
   const d = c.drive;
@@ -606,7 +608,7 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
   // local x points to vehicle -forward*side... we pick rotation so local +Y -> vehicle side*Y (outboard)
   const bearingLocalX = -o.forward * dxm * (o.side > 0 ? 1 : -1);
   const sm = side ? sideShaftMount(m, { axisZ, turn: d.motorTurn, tol, screw: c.print.screw }) : null;
-  const mm = sm ?? motorMount(m, { axisZ, tol, wall, screw: c.print.screw, bearingD: b.D, bearingB: b.B, bearingAt: [bearingLocalX, o.az - o.baseZ] });
+  const mm = sm ?? motorMount(m, { axisZ, tol, wall, screw: c.print.screw, bearingD: b.D, bearingB: b.B, bearingAt: [bearingLocalX, o.az - o.baseZ], screwsX: o.plateX && (o.side > 0 ? [o.plateX[0] - mx, o.plateX[1] - mx] : [mx - o.plateX[1], mx - o.plateX[0]]) });
   const rotZ = o.side > 0 ? 0 : 180;
   const placeMount = T().rot(0, 0, rotZ).move(mx, o.yFace - o.side * wall, o.baseZ);
   const mid = printPart(ctx, `motor-mount-${o.tag}`, `Моторама ${m.name}${o.tag ? ' (' + o.tag + ')' : ''}`, 'mounts', mm.node, { note: sm ? 'Печать щекой вниз. Редуктор ложится между бортиками боком к щеке, бобышкой на корпусе — наружу; держат две стяжки через прорези' : 'Печать плитой вниз: нагрузка от оси и мотора вдоль слоёв. Межосевое задаётся этой деталью' });
@@ -2904,8 +2906,27 @@ const TT_HANG = 8;
 /** The side plates' lips on the hull reach this far past the edge the payload keeps. */
 const HULL_LIP_RIM = 3.5;
 
-/** False: the battery or the electronics found no room (see `addPayload`). */
-function buildTank(ctx: Ctx): boolean {
+/** See `buildTank`. */
+type Stood = 0 | 1 | 2 | 3;
+
+/**
+ * How far from the middle (toward `end`: 1 ahead, -1 behind) a point at height z may stand and still be inside
+ * the track's loop, as an obstacle meets it: a wall, a ramp or a step from below. `out`: the track's outside from `circles`.
+ */
+function trackReach(circles: Circle2[], out: number, z: number, end: number): number {
+  let x = Infinity;
+  for (let a = 0; a < 90; a++) {
+    const [ca, sa] = [Math.cos((a * Math.PI) / 180), Math.sin((a * Math.PI) / 180)];
+    x = Math.min(x, (Math.max(...circles.map((ci) => ca * end * ci.x - sa * ci.z + ci.r)) + out + sa * z) / ca);
+  }
+  return x;
+}
+
+/**
+ * How well everything stood: 3 — all of it, 2 — no room for the side plates' lips, 1 — a screw off the plate, 0 — none for the battery or the
+ * electronics (see `addPayload`). `proud`: the hull may stand out of the tracks.
+ */
+function buildTank(ctx: Ctx, proud = false): Stood {
   const c = ctx.cfg;
   const tol = c.print.tol;
   const tr = c.tracks;
@@ -2950,6 +2971,18 @@ function buildTank(ctx: Ctx): boolean {
   const span1 = frontX - Math.max(dxEnd, rr + 2);
   const rwXs = n === 1 ? [(span0 + span1) / 2] : Array.from({ length: n }, (_, i) => span0 + ((span1 - span0) * i) / (n - 1));
   if (n > 1 && (span1 - span0) / (n - 1) < tr.roadWheelD + 2) ctx.warn('error', 'Катки перекрываются — уменьшите их диаметр или количество, или увеличьте базу');
+  // the track's centre line round sprocket, road wheels and idler (counter-clockwise seen from +Y)
+  const circles: Circle2[] = bs
+    ? [
+      { x: rearX, z: hc, r: Rs + bs.e + bs.t / 2 },
+      ...rwXs.map((x) => ({ x, z: rwZ, r: rr + bs.toothH + bs.t / 2 })),
+      { x: frontX, z: hc, r: Rs + bs.e + bs.t / 2 },
+    ]
+    : [
+      { x: rearX, z: hc, r: Rs },
+      ...rwXs.map((x) => ({ x, z: rwZ, r: rr + tr.linkThickness / 2 - tr.linkThickness / 2 })),
+      { x: frontX, z: hc, r: Rs - 1 },
+    ].map((ci) => ({ ...ci, r: ci.r + tr.linkThickness / 2 }));
   // side plates
   const plateL = wb + 2 * Rs + 10;
   const zLow = rwZ - 5.5;
@@ -2970,7 +3003,23 @@ function buildTank(ctx: Ctx): boolean {
   const reach = tt || coax ? motorFace - (coax ? coaxWall : 0) + m.shaftLen - (sprIn - bossLen) : 0; // shaft length inside the boss/hub
   if ((tt || coax) && reach < 4) ctx.warn('error', `Вал ${m.name} (${m.shaftLen} мм) почти не входит в ступицу звезды (${reach.toFixed(1)} мм)`, 'body.track', 'body.width');
   const motorHalf = tt ? m.gearbox!.len / 2 + 14 : coax ? Math.max(m.d + 16, 30) / 2 + 2 : 18;
-  const hullL = Math.min(c.body.length, plateL - 4);
+  // the hull keeps behind the tracks at both ends, else it meets an obstacle first and the tank stops at it
+  // instead of climbing. `proud`: longer, up to the side plates' ends; so it is under bumpers, which stand out
+  // farther anyway and need its ends for their screws
+  const most = plateL - 4;
+  // the hull's screws keep this far from its ends (centre to edge)
+  const hullEdge = screwSpec(c.print.screw).clearance / 2 + 2;
+  const half = Math.min(c.body.length, most) / 2;
+  const [inFront, inRear] = [1, -1].map((end) => Math.min(half, Math.floor(2 * (trackReach(circles, bs ? bs.t / 2 : tr.linkThickness / 2, clear, end) - 0.5)) / 2));
+  const free = proud || c.body.bumpers;
+  const hx1 = free ? half : inFront;
+  // behind, a slim N20 mount has its rear screw beside the motor and nowhere else: the plate reaches round it
+  const mountAt = coax ? wb / 2 + Math.max(...motorMount(m, { axisZ: hc - zTop, tol, wall: coaxWall, screw: c.print.screw }).baseHoles.map(([x]) => Math.abs(x))) + hullEdge : 0;
+  const hx0 = free ? -half : -Math.min(half, Math.max(inRear, mountAt));
+  const hullL = hx1 - hx0;
+  const hullX = (hx0 + hx1) / 2;
+  if (proud && hx1 > inFront && !c.body.bumpers) ctx.warnKeyed(HULL_PROUD, 'warn', `Днище выступает за гусеницы на ${Math.ceil(half - inFront)} мм: на днище короче не помещается всё, что на нём стоит. На препятствие танк упрётся днищем — увеличьте базу или клиренс либо возьмите платы и аккумулятор меньше`, 'body.wheelbase', 'body.clearance', 'boards', 'battery');
+  else if (!free && hullL < c.body.length - 3) ctx.warn('info', `Днище ${Math.round(hullL)} мм вместо ${c.body.length}: длиннее оно торчит за гусеницы, и танк упирается им в препятствие, а не заезжает. Больше база или клиренс — длиннее днище`, 'body.length');
   // idler tensioner (opt-in): its slider's body needs room over the hull floor under the idler axle
   const tensBelow = Math.min(3, hc - TENSIONER.Ht / 2 - zTop - 0.5);
   let tens = c.tracks.tensioner;
@@ -2998,18 +3047,6 @@ function buildTank(ctx: Ctx): boolean {
   const idlerId = printPart(ctx, 'idler', 'Ленивец', 'drive', idler, { finish: 'dark' });
   const rw = roadWheel({ d: tr.roadWheelD, width: tr.width - 4, bore: 3.4 + tol, flange: !bs, ...(bs ? { gap: bs.wheelGap } : {}) });
   const rwId = printPart(ctx, 'road-wheel', 'Каток', 'drive', rw, { finish: 'dark' });
-  // the track's centre line round sprocket, road wheels and idler (counter-clockwise seen from +Y)
-  const circles: Circle2[] = bs
-    ? [
-      { x: rearX, z: hc, r: Rs + bs.e + bs.t / 2 },
-      ...rwXs.map((x) => ({ x, z: rwZ, r: rr + bs.toothH + bs.t / 2 })),
-      { x: frontX, z: hc, r: Rs + bs.e + bs.t / 2 },
-    ]
-    : [
-      { x: rearX, z: hc, r: Rs },
-      ...rwXs.map((x) => ({ x, z: rwZ, r: rr + tr.linkThickness / 2 - tr.linkThickness / 2 })),
-      { x: frontX, z: hc, r: Rs - 1 },
-    ].map((ci) => ({ ...ci, r: ci.r + tr.linkThickness / 2 }));
   const belt = bs ? addBelt(ctx, bs, circles, { rearX, frontX, rwX0: rwXs[0], rwX1: rwXs[rwXs.length - 1] }) : null;
   const trackIds = belt
     ? belt.ids
@@ -3055,8 +3092,8 @@ function buildTank(ctx: Ctx): boolean {
       const mtf = base.move(rearX - local[0], yOut - local[1], hc - local[2]);
       const mo = buyPart(ctx, 'motor', m.name, 'drive', motorMock(m), 'motor', motorSpecLine(c));
       ctx.place(mo, mtf, [0, -sy * 0.6, 0.6]);
-      const span = addTTCradle(ctx, s, mtf, zTop, [-hullL / 2, hullL / 2], inside);
-      payloadX0 = Math.max(payloadX0, span.x1 + 2);
+      const span = addTTCradle(ctx, s, mtf, zTop, [hx0, hx1], inside);
+      payloadX0 = Math.max(payloadX0, span.x1 + 4);
       driveX0 = Math.min(driveX0, span.x0);
       // TT output shafts go through the gearbox: in a narrow hull the inner tails of both motors meet
       const tail = ttY - m.gearbox!.h / 2 - m.shaftLen;
@@ -3074,17 +3111,17 @@ function buildTank(ctx: Ctx): boolean {
       const back = wall + m.len + 4;
       const meet = 2 * (yFace - back) < 2;
       const C = gearCenterDistance(c.drive.module, c.drive.pinion, c.drive.spur);
-      const behind = meet && sy < 0 && rearX - C - Math.max(m.d + 16, 30) / 2 > -hullL / 2 + 2;
+      const behind = meet && sy < 0 && rearX - C - Math.max(m.d + 16, 30) / 2 > hx0 + 2;
       if (meet && sy < 0 && !behind) ctx.warn('error', `Два мотора ${m.name} не помещаются поперёк корпуса шириной ${W} мм — расширьте корпус/колею или возьмите мотор короче`, 'body.width', 'body.track', 'motor');
-      const z = addSideDrive(ctx, s, { ax: rearX, az: hc, baseZ: zTop, side: sy, yFace: sy * yFace, tag: sy > 0 ? 'Л' : 'П', forward: behind ? -1 : 1 });
+      const z = addSideDrive(ctx, s, { ax: rearX, az: hc, baseZ: zTop, side: sy, yFace: sy * yFace, tag: sy > 0 ? 'Л' : 'П', forward: behind ? -1 : 1, plateX: [hx0 + hullEdge, hx1 - hullEdge] });
       if (!behind) payloadX0 = Math.max(payloadX0, z.x1 + 2);
       driveX0 = Math.min(driveX0, z.x0);
     }
   }
   ctx.buy('electronics', 'Мотор', motorSpecLine(c), tt ? 2 : 0);
   if (tankSideShaft(c) && c.drive.motorTurn !== 'back') {
-    const hang = wb / 2 + m.gearbox!.outX - hullL / 2;
-    if (hang > TT_HANG) ctx.warn('warn', `Моторы свисают с днища сзади на ${Math.round(hang)} мм — длина шасси от ${Math.ceil(hullL + 2 * (hang - TT_HANG))} мм`, 'body.length', 'body.wheelbase');
+    const hang = wb / 2 + m.gearbox!.outX + hx0;
+    if (hang > TT_HANG) ctx.warn('warn', `Моторы свисают с днища сзади на ${Math.round(hang)} мм — ${-hx0 < half ? 'днище длиннее торчало бы за гусеницы: возьмите звезду больше или поднимите клиренс' : `длина шасси от ${Math.ceil(2 * (half + hang - TT_HANG))} мм`}`, ...(-hx0 < half ? ['tracks.sprocketTeeth', 'body.clearance'] : ['body.length', 'body.wheelbase']));
   }
   // the shaft turns with the sprocket: drawn at rest, its flats need not meet a bore turned to the belt's teeth
   if (tt && belt) ctx.allow(sprId, 'motor');
@@ -3096,10 +3133,10 @@ function buildTank(ctx: Ctx): boolean {
   if (!bs) ctx.stats.trackLinks = linksTotal;
   // payload: packed against the free (front) end of the hull, from just past the motors' zone (each
   // drive reports how far it reaches)
-  const fits = addPayload(ctx, s, Number.isFinite(payloadX0) ? payloadX0 : rearX + 40, hullL / 2 - 4, zTop, tens ? Math.min(W - 8, W - 2 * (tcd + 2)) : W - 8, 'end', undefined, false, { x0: -hullL / 2 + 6, rim: HULL_LIP_RIM });
+  const fits = addPayload(ctx, s, Number.isFinite(payloadX0) ? payloadX0 : rearX + 40, hx1 - 4, zTop, tens ? Math.min(W - 8, W - 2 * (tcd + 2)) : W - 8, 'end', undefined, false, { x0: hx0 + 6, rim: HULL_LIP_RIM });
   // bumpers under the hull's nose and tail, between the tracks (the hull is narrower than the side plates);
   // the rear one behind motors that stand out past the hull (TT cans), on longer tabs
-  if (c.body.bumpers) addBumpers(ctx, hullL / 2, -hullL / 2, clear, W, true, s, undefined, undefined, { r: -hullL / 2 - 6 - (driveX0 - 2) });
+  if (c.body.bumpers) addBumpers(ctx, hx1, hx0, clear, W, true, s, undefined, undefined, { r: hx0 - 6 - (driveX0 - 2) });
   // side plates to the hull (below): the screw's line and the lips' top
   const lsp = screwSpec(c.print.screw);
   const lipT = 1.6 + lsp.nutH + 0.4 + 1.6; // outer wall, nut slot, inner wall
@@ -3201,8 +3238,8 @@ function buildTank(ctx: Ctx): boolean {
       s.holes.every((h) => Math.abs(x - h.x) >= lipL / 2 + headR || Math.abs(h.y) + headR <= W / 2 - lipT) &&
       axleAt.every(([ax, az], k) => Math.abs(x - ax) >= lipL / 2 + axleR[k] + 0.8 || az - axleR[k] > lipTop || az + axleR[k] < zTop) &&
       (!headIn || inLoop(x, zs, lsp.headD / 2 + 0.5));
-    const xLo = -hullL / 2 + lipL / 2 + 2;
-    const xHi = hullL / 2 - lipL / 2 - 2;
+    const xLo = hx0 + lipL / 2 + 2;
+    const xHi = hx1 - lipL / 2 - 2;
     const nearestFree = (want: number, avoid: number | null): number | null => {
       const w = Math.max(xLo, Math.min(xHi, want));
       for (let d = 0; d <= hullL; d += 0.5) {
@@ -3257,23 +3294,24 @@ function buildTank(ctx: Ctx): boolean {
     for (const x of lipAt) ctx.fix([x, sy * (W / 2 - lipT + 0.3), zs], [x, sy * (W / 2 + sideT), zs], c.print.screw, 'борт к днищу');
     if (tens) ctx.fix([tensMountX, sy * (W / 2 - 0.3 - tensStopW / 2 - lsp.nutH / 2 - 0.7), zs], [tensMountX, sy * (W / 2 + sideT), zs], c.print.screw, 'борт к упору натяжителя');
   }
-  const plateNode = chassisPlate({ L: hullL, W, t, r: 6, pattern: c.body.lightening, holes: s.holes, keepouts: s.keepouts, tol });
-  // hull-local z (the plate's bottom at 0)
+  // hull-local: the plate's middle at x = 0, its bottom at z = 0
+  const hl = (x: number) => x - hullX;
+  const plateNode = chassisPlate({ L: hullL, W, t, r: 6, pattern: c.body.lightening, holes: s.holes.map((h) => ({ ...h, x: hl(h.x) })), keepouts: s.keepouts.map((k) => ({ ...k, x: hl(k.x) })), tol });
   const zl = (z: number) => z - clear;
   const slotW = lsp.nutH + 0.4;
   const slotL = lsp.nutAF + 0.4;
   const lipBodies: S3[] = [];
   const lipCuts: S3[] = [];
   for (const sy of [-1, 1]) for (const x of lipAt) {
-    lipBodies.push(move(box(lipL, lipT, zl(lipTop), 'x'), x, sy > 0 ? W / 2 - lipT : -W / 2, 0));
+    lipBodies.push(move(box(lipL, lipT, zl(lipTop), 'x'), hl(x), sy > 0 ? W / 2 - lipT : -W / 2, 0));
     lipCuts.push(
-      move(box(slotL, slotW, 50, 'x'), x, sy > 0 ? W / 2 - 1.6 - slotW : -W / 2 + 1.6, zl(zs) - lsp.nutAF / 2 - 0.15),
-      move(cylY((lsp.clearance + tol) / 2, lipT + 2, { center: true }), x, sy * (W / 2 - lipT / 2), zl(zs)),
+      move(box(slotL, slotW, 50, 'x'), hl(x), sy > 0 ? W / 2 - 1.6 - slotW : -W / 2 + 1.6, zl(zs) - lsp.nutAF / 2 - 0.15),
+      move(cylY((lsp.clearance + tol) / 2, lipT + 2, { center: true }), hl(x), sy * (W / 2 - lipT / 2), zl(zs)),
     );
   }
-  const hull = diff(union(plateNode, ...lipBodies), ...lipCuts, ...s.extraCuts.map((cut) => move(cut, 0, 0, -clear)));
-  const hullZones: [number, number][] = [rearX, frontX].map((x) => [x - 30, x + 30]);
-  for (const hid of printFlat(ctx, 'hull-plate', 'Днище корпуса', 'chassis', hull, { L: hullL, W: W + 6, t: zl(lipTop) + 1, holesX: [...s.holes.map((h) => h.x), ...mountXs], avoid: hullZones }, { note: 'По краям — ушки для бортов: гайки M3 вставить в пазы сверху, винты снаружи через борт' })) ctx.place(hid, T().move(0, 0, clear), [0, 0, -0.6]);
+  const hull = diff(union(plateNode, ...lipBodies), ...lipCuts, ...s.extraCuts.map((cut) => move(cut, -hullX, 0, -clear)));
+  const hullZones: [number, number][] = [rearX, frontX].map((x) => [hl(x) - 30, hl(x) + 30]);
+  for (const hid of printFlat(ctx, 'hull-plate', 'Днище корпуса', 'chassis', hull, { L: hullL, W: W + 6, t: zl(lipTop) + 1, holesX: [...s.holes.map((h) => h.x), ...mountXs].map(hl), avoid: hullZones }, { note: 'По краям — ушки для бортов: гайки M3 вставить в пазы сверху, винты снаружи через борт' })) ctx.place(hid, T().move(hullX, 0, clear), [0, 0, -0.6]);
   ctx.fixPlate(s.holes, clear, t, 'днище корпуса');
   ctx.screw(c.print.screw, sideT + lipT - 0.5, 2 * lipAt.length, 'борта к ушкам днища');
   if (tens) ctx.screw(c.print.screw, sideT + 0.3 + tensStopW / 2 + lsp.nutH / 2 + 0.7, 2, 'борта к упорам натяжителя');
@@ -3281,7 +3319,9 @@ function buildTank(ctx: Ctx): boolean {
   ctx.dim('База (звезда–ленивец)', [rearX, yTrack + tr.width / 2 + 8, hc], [frontX, yTrack + tr.width / 2 + 8, hc]);
   ctx.dim('Клиренс днища', [0, 0, 0], [0, 0, clear]);
   ctx.stats.gearRatio = c.motor.gearbox?.ratio ?? (c.drive.spur / c.drive.pinion);
-  return fits;
+  const astray = s.holes.find((h) => h.x < hx0 + hullEdge - 0.01 || h.x > hx1 - hullEdge + 0.01);
+  if (astray) ctx.warn('warn', `Винт (${astray.note}) попадает на край днища или мимо него — увеличьте базу или клиренс`, 'body.wheelbase', 'body.clearance', 'body.length');
+  return !fits ? 0 : astray ? 1 : lipXs ? 3 : 2;
 }
 
 // ------------------------------------------------------------------ skid-steer
@@ -3899,11 +3939,22 @@ export function buildAssembly(cfg: Config): Assembly {
         break;
       }
       case 'tank': {
-        // gearmotors lying inside a short hull may leave no room for the battery or the boards: then behind it
-        if (buildTank(ctx) || !tankSideShaft(cfg) || cfg.drive.motorTurn === 'back') break;
-        const behind = new Ctx({ ...cfg, drive: { ...cfg.drive, motorTurn: 'back' } });
-        if (!buildTank(behind)) break;
-        ctx = behind;
+        // the hull keeps behind the tracks; what stands on it finds no room: longer than that; still none for the
+        // battery or the boards: gearmotors that lie inside go behind it
+        const tryTank = (cc: Config): { ctx: Ctx; fits: Stood } => {
+          const short = new Ctx(cc);
+          const a = buildTank(short);
+          if (a === 3) return { ctx: short, fits: a };
+          const long = new Ctx(cc);
+          const b = buildTank(long, true);
+          return b > a || b === 0 ? { ctx: long, fits: b } : { ctx: short, fits: a };
+        };
+        const inside = tryTank(cfg);
+        ctx = inside.ctx;
+        if (inside.fits || !tankSideShaft(cfg) || cfg.drive.motorTurn === 'back') break;
+        const behind = tryTank({ ...cfg, drive: { ...cfg.drive, motorTurn: 'back' } });
+        if (!behind.fits) break;
+        ctx = behind.ctx;
         ctx.warn('warn', 'Внутрь моторы не помещаются: аккумулятору или платам не хватает места — моторы стоят назад. Чтобы убрать их внутрь, увеличьте базу и длину шасси или возьмите платы меньше', 'drive.motorTurn', 'body.wheelbase', 'body.length', 'boards');
         break;
       }
