@@ -29,7 +29,7 @@ import {
 import { grubHub, HOUSING_EAR, axleHousing, axleHousingGeom, housingScrews, bearingBlock, bevelGear, cHubGeom, cHubPlate, cHubPlatePlaces, driveshaft, jointMock, jointRadius, pinionAt, pumpkinSquash, pumpkinTop, rodMock, splitHalves, spurGear, sumpHalfLen, transmissionCase, transmissionLayout, transmissionSump, ujBlock, ujCentreYoke, ujHeadLen, ujMiddle, ujShaftYoke, uJoint, type AxleHousingGeom } from '../parts/drivetrain';
 import { HORN_LINK_R, hornLink, alignX, alignZ, DRAG_EYE_R, FRONT_BEAM_W, frontBeam, HORN_EXT_T, HORN_EYE_R, hornExtension, knuckle, knuckleArm, knucklePrint, knuckleRadius, knuckleReach, knuckleStubStart, link, rodEndMock } from '../parts/steering';
 import { SHOCK_FOOT, coilMock, leafSpring, linkHanger, printedShockBody, railBracket, shockMock, shockRodMock, springHanger, HANGER_DX } from '../parts/suspension';
-import { AXLE_NUT, TENSIONER, beltKnuckleR, beltPath, beltSpec, idlerSlider, roadWheel, sidePlate, splitBelt, springCalc, sprocket, sprocketPitchR, tensionStop, tensionerDepth, trackBelt, trackLink, type BeltSpec, type Circle2 } from '../parts/tracks';
+import { AXLE_NUT, TENSIONER, beltKnuckleR, beltPath, beltSpec, idlerSlider, linkPath, linkSpec, roadWheel, sidePlate, splitBelt, springCalc, sprocket, sprocketPitchR, tensionStop, tensionerDepth, trackBelt, trackCircles, trackLink, type BeltSpec, type Circle2 } from '../parts/tracks';
 import { SHOCK_NECK, TOWER_T, WISH_IN_Y, WISH_MIN_ARM, WISH_PIN_BASE, WISH_PIN_IN, WISH_PIN_OUT, WISH_RISE, WISH_TAB, alongArm, bumpSteer, shockStroke, wishArm, wishBulkhead, wishGeom, wishHub, wishMirror, wishMoves, wishPinIn, wishPinZ, wishPose, wishTower } from '../parts/wishbone';
 import { AUGER_FOOT, AUGER_MOTOR_WALL, auger, augerFaceWall, augerBeam, augerBeamR, augerMinD, augerMinL, augerMirror, augerPost, augerSnout, type AugerDrive } from '../parts/auger';
 import { countersink, holeZ, nutTrap, screwTap } from '../parts/common';
@@ -3207,14 +3207,17 @@ function buildTank(ctx: Ctx, proud = false): Stood {
     ctx.warn('warn', `Корпус сужен до ${Math.floor(maxW)} мм, чтобы гусеницы не задевали борт`);
     W = Math.floor(maxW);
   }
-  const knuckleR = tr.linkThickness / 2 + 0.9;
+  const ls = linkSpec(tr);
   const Rs = sprocketPitchR(tr.sprocketTeeth, tr.pitch);
   const rr = tr.roadWheelD / 2;
   // TPU belt: tooth bars on its inner face, the road wheels run on their tops
   const bs = tr.kind === 'belt' ? beltSpec(tr.pitch, tr.beltT, tr.width, Rs, rr) : null;
   // the track's depth from a road wheel's rim to the ground, and out from the sprocket's pitch circle
-  const under = bs ? bs.toothH + bs.t + bs.grouserH : tr.linkThickness;
-  const outR = bs ? bs.e + bs.t + bs.grouserH : tr.linkThickness;
+  const under = bs ? bs.toothH + bs.t + bs.grouserH : ls.depth;
+  const outR = bs ? bs.e + bs.t + bs.grouserH : ls.r;
+  // from the line it runs on (see `trackCircles`) to the wheels' side and to the ground's
+  const inHalf = bs ? bs.t / 2 + bs.toothH : ls.r;
+  const outHalf = bs ? bs.t / 2 : ls.r;
   const rwZ = rr + under;
   const m = c.motor;
   const tt = m.kind === 'tt' && !!m.gearbox;
@@ -3236,18 +3239,8 @@ function buildTank(ctx: Ctx, proud = false): Stood {
   const span1 = frontX - Math.max(dxEnd, rr + 2);
   const rwXs = n === 1 ? [(span0 + span1) / 2] : Array.from({ length: n }, (_, i) => span0 + ((span1 - span0) * i) / (n - 1));
   if (n > 1 && (span1 - span0) / (n - 1) < tr.roadWheelD + 2) ctx.warn('error', 'Катки перекрываются — уменьшите их диаметр или количество, или увеличьте базу');
-  // the track's centre line round sprocket, road wheels and idler (counter-clockwise seen from +Y)
-  const circles: Circle2[] = bs
-    ? [
-      { x: rearX, z: hc, r: Rs + bs.e + bs.t / 2 },
-      ...rwXs.map((x) => ({ x, z: rwZ, r: rr + bs.toothH + bs.t / 2 })),
-      { x: frontX, z: hc, r: Rs + bs.e + bs.t / 2 },
-    ]
-    : [
-      { x: rearX, z: hc, r: Rs },
-      ...rwXs.map((x) => ({ x, z: rwZ, r: rr + tr.linkThickness / 2 - tr.linkThickness / 2 })),
-      { x: frontX, z: hc, r: Rs - 1 },
-    ].map((ci) => ({ ...ci, r: ci.r + tr.linkThickness / 2 }));
+  // the track's line round sprocket, road wheels and idler (counter-clockwise seen from +Y)
+  const circles = trackCircles(tr, { x: rearX, z: hc }, rwXs.map((x) => ({ x, z: rwZ })), { x: frontX, z: hc });
   // side plates
   const plateL = wb + 2 * Rs + 10;
   const zLow = rwZ - 5.5;
@@ -3275,7 +3268,7 @@ function buildTank(ctx: Ctx, proud = false): Stood {
   // the hull's screws keep this far from its ends (centre to edge)
   const hullEdge = screwSpec(c.print.screw).clearance / 2 + 2;
   const half = Math.min(c.body.length, most) / 2;
-  const [inFront, inRear] = [1, -1].map((end) => Math.min(half, Math.floor(2 * (trackReach(circles, bs ? bs.t / 2 : tr.linkThickness / 2, clear, end) - 0.5)) / 2));
+  const [inFront, inRear] = [1, -1].map((end) => Math.min(half, Math.floor(2 * (trackReach(circles, outHalf, clear, end) - 0.5)) / 2));
   const free = proud || c.body.bumpers;
   const hx1 = free ? half : inFront;
   // behind, a slim N20 mount has its rear screw beside the motor and nowhere else: the plate reaches round it
@@ -3294,15 +3287,17 @@ function buildTank(ctx: Ctx, proud = false): Stood {
   }
   const tcd = tensionerDepth(c.tracks.spring.D);
   // running gear per side
-  const pinD = bs ? bs.sprPinD : 2 * knuckleR + 0.5;
+  const pinD = bs ? bs.sprPinD : 2 * ls.r + 0.5;
+  const link = bs ? undefined : ls;
+  if (link && link.tip < Rs - link.r / 2) ctx.warn('warn', 'Зубья звезды едва держат траки: трак тонкий для такого шага и малого числа зубьев — сделайте его толще или возьмите больше зубьев', 'tracks.linkThickness', 'tracks.sprocketTeeth', 'tracks.pitch');
   const boss = bossLen > 0 ? { len: bossLen, r: bossR } : undefined;
   // the belt's sprocket: its two discs at the belt's edges, the guide horns running between them
   const gap = bs ? tr.width - 8 : undefined;
   const sprocketNode = tt
-    ? sprocket({ z: tr.sprocketTeeth, pitch: tr.pitch, pinD, width: tr.width, bore: m.shaftD, boreFlat: 3.7, tol, boss, gap })
+    ? sprocket({ z: tr.sprocketTeeth, pitch: tr.pitch, pinD, width: tr.width, bore: m.shaftD, boreFlat: 3.7, tol, boss, gap, link })
     : coax
-      ? sprocket({ z: tr.sprocketTeeth, pitch: tr.pitch, pinD, width: tr.width, bore: m.shaftD, boreFlat: m.shaftD - 0.5, single: true, tol, boss, gap })
-      : sprocket({ z: tr.sprocketTeeth, pitch: tr.pitch, pinD, width: tr.width, bore: c.drive.axleD, tol, gap });
+      ? sprocket({ z: tr.sprocketTeeth, pitch: tr.pitch, pinD, width: tr.width, bore: m.shaftD, boreFlat: m.shaftD - 0.5, single: true, tol, boss, gap, link })
+      : sprocket({ z: tr.sprocketTeeth, pitch: tr.pitch, pinD, width: tr.width, bore: c.drive.axleD, tol, gap, link });
   // modelled with the boss below z=0: printed boss down (base z=0)
   const sprId = printPart(ctx, `sprocket${bossLen > 0 ? `-b${Math.round(bossLen)}` : ''}`, `Ведущая звезда ${tr.sprocketTeeth}T`, 'drive', move(sprocketNode, 0, 0, bossLen), {
     finish: 'dark', ...(bossLen > 0 ? { note: `Бобышка ступицы ${bossLen.toFixed(0)} мм проходит через борт к валу мотора` } : {}),
@@ -3318,17 +3313,18 @@ function buildTank(ctx: Ctx, proud = false): Stood {
     return { r: Math.max(hd.d / 2, hd.tool === 'spanner' ? hd.toolR : 0) + 0.4, depth: depth < 0.3 ? 0 : depth };
   };
   const idlerIn = W / 2 - (tens ? tcd : 0);
-  const idler = roadWheel({ sink: axleSink(idlerIn), d: bs ? 2 * (Rs - bs.lugD / 2) : Rs * 2 - 2, width: tr.width - 4, bore: 3.4 + tol, flange: false, ...(bs ? { gap: bs.wheelGap } : {}) });
+  const idler = roadWheel({ sink: axleSink(idlerIn), d: bs ? 2 * (Rs - bs.lugD / 2) : Rs * 2 - 2, width: tr.width - 4, bore: 3.4 + tol, ...(bs ? { gap: bs.wheelGap } : {}) });
   const idlerId = printPart(ctx, 'idler', 'Ленивец', 'drive', idler, { finish: 'dark' });
-  const rw = roadWheel({ sink: axleSink(W / 2), d: tr.roadWheelD, width: tr.width - 4, bore: 3.4 + tol, flange: !bs, ...(bs ? { gap: bs.wheelGap } : {}) });
+  const rw = roadWheel({ sink: axleSink(W / 2), d: tr.roadWheelD, width: tr.width - 4, bore: 3.4 + tol, ...(bs ? { gap: bs.wheelGap } : {}) });
   const rwId = printPart(ctx, 'road-wheel', 'Каток', 'drive', rw, { finish: 'dark' });
   const belt = bs ? addBelt(ctx, bs, circles, { rearX, frontX, rwX0: rwXs[0], rwX1: rwXs[rwXs.length - 1] }) : null;
   const trackIds = belt
     ? belt.ids
-    : [printPart(ctx, 'track-link', 'Трак гусеницы', 'drive', trackLink({ pitch: tr.pitch, width: tr.width, t: tr.linkThickness, pinD: tr.pinD, tol, hornGap: 5 }), { finish: 'tpu', note: 'Пальцы — пруток/филамент Ø' + tr.pinD })];
-  // links (or belt pieces) hinge into each other; the sprocket teeth and the wheels engage the links (the
-  // belt is modelled clear of them: its teeth seat in the sprocket's valleys, the wheels run on their tops)
-  for (const id of trackIds) ctx.allow(id, ...trackIds, ...(belt ? [] : [sprId, idlerId, rwId]));
+    : [printPart(ctx, 'track-link', 'Трак гусеницы', 'drive', trackLink({ pitch: tr.pitch, width: tr.width, pinD: tr.pinD, tol, hornGap: 5, spec: ls }), { finish: 'tpu', note: 'Пальцы — пруток/филамент Ø' + tr.pinD })];
+  // links (or belt pieces) hinge into each other; they are modelled clear of sprocket and wheels: the knuckles (the
+  // belt's teeth) seat in the sprocket's valleys, the wheels run on the inner face
+  for (const id of trackIds) ctx.allow(id, ...trackIds);
+  const path = bs ? null : linkPath(circles, tr.sprocketTeeth, tr.pitch);
   ctx.rolling.push(...trackIds, sprId, idlerId, rwId);
   let linksTotal = 0;
   let payloadX0 = -Infinity;
@@ -3338,21 +3334,19 @@ function buildTank(ctx: Ctx, proud = false): Stood {
     const yW0 = sy * (yTrack - (tr.width - 4) / 2) - (sy > 0 ? 0 : tr.width - 4);
     for (const x of rwXs) ctx.place(rwId, T().then(ySide(0)).move(x, sy > 0 ? yW0 : yW0 + tr.width - 4, rwZ), [0, sy * 1.2, 0]);
     ctx.place(idlerId, T().then(ySide(0)).move(frontX, sy > 0 ? yW0 : yW0 + tr.width - 4, hc), [0, sy * 1.2, 0]);
-    // turned so a valley takes the belt's tooth (the part's +Y is the vehicle's −Z on the left, +Z on the right)
-    const spin = belt ? (sy > 0 ? -belt.toothAt : belt.toothAt) : 0;
+    // turned so a valley takes the belt's tooth or a hinge (the part's +Y is the vehicle's −Z on the left, +Z on the right)
+    const valley = belt ? belt.toothAt : path!.valley;
+    const spin = sy > 0 ? -valley : valley;
     ctx.place(sprId, T().rot(0, 0, spin).move(0, 0, -bossLen).then(ySide(0)).move(rearX, sy * sprIn, hc), [0, sy * 1.2, 0]);
     // track: the belt's pieces stand as printed, turned on their side (their width along Y)
     if (bs) for (const id of trackIds) ctx.place(id, T().rot(90, 0, 0).move(0, sy * yTrack + tr.width / 2, 0), [0, sy * 2, 0]);
     else {
-      const belt = beltPath(circles, undefined, tr.pitch);
-      const count = Math.round(belt.length / tr.pitch);
-      const path = beltPath(circles, count);
-      linksTotal += count;
-      for (const p of path.samples) {
-        // link: local X along travel, Z inward; origin at pad bottom centre → offset outward by t/2
+      linksTotal += path!.samples.length;
+      for (const p of path!.samples) {
+        // link: local X along travel, Z inward; origin at pad bottom centre, its hinge line `r` over it
         const nx = Math.cos(((p.ang + 90) * Math.PI) / 180);
         const nz = Math.sin(((p.ang + 90) * Math.PI) / 180);
-        ctx.place(trackIds[0], T().move(0, 0, 0).rot(0, -p.ang, 0).move(p.x - (nx * tr.linkThickness) / 2, sy * yTrack, p.z - (nz * tr.linkThickness) / 2), [0, sy * 2, 0]);
+        ctx.place(trackIds[0], T().move(0, 0, 0).rot(0, -p.ang, 0).move(p.x - nx * ls.r, sy * yTrack, p.z - nz * ls.r), [0, sy * 2, 0]);
       }
     }
     // motor drive
@@ -3399,7 +3393,7 @@ function buildTank(ctx: Ctx, proud = false): Stood {
     if (hang > TT_HANG) ctx.warn('warn', `Моторы свисают с днища сзади на ${Math.round(hang)} мм — ${-hx0 < half ? 'днище длиннее торчало бы за гусеницы: возьмите звезду больше или поднимите клиренс' : `длина шасси от ${Math.ceil(2 * (half + hang - TT_HANG))} мм`}`, ...(-hx0 < half ? ['tracks.sprocketTeeth', 'body.clearance'] : ['body.length', 'body.wheelbase']));
   }
   // the shaft turns with the sprocket: drawn at rest, its flats need not meet a bore turned to the belt's teeth
-  if (tt && belt) ctx.allow(sprId, 'motor');
+  if (tt || coax) ctx.allow(sprId, 'motor');
   if (!bs) ctx.buy('material', c.tracks.pinD <= 1.8 ? 'Филамент как пальцы траков' : 'Пруток стальной (пальцы траков)', `Ø${tr.pinD}×${tr.width + 2} мм`, linksTotal);
   for (const sy of [-1, 1]) for (const [x, z, what] of [...rwXs.map((x) => [x, rwZ, 'ось катка'] as const), [frontX, hc, 'ось ленивца'] as const]) {
     const yIn = what === 'ось ленивца' ? idlerIn : W / 2;
@@ -3498,12 +3492,11 @@ function buildTank(ctx: Ctx, proud = false): Stood {
   // the screw's head stands out of the side plate: where the track runs beside it, the head must sit
   // inside the loop (between the runs, behind the wraps), its inner face (teeth/links) kept off by 0.5 mm
   const headIn = c.body.track / 2 - tr.width / 2 < W / 2 + sideT + lsp.headH + 0.3;
-  const inner = bs ? bs.t / 2 + bs.toothH : tr.linkThickness / 2;
   const inLoop = (x: number, z: number, m: number): boolean => {
     for (let k = 0; k < 72; k++) {
       const nx = Math.cos((k * Math.PI) / 36);
       const nz = Math.sin((k * Math.PI) / 36);
-      if (nx * x + nz * z + m > Math.max(...circles.map((ci) => nx * ci.x + nz * ci.z + ci.r - inner))) return false;
+      if (nx * x + nz * z + m > Math.max(...circles.map((ci) => nx * ci.x + nz * ci.z + ci.r - inHalf))) return false;
     }
     return true;
   };
@@ -4296,7 +4289,8 @@ export function buildAssembly(cfg: Config): Assembly {
   const rearW = wheelsOf(cfg, true).wheels;
   // (a drum advances by its lead a turn: the radius of a wheel that would)
   const screw = cfg.type === 'screw';
-  const R = cfg.type === 'tank' ? sprocketPitchR(cfg.tracks.sprocketTeeth, cfg.tracks.pitch) + cfg.tracks.linkThickness
+  // (a track runs as fast as the sprocket's teeth carry its line)
+  const R = cfg.type === 'tank' ? trackCircles(cfg.tracks, { x: 0, z: 0 }, [], { x: 0, z: 0 })[0].r
     : screw ? cfg.augers.lead / (2 * Math.PI) : (cfg.drive.layout === 'fwd' ? cfg.wheels.d : rearW.d) / 2;
   const rpm = motorRpm(cfg);
   // typical load takes ~20 % off the no-load rpm

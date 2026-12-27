@@ -194,7 +194,7 @@ describe('export bundle', () => {
     expect(md).toContain('- Передаточное число: 5');
     expect(md).toContain('- Макс. скорость: 12.5 км/ч');
     expect(md).toContain('- Радиус разворота: 450 мм');
-    expect(md).toContain('- Звеньев гусеницы: 84');
+    expect(md).toContain('- Звеньев гусеницы: 84 (по 42 на борт)');
     expect(md).toContain('Сгенерировано RC Chassis Lab');
   });
 

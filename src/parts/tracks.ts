@@ -5,21 +5,29 @@ import { regularPolygon, sprocketProfile } from '../cad/profiles';
 import { circleHull, flattedCircle } from '../cad/profiles';
 import { holeZ, screwClear } from './common';
 import { screwSpec } from '../model/catalog/hardware';
+import type { Config } from '../model/config';
 
 export const sprocketPitchR = (z: number, pitch: number) => pitch / (2 * Math.sin(Math.PI / z));
 
 /**
  * Drive sprocket: two toothed discs with a hub. Axis Z, base z=0. Bore: D-shaft (TT, `boreFlat` with
  * `single` = one flat as on N20) or round + set screw. `boss`: a hub stalk of radius `r` from z=0 down
- * to z=-len (through the side plate to a short motor shaft).
+ * to z=-len (through the side plate to a short motor shaft). `link`: for a track of links — as wide as the track, its
+ * discs on the links' tooth channels, a drum under their outer strips.
  */
-export function sprocket(o: { z: number; pitch: number; pinD: number; width: number; bore: number; boreFlat?: number; single?: boolean; tol: number; boss?: { len: number; r: number }; gap?: number }): S3 {
-  const disc = extrude(sprocketProfile(o.z, o.pitch, o.pinD), 4);
+export function sprocket(o: { z: number; pitch: number; pinD: number; width: number; bore: number; boreFlat?: number; single?: boolean; tol: number; boss?: { len: number; r: number }; gap?: number; link?: LinkSpec }): S3 {
   const rp = sprocketPitchR(o.z, o.pitch);
-  const gap = o.gap ?? o.width * 0.38;
-  const hub = cyl(rp * 0.55, 8 + gap);
+  const ls = o.link;
+  const t = ls ? ls.discT : 4;
+  const gap = ls ? 2 * ls.discY : o.gap ?? o.width * 0.38;
+  const z0 = ls ? o.width / 2 - ls.discY - t : 0;
+  const full = extrude(sprocketProfile(o.z, o.pitch, o.pinD), t);
+  const disc = ls ? inter(full, move(cyl(ls.tip, t + 2), 0, 0, -1)) : full;
+  const wide = 2 * (z0 + t) + gap;
+  const drum = ls ? [0, wide - z0 - 0.5].map((z) => move(cyl(ls.drumR, z0 + 0.5), 0, 0, z)) : [];
+  const hub = cyl(rp * 0.55, wide);
   const boss = o.boss && o.boss.len > 0 ? move(cyl(o.boss.r, o.boss.len + 0.5), 0, 0, -o.boss.len) : null;
-  const body = union(disc, move(disc, 0, 0, 4 + gap), hub, ...(boss ? [boss] : []));
+  const body = union(move(disc, 0, 0, z0), move(disc, 0, 0, z0 + t + gap), ...drum, hub, ...(boss ? [boss] : []));
   const bore = o.boreFlat ? move(extrude(flattedCircle(o.bore + o.tol, o.boreFlat + o.tol, !o.single), 140), 0, 0, -40) : holeZ(o.bore + o.tol, 200);
   const lighten = [0, 1, 2, 3, 4].map((i) => {
     const a = (i * 2 * Math.PI) / 5;
@@ -28,8 +36,8 @@ export function sprocket(o: { z: number; pitch: number; pinD: number; width: num
   return diff(body, move(bore, 0, 0, -10), ...(rp > 18 ? lighten : []));
 }
 
-/** Road wheel / idler: flanged wheel running inside the track guide horns (`gap`, default 5 mm). Axis Z, base z=0; `sink`: the axle screw's head lies this deep in the top (outer) face. */
-export function roadWheel(o: { d: number; width: number; bore: number; flange: boolean; gap?: number; sink?: { r: number; depth: number } }): S3 {
+/** Road wheel / idler: a flat tread with a groove (`gap`, default 5 mm) for the track's guide horns. Axis Z, base z=0; `sink`: the axle screw's head lies this deep in the top (outer) face. */
+export function roadWheel(o: { d: number; width: number; bore: number; gap?: number; sink?: { r: number; depth: number } }): S3 {
   const r = o.d / 2;
   const w = o.width;
   const g = o.gap ?? 5;
@@ -37,34 +45,67 @@ export function roadWheel(o: { d: number; width: number; bore: number; flange: b
   const a = cyl(r, half);
   const b = move(cyl(r, half), 0, 0, half + g);
   const core = cyl(r * 0.62, w);
-  const body = union(a, b, core, ...(o.flange ? [move(cyl(r + 1.2, 1.2), 0, 0, 0), move(cyl(r + 1.2, 1.2), 0, 0, w - 1.2)] : []));
+  const body = union(a, b, core);
   const spokes = r > 12 ? [0, 1, 2, 3, 4, 5].map((i) => move(holeZ(r * 0.3), Math.cos((i * Math.PI) / 3) * r * 0.75, Math.sin((i * Math.PI) / 3) * r * 0.75, 0)) : [];
   return diff(body, holeZ(o.bore, 200), ...spokes, ...(o.sink && o.sink.depth > 0 ? [move(cyl(o.sink.r, o.sink.depth + 1), 0, 0, w - o.sink.depth)] : []));
+}
+
+/** Sizes of a track's link and of the sprocket's teeth that go into it. */
+export interface LinkSpec {
+  /** knuckle radius = the hinge line's height over the ground face, and the inner face's over the hinge line */
+  r: number;
+  /** from the ground face to the face the wheels run on */
+  depth: number;
+  /** half width of the middle knuckle's side: the teeth's channel begins there */
+  chY: number;
+  chW: number;
+  /** what is left of the pad under the channel; it ties the middle of the link to its sides */
+  floor: number;
+  /** the sprocket's discs: inner face from the track's middle, thickness, radius of the teeth, of the drum beside them */
+  discY: number;
+  discT: number;
+  tip: number;
+  drumR: number;
+}
+
+export function linkSpec(o: { pitch: number; width: number; linkThickness: number; sprocketTeeth: number }): LinkSpec {
+  const r = o.linkThickness / 2 + 0.9;
+  const rp = sprocketPitchR(o.sprocketTeeth, o.pitch);
+  // on the sprocket the hinges stand on its pitch circle, a link's middle nearer to the axis
+  const mid = rp * Math.cos(Math.PI / o.sprocketTeeth);
+  const floor = Math.max(0.8, Math.min(1.6, r - 0.7 - (rp - mid)));
+  const discT = Math.max(2.4, Math.min(4, o.width * 0.12));
+  const chY = o.width * 0.2;
+  return { r, depth: 2 * r, chY, chW: discT + 1, floor, discY: chY + 0.5, discT, tip: mid + r - floor - 0.4, drumR: mid - r - 0.3 };
 }
 
 /**
  * Track link (one pitch). Print orientation: pad on the bed. Hinge pins along
  * Y; outer knuckles at x = -pitch/2, centre knuckle at x = +pitch/2.
- * Guide horn up (inside of the track), grouser down... printed side up: the
- * grouser is on the pad's outer face (z<0 in vehicle), here the pad is z ∈ [0, t].
+ * The pad's outer (ground) face is z = 0; inside, strips as high as the knuckles make a flat run for the wheels, with a
+ * channel on each side for the sprocket's teeth and the guide horn in the middle.
  */
-export function trackLink(o: { pitch: number; width: number; t: number; pinD: number; tol: number; hornGap: number }): S3 {
+export function trackLink(o: { pitch: number; width: number; pinD: number; tol: number; hornGap: number; spec: LinkSpec }): S3 {
   const p = o.pitch;
-  const r = o.t / 2 + 0.9;
-  const pad = move(box(p - 2 * r - 0.6, o.width, o.t, true), 0, 0, o.t / 2);
-  const outerW = o.width * 0.3;
-  const centreW = o.width - 2 * outerW - 1.2;
+  const { r, depth, chY, chW, floor } = o.spec;
+  const outerW = o.width / 2 - chY;
+  const centreW = 2 * chY - 1.2;
   const kA = [-1, 1].map((s) => move(cylY(r, outerW, { center: true }), -p / 2, (s * (o.width - outerW)) / 2, r));
   const kB = move(cylY(r, centreW, { center: true }), p / 2, 0, r);
-  const bridgeA = [-1, 1].map((s) => move(box(r * 2, outerW, o.t, true), -p / 2 + r, (s * (o.width - outerW)) / 2, o.t / 2));
-  const bridgeB = move(box(r * 2, centreW, o.t, true), p / 2 - r, 0, o.t / 2);
+  // floor from the outer knuckles to the middle one
+  const pad = move(box(p, o.width, floor, true), 0, 0, floor / 2);
+  const sideW = outerW - chW;
+  const strips = [
+    move(box(p, centreW, depth, 'xy'), 0, 0, 0),
+    ...[-1, 1].map((s) => move(box(p, sideW, depth, 'xy'), 0, s * (o.width / 2 - sideW / 2), 0)),
+  ];
   // central guide horn on the inner face; it runs in the gap of the road wheels / sprocket discs
-  const horns = [move(box(p * 0.45, Math.max(1.6, o.hornGap - 2), o.t + 4.5, 'xy'), 0, 0, 0)];
+  const horn = move(box(p * 0.45, Math.max(1.6, o.hornGap - 2), depth + 2.7, 'xy'), 0, 0, 0);
   const pin = move(cylY((o.pinD + o.tol + 0.2) / 2, o.width + 2, { center: true }), 0, 0, r);
-  return diff(union(pad, ...kA, kB, ...bridgeA, bridgeB, ...horns), move(pin, -p / 2, 0, 0), move(pin, p / 2, 0, 0),
-    // clearance for the neighbour's knuckles
-    ...[-1, 1].map((s) => move(cylY(r + 0.4, outerW + 0.8, { center: true }), p / 2, (s * (o.width - outerW)) / 2, r)),
-    move(cylY(r + 0.4, centreW + 0.8, { center: true }), -p / 2, 0, r));
+  // room round the neighbours' knuckles
+  const gapA = move(cylY(r + 0.4, 2 * chY, { center: true }), -p / 2, 0, r);
+  const gapB = [-1, 1].map((s) => move(cylY(r + 0.4, outerW + 0.6, { center: true }), p / 2, s * (chY + outerW / 2), r));
+  return diff(union(diff(union(pad, ...strips, horn), gapA, ...gapB), ...kA, kB), move(pin, -p / 2, 0, 0), move(pin, p / 2, 0, 0));
 }
 
 /** Radius of a side plate's bosses round the road wheels' axles. */
@@ -248,6 +289,109 @@ export function beltPath(circles: Circle2[], n?: number, pitch?: number): { samp
     }
   }
   return { samples, length };
+}
+
+/**
+ * The line a track runs on round its wheels: a belt's middle, a linked track's hinges. `sprocket` and `idler` with
+ * the sprocket's pitch circle, `wheels` in between, rear to front.
+ */
+export function trackCircles(t: Config['tracks'], sprocketAt: { x: number; z: number }, wheels: { x: number; z: number }[], idlerAt: { x: number; z: number }): Circle2[] {
+  const Rs = sprocketPitchR(t.sprocketTeeth, t.pitch);
+  const rr = t.roadWheelD / 2;
+  if (t.kind === 'belt') {
+    const bs = beltSpec(t.pitch, t.beltT, t.width, Rs, rr);
+    const ends = Rs + bs.e + bs.t / 2;
+    return [{ ...sprocketAt, r: ends }, ...wheels.map((q) => ({ ...q, r: rr + bs.toothH + bs.t / 2 })), { ...idlerAt, r: ends }];
+  }
+  const { r } = linkSpec(t);
+  return [{ ...sprocketAt, r: Rs }, ...wheels.map((q) => ({ ...q, r: rr + r })), { ...idlerAt, r: Rs - 1 + r }];
+}
+
+/** How far a linked track's inner face stands off the wheels in the model, mm. */
+const LINK_OFF = 0.05;
+
+interface LinkLoop { n: number; at: (u: number) => [number, number]; circles: Circle2[] }
+const linkLoops = new WeakMap<Circle2[], LinkLoop>();
+
+/** The loop of a linked track measured in links: whole ones on the sprocket, the slack spread over the rest. */
+function linkLoop(circles: Circle2[], teeth: number, pitch: number): LinkLoop {
+  const old = linkLoops.get(circles);
+  if (old) return old;
+  const k = circles.length;
+  const normal = (a: Circle2, b: Circle2) => Math.atan2(b.z - a.z, b.x - a.x) - Math.acos(Math.max(-1, Math.min(1, (a.r - b.r) / Math.hypot(b.x - a.x, b.z - a.z))));
+  const norm = circles.map((c, i) => normal(c, circles[(i + 1) % k]));
+  const segs: { u: number; at: (f: number) => [number, number] }[] = [];
+  let slack = 0;
+  for (let i = 0; i < k; i++) {
+    const c = circles[i], n = circles[(i + 1) % k], a = norm[i];
+    const p = [c.x + c.r * Math.cos(a), c.z + c.r * Math.sin(a)], q = [n.x + n.r * Math.cos(a), n.z + n.r * Math.sin(a)];
+    segs.push({ u: Math.hypot(q[0] - p[0], q[1] - p[1]) / pitch, at: (f) => [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f] });
+    slack += segs[segs.length - 1].u;
+    let out = norm[(i + 1) % k];
+    while (out < a) out += 2 * Math.PI;
+    const last = i === k - 1;
+    // links on a wheel are chords: their hinges stand a little farther out than their middles
+    const u = last ? ((out - a) * teeth) / (2 * Math.PI) : (out - a) / (2 * Math.atan(pitch / 2 / n.r));
+    segs.push({ u, at: (f) => [n.x + n.r * Math.cos(a + (out - a) * f), n.z + n.r * Math.sin(a + (out - a) * f)] });
+    if (!last) slack += u;
+  }
+  const spr = segs[segs.length - 1].u;
+  // (the pins' play in their holes makes up for a small shortage; a larger one takes another link)
+  const n = Math.max(8, Math.ceil(slack + spr - 0.3));
+  const scale = (n - spr) / slack;
+  segs.forEach((q, i) => { if (i < segs.length - 1) q.u *= scale; });
+  const loop: LinkLoop = {
+    n, circles,
+    at: (u) => {
+      let d = ((u % n) + n) % n;
+      let i = 0;
+      while (i < segs.length - 1 && d > segs[i].u) d -= segs[i++].u;
+      return segs[i].at(segs[i].u > 0 ? Math.min(1, d / segs[i].u) : 0);
+    },
+  };
+  linkLoops.set(circles, loop);
+  return loop;
+}
+
+/**
+ * Links round `circles` (see `trackCircles`; the sprocket first), all moved on by `shift` links: the middle of each on
+ * its hinge line and its direction. A hinge stands in the sprocket's valley at `valley`, deg, when `shift` is whole.
+ */
+export function linkPath(circles: Circle2[], teeth: number, pitch: number, shift = 0): { samples: PathSample[]; valley: number } {
+  const loop = linkLoop(circles, teeth, pitch);
+  const { n } = loop;
+  const h = Array.from({ length: n }, (_, i) => loop.at(i + shift));
+  const [x0, z0] = loop.at(0);
+  const c0 = circles[0];
+  const on = h.map(([x, z]) => Math.abs(Math.hypot(x - c0.x, z - c0.z) - c0.r) < 1e-6);
+  // a chord dips into a wheel: its hinges move out until it lies on it (those on the sprocket stay in their valleys)
+  for (let it = 0; it < 12; it++) {
+    let worst = 0;
+    for (let i = 0; i < n; i++) {
+      const a = h[i], b = h[(i + 1) % n];
+      const dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1;
+      for (let k = 1; k < circles.length; k++) {
+        const c = circles[k];
+        const f = Math.max(0, Math.min(1, ((c.x - a[0]) * dx + (c.z - a[1]) * dz) / l2));
+        const ex = a[0] + dx * f - c.x, ez = a[1] + dz * f - c.z, d = Math.hypot(ex, ez) || 1;
+        const miss = c.r + LINK_OFF - d;
+        if (miss <= 1e-4) continue;
+        worst = Math.max(worst, miss);
+        // as much of the move for each hinge as the touch is near it
+        const w = (1 - f) ** 2 + f ** 2;
+        if (!on[i]) { a[0] += (ex / d) * miss * ((1 - f) / w); a[1] += (ez / d) * miss * ((1 - f) / w); }
+        if (!on[(i + 1) % n]) { b[0] += (ex / d) * miss * (f / w); b[1] += (ez / d) * miss * (f / w); }
+      }
+    }
+    if (worst < 0.01) break;
+  }
+  return {
+    samples: h.map((a, i) => {
+      const b = h[(i + 1) % n];
+      return { x: (a[0] + b[0]) / 2, z: (a[1] + b[1]) / 2, ang: (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI };
+    }),
+    valley: (Math.atan2(z0 - c0.z, x0 - c0.x) * 180) / Math.PI,
+  };
 }
 
 // ------------------------------------------------------------------ TPU belt

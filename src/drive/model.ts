@@ -3,7 +3,7 @@ import { solveSteer } from '../assembly/linkage';
 import { apply } from '../cad/transform';
 import { motorChannels } from '../model/catalog/boards';
 import { axleMotors, wheelsOf, wishboned, type Config } from '../model/config';
-import { beltPath, beltSpec, sprocketPitchR, type Circle2 } from '../parts/tracks';
+import { beltPath, beltSpec, linkSpec, sprocketPitchR, trackCircles, type Circle2 } from '../parts/tracks';
 import { buildRig, turnAbout, type DriveAsm, type DrivePart, type Rig, type RigRoller, type V3 } from './rig';
 import { bodyShape, drumShape, onWheel, trackShape, wheelShape, type BodyMap, type Disc, type FlankPoint, type HullTile, type Section } from './shape';
 
@@ -159,10 +159,9 @@ export function buildDriveModel(cfg: Config, asm: DriveAsm, parts: Map<string, D
     const rr = t.roadWheelD / 2;
     const bs = t.kind === 'belt' ? beltSpec(t.pitch, t.beltT, t.width, Rs, rr) : null;
     const at = (id: string) => items.filter((q) => q.p && q.p.id.startsWith(id) && q.at[1] > 0).map((q) => ({ x: q.tf[12], z: q.tf[14] })).sort((a, b) => a.x - b.x);
-    // the track's centre line, as the assembly lays it (see the tank in assembly/build.ts)
-    const lay = (rs: number, rw: number, ri: number): Circle2[] => [...at('sprocket').map((q) => ({ ...q, r: rs })), ...at('road-wheel').map((q) => ({ ...q, r: rw })), ...at('idler').map((q) => ({ ...q, r: ri }))];
-    circles = bs ? lay(Rs + bs.e + bs.t / 2, rr + bs.toothH + bs.t / 2, Rs + bs.e + bs.t / 2) : lay(Rs + t.linkThickness / 2, rr + t.linkThickness / 2, Rs - 1 + t.linkThickness / 2);
-    const out = bs ? bs.t / 2 + bs.grouserH : t.linkThickness / 2;
+    // the track's line, as the assembly lays it
+    circles = trackCircles(t, at('sprocket')[0], at('road-wheel'), at('idler')[0]);
+    const out = bs ? bs.t / 2 + bs.grouserH : linkSpec(t).r;
     const outer = circles.map((q) => ({ ...q, r: q.r + out }));
     const length = beltPath(outer).length;
     for (const side of [1, -1] as const) rollers.push({

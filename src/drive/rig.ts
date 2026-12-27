@@ -2,7 +2,7 @@ import { steerPose } from '../assembly/check';
 import type { Assembly, PartDef } from '../assembly/types';
 import { apply, identity, mul, rotX, rotY, rotZ, translation, type Mat4 } from '../cad/transform';
 import type { Config } from '../model/config';
-import { beltPath, type Circle2 } from '../parts/tracks';
+import { beltPath, linkPath, type Circle2 } from '../parts/tracks';
 
 /**
  * What every instance of the assembly does while the vehicle drives: which ones spin with a wheel, stand on
@@ -50,7 +50,7 @@ export interface Rig {
   /** instances turning with roller `r` about a line along Y (or X for a drum) through `at`, `k` times as fast */
   spins: { k: number; r: number; at: V3; ratio: number; along: 'x' | 'y' }[];
   /** the track's loop of a side: its links, or the pieces of its belt */
-  loops: { r: number; side: 1 | -1; circles: Circle2[]; length: number; links: { k: number; s: number }[]; belts: number[]; pitch: number }[];
+  loops: { r: number; side: 1 | -1; circles: Circle2[]; length: number; links: { k: number; s: number }[]; belts: number[]; pitch: number; teeth: number; linkPitch: number }[];
 }
 
 /** Rollers the rig refers to (see `RollerSpec` in model.ts). */
@@ -169,7 +169,7 @@ export function buildRig(cfg: Config, asm: DriveAsm, parts: Map<string, DrivePar
     if (r.screw) rig.spins.push({ k: r.screw.inst, r: i, at: [0, r.y, r.z], ratio: r.screw.hand, along: 'x' });
     if (r.kind !== 'track') return;
     const { length } = beltPath(circles, 8);
-    const loop: Rig['loops'][number] = { r: i, side: r.side, circles, length, links: [], belts: [], pitch: 0 };
+    const loop: Rig['loops'][number] = { r: i, side: r.side, circles, length, links: [], belts: [], pitch: 0, teeth: cfg.tracks.sprocketTeeth, linkPitch: cfg.tracks.pitch };
     const links: number[] = [];
     asm.instances.forEach((q, k) => {
       const p = parts.get(q.part)!;
@@ -184,6 +184,8 @@ export function buildRig(cfg: Config, asm: DriveAsm, parts: Map<string, DrivePar
     });
     loop.links = links.map((k, n) => ({ k, s: n / links.length }));
     loop.pitch = asm.stats.beltTeeth ? length / asm.stats.beltTeeth : links.length ? length / links.length : 0;
+    // the sprocket turns a tooth a link: its valleys stay on the hinges
+    if (links.length) for (const s of rig.spins) if (s.r === i && asm.instances[s.k].part.startsWith('sprocket')) s.ratio = (r.r * 2 * Math.PI) / (loop.teeth * loop.pitch);
     rig.loops.push(loop);
   });
   return rig;
@@ -292,8 +294,8 @@ export function poseRig(rig: Rig, rollers: RigRoller[], st: RigState, steerCache
     const run = -st.path[l.r] / l.pitch;
     const shift = run - Math.floor(run);
     const step = Math.floor(run);
-    const { samples } = loopAt(l.circles, l.length, n, shift * l.pitch);
-    const rest = loopAt(l.circles, l.length, n, 0).samples;
+    const { samples } = linkPath(l.circles, l.teeth, l.linkPitch, shift);
+    const rest = linkPath(l.circles, l.teeth, l.linkPitch).samples;
     for (let i = 0; i < n; i++) {
       const to = samples[(((i + step) % n) + n) % n], from = rest[i];
       out.set(l.links[i].k, mul(translation(to.x, 0, to.z), mul(rotY(from.ang - to.ang), translation(-from.x, 0, -from.z))));
