@@ -7,6 +7,8 @@ import type { Config } from '../model/config';
 
 export type PartMeta = Omit<PartDef, 'node'> & {
   volume: number; // mm³
+  /** one of them on the scales, g */
+  grams: number;
   min: [number, number, number];
   max: [number, number, number];
   tris: number;

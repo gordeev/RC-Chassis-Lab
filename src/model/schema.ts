@@ -293,6 +293,7 @@ export const SECTIONS: Section[] = [
       { kind: 'number', path: 'linear.holeSpacing', label: 'Шаг крепёжных отв.', unit: 'мм', min: 5, max: 60, step: 0.1, show: linearSteer },
       { kind: 'number', path: 'linear.holeD', label: 'Крепёжное отв.', unit: 'мм', min: 1, max: 3, step: 0.1, show: linearSteer },
       { kind: 'number', path: 'linear.pinD', label: 'Отверстие ползуна', unit: 'мм', min: 0.8, max: 3, step: 0.1, show: linearSteer },
+      { kind: 'number', show: servoSteer, path: 'servo.mass', label: 'Вес', unit: 'г', min: 1, max: 300, step: 1 },
       { kind: 'number', show: servoSteer, path: 'servo.bodyL', label: 'Корпус L', unit: 'мм', min: 10, max: 80, step: 0.1 },
       { kind: 'number', show: servoSteer, path: 'servo.bodyW', label: 'Корпус W', unit: 'мм', min: 6, max: 40, step: 0.1 },
       { kind: 'number', show: servoSteer, path: 'servo.bodyH', label: 'Корпус H', unit: 'мм', min: 8, max: 60, step: 0.1 },
@@ -314,6 +315,7 @@ export const SECTIONS: Section[] = [
       { kind: 'segmented', path: 'drive.motorTurn', label: 'Куда смотрят моторы', options: [{ value: 'front', label: 'Внутрь' }, { value: 'back', label: 'Назад' }], hint: 'Вал у TT сбоку, корпус поворачивается вокруг него. Внутрь — моторы лежат в корпусе, сзади ничего не торчит (в коротком корпусе, где им нет места, остаются сзади); назад — висят за кормой, зато внутри просторнее', show: tankSideShaft },
     ],
     advanced: [
+      { kind: 'number', path: 'motor.mass', label: 'Вес', unit: 'г', min: 1, max: 1000, step: 1, hint: 'Одного мотора вместе с редуктором. По нему считается вес машины, а в тест-драйве и мощность мотора' },
       { kind: 'number', path: 'motor.d', label: 'Диаметр', unit: 'мм', min: 6, max: 60, step: 0.1 },
       { kind: 'number', path: 'motor.flat', label: 'Срез боковин', unit: 'мм', min: 0, max: 60, step: 0.1, hint: 'Расстояние между лысками, 0 — круглый' },
       { kind: 'number', path: 'motor.len', label: 'Длина корпуса', unit: 'мм', min: 8, max: 120, step: 0.1 },
@@ -340,6 +342,7 @@ export const SECTIONS: Section[] = [
       ...handPlace('battery', 'аккумулятора', () => true),
     ],
     advanced: [
+      { kind: 'number', path: 'battery.mass', label: 'Вес', unit: 'г', min: 1, max: 3000, step: 1, hint: 'Одной ячейки, а у плоского — всего пакета. По нему считаются вес машины и тест-драйв' },
       { kind: 'number', path: 'battery.d', label: 'Ячейка Ø', unit: 'мм', min: 8, max: 40, step: 0.1, show: (c) => c.battery.kind === 'cyl' },
       { kind: 'number', path: 'battery.len', label: 'Ячейка L', unit: 'мм', min: 20, max: 100, step: 0.1, show: (c) => c.battery.kind === 'cyl' },
       { kind: 'number', path: 'battery.l', label: 'Длина', unit: 'мм', min: 20, max: 200, step: 0.5, show: (c) => c.battery.kind === 'flat' },

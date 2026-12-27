@@ -5,6 +5,7 @@ import { checkAssembly, poseClashes, steerPose } from '../assembly/check';
 import { findRemedies, problemKey } from '../assembly/remedies';
 import { makeCheckOps } from '../cad/checkOps';
 import type { Assembly, Warning } from '../assembly/types';
+import { partGrams, weigh } from '../assembly/weight';
 import { hashNode } from '../cad/csg';
 import { ManifoldEvaluator, QUALITY_EXPORT, QUALITY_PREVIEW, loadManifold, type MeshData } from '../cad/evalManifold';
 import { exportFile } from '../export/files';
@@ -74,6 +75,13 @@ function fitsBed(m: MeshData, c: Config): boolean {
 }
 
 /** Overall size of the placed assembly from each instance's transformed mesh box. */
+/** Grams of one of each part; the vehicle's sum goes into the stats. */
+function weighAll(asm: Assembly, cfg: Config, meshes: Map<string, MeshData>): Map<string, number> {
+  const grams = new Map(asm.parts.map((p) => [p.id, partGrams(cfg, { ...p, volume: meshes.get(p.id)!.volume, area: meshes.get(p.id)!.area })]));
+  asm.stats.weight = weigh(asm, asm.parts, (id) => grams.get(id) ?? 0);
+  return grams;
+}
+
 function measure(asm: Assembly, meshes: Map<string, MeshData>): void {
   const lo = [Infinity, Infinity, Infinity];
   const hi = [-Infinity, -Infinity, -Infinity];
@@ -143,6 +151,7 @@ async function handleBuild(seq: number, cfg: Config) {
   }, hashes);
   if (seq !== latestBuild) return; // superseded
   measure(asm, meshes);
+  const grams = weighAll(asm, cfg, meshes);
   shown = { seq, cfg, asm, meshes };
   const parts: PartMeta[] = [];
   const payload: MeshPayload[] = [];
@@ -153,7 +162,7 @@ async function handleBuild(seq: number, cfg: Config) {
     if (!fits) asm.warnings.push({ level: 'warn', msg: `«${p.name}» не помещается на стол ${cfg.print.bedX}×${cfg.print.bedY}×${cfg.print.bedZ} — разрежьте деталь в слайсере или уменьшите размер` });
     const { node: _node, ...meta } = p;
     void _node;
-    parts.push({ ...meta, volume: m.volume, min: m.min, max: m.max, tris: m.tris, fitsBed: fits });
+    parts.push({ ...meta, volume: m.volume, grams: grams.get(p.id)!, min: m.min, max: m.max, tris: m.tris, fitsBed: fits });
     const positions = m.positions.slice();
     const indices = m.indices.slice();
     payload.push({ id: p.id, key: hashes.get(p.id) ?? '', positions, indices });
@@ -168,7 +177,10 @@ async function handleBuild(seq: number, cfg: Config) {
 async function handleExport(seq: number, cfg: Config, what: ToWorker & { type: 'export' }) {
   const asm = buildAssembly(cfg);
   const meshes = what.what === 'freecad' || what.what === 'scad' || what.what === 'csv' ? new Map<string, MeshData>() : await evalAll(asm, 'export', (d, t) => post({ type: 'progress', seq, done: d, total: t }));
-  if (meshes.size) measure(asm, meshes);
+  if (meshes.size) {
+    measure(asm, meshes);
+    weighAll(asm, cfg, meshes);
+  }
   const file = exportFile(what.what, cfg, asm, meshes, what.partId);
   post({ type: 'file', seq, ...file }, [file.data.buffer]);
 }

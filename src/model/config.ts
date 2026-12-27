@@ -426,6 +426,9 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   c.steering.armLen = typeof c.steering.armLen === 'number' && c.steering.armLen > 0 ? Math.round(clamp(c.steering.armLen, 8, 40) * 2) / 2 : 0;
   c.battery.series = Math.round(clamp(c.battery.series, 1, 6));
   c.battery.parallel = Math.round(clamp(c.battery.parallel, 1, 4));
+  c.battery.mass = clamp(c.battery.mass, 1, 3000);
+  c.motor.mass = clamp(c.motor.mass, 1, 1000);
+  c.servo.mass = clamp(c.servo.mass, 1, 300);
   // orientation: only a turned pack carries the keys (a cell pack does not stand on end)
   if (!(c.battery.up === 'w' || (c.battery.up === 'l' && c.battery.kind === 'flat'))) delete c.battery.up;
   if (c.battery.rot !== 90) delete c.battery.rot;

@@ -1,9 +1,11 @@
 import { buildAssembly } from '../../src/assembly/build';
 import type { Assembly } from '../../src/assembly/types';
+import { partGrams } from '../../src/assembly/weight';
 import { buildDriveModel, type DriveModel } from '../../src/drive/model';
 import type { DrivePart } from '../../src/drive/rig';
 import { DriveSim, IDLE, type DriveInput } from '../../src/drive/sim';
 import { Terrain, type Station, type Zone } from '../../src/drive/terrain';
+import type { MeshData } from '../../src/cad/evalManifold';
 import type { ChassisType, Config } from '../../src/model/config';
 import { PRESETS, VARIANTS, variantConfig } from '../../src/model/presets';
 import { evalForTests } from './checkRun';
@@ -18,16 +20,19 @@ export const EVERY: Car[] = [
 export interface Ride { cfg: Config; asm: Assembly; model: DriveModel }
 const made = new Map<string, Promise<Ride>>();
 
+/** The parts as the test drive takes them. */
+export const driveParts = (cfg: Config, asm: Assembly, meshes: Map<string, MeshData>): Map<string, DrivePart> => new Map(asm.parts.map((p) => {
+  const m = meshes.get(p.id)!;
+  return [p.id, { ...p, volume: m.volume, grams: partGrams(cfg, { ...p, volume: m.volume, area: m.area }), min: m.min, max: m.max, positions: m.positions, indices: m.indices }];
+}));
+
 export function ride(type: ChassisType, variant = '', change?: (c: Config) => void): Promise<Ride> {
   const make = async (): Promise<Ride> => {
     const cfg = variantConfig(type, variant);
     change?.(cfg);
     const asm = buildAssembly(cfg);
     const { meshes } = await evalForTests(asm);
-    const parts = new Map<string, DrivePart>(asm.parts.map((p) => {
-      const m = meshes.get(p.id)!;
-      return [p.id, { ...p, volume: m.volume, min: m.min, max: m.max, positions: m.positions, indices: m.indices }];
-    }));
+    const parts = driveParts(cfg, asm, meshes);
     return { cfg, asm, model: buildDriveModel(cfg, asm, parts) };
   };
   if (change) return make();

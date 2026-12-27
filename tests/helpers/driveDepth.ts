@@ -7,6 +7,7 @@ import { Terrain } from '../../src/drive/terrain';
 import type { ChassisType } from '../../src/model/config';
 import { variantConfig } from '../../src/model/presets';
 import { evalForTests } from './checkRun';
+import { driveParts } from './drive';
 
 /** Points of a part's surface, one per 5 mm. */
 function skin(p: DrivePart): number[][] {
@@ -34,10 +35,7 @@ export async function depths(type: ChassisType, variant: string, zones: string[]
   const cfg = variantConfig(type, variant);
   const asm = buildAssembly(cfg);
   const { meshes } = await evalForTests(asm);
-  const parts = new Map(asm.parts.map((p) => {
-    const m = meshes.get(p.id)!;
-    return [p.id, { ...p, volume: m.volume, min: m.min, max: m.max, positions: m.positions, indices: m.indices } as DrivePart];
-  }));
+  const parts = driveParts(cfg, asm, meshes);
   const m = buildDriveModel(cfg, asm, parts);
   const skins = new Map([...parts].map(([id, p]) => [id, skin(p)]));
   const belts = new Set(m.rig.loops.flatMap((l) => l.belts));

@@ -1,9 +1,11 @@
 import type { S3, V3 } from '../cad/csg';
 import { Tf } from '../cad/transform';
 import type { Config } from '../model/config';
-import { CSK_STOCK, SCREW_STOCK as STOCK, lockNutExtra, screwHead, screwSpec } from '../model/catalog/hardware';
+import type { BearingSpec } from '../model/catalog/types';
+import { CSK_STOCK, SCREW_STOCK as STOCK, bearingLabel, lockNutExtra, screwHead, screwSpec } from '../model/catalog/hardware';
 import type { MountHole } from '../parts/chassis';
 import type { SteerKin } from './linkage';
+import { bearingGrams } from './weight';
 import type { Assembly, Block, BomItem, Dimension, Explain, Fixing, Instance, PartDef, SteerGroup, Warning } from './types';
 
 /** Key of the warning that a tank's hull stands out of its tracks: the checks do not say it again. */
@@ -60,6 +62,8 @@ export class Ctx {
   readonly linkage: string[] = [];
   readonly rolling: string[] = [];
   readonly fixings: Fixing[] = [];
+  /** g of bought parts that are not drawn */
+  loose = 0;
   kin?: SteerKin;
   readonly poses: NonNullable<Assembly['poses']> = [];
   readonly blocks: Block[] = [];
@@ -149,6 +153,12 @@ export class Ctx {
     const cur = this.bomMap.get(key);
     if (cur) cur.qty += qty;
     else this.bomMap.set(key, { category, name, spec, qty, ...(unit ? { unit } : {}), ...(note ? { note } : {}) });
+  }
+
+  /** Ball bearings: in the parts list and on the scales, not in the picture. */
+  bearings(b: BearingSpec, qty: number, note: string): void {
+    this.buy('hardware', 'Подшипник', bearingLabel(b), qty, undefined, note);
+    this.loose += Math.max(0, qty) * bearingGrams(b);
   }
 
   /** `paths`: config parameters that fix the problem (the panel marks them) */

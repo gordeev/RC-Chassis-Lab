@@ -1,5 +1,6 @@
 import { problemKey, type Remedy } from '../assembly/remedies';
-import type { BomItem, PartGroup, Warning } from '../assembly/types';
+import type { Assembly, BomItem, PartGroup, Warning } from '../assembly/types';
+import { weightText } from '../assembly/weight';
 import type { Config } from '../model/config';
 import type { ChecksPayload, PartMeta } from '../worker/protocol';
 import { fill, h, svgEl } from './dom';
@@ -10,7 +11,7 @@ export interface BuildView {
   counts: Map<string, number>;
   bom: BomItem[];
   warnings: Warning[];
-  stats: { overall: [number, number, number]; gearRatio: number; topSpeedKmh?: number; turnRadius?: number; trackLinks?: number; beltTeeth?: number };
+  stats: Assembly['stats'];
   /** functional checks of this build; null while they run */
   checks: ChecksPayload | null;
 }
@@ -32,15 +33,7 @@ const CAT_TITLE: Record<BomItem['category'], string> = {
   hardware: 'Крепёж и подшипники',
   material: 'Расходники',
 };
-const DENSITY: Record<string, number> = { PLA: 1.24, PETG: 1.27, ABS: 1.04, ASA: 1.07, TPU: 1.21 };
-/** Rough slicer factor: walls + 20 % infill end up near half of the solid volume. */
-const FILL = 0.5;
-
-export function filamentGrams(parts: PartMeta[], counts: Map<string, number>): number {
-  let g = 0;
-  for (const p of parts) if (p.role === 'print') g += (p.volume / 1000) * (DENSITY[p.material ?? 'PLA'] ?? 1.2) * FILL * (counts.get(p.id) ?? 1);
-  return g;
-}
+const grams = (g: number): string => `${g < 10 ? (Math.round(g * 10) / 10).toString().replace('.', ',') : Math.round(g)} г`;
 
 const size = (p: PartMeta) => p.max.map((v, i) => Math.round(v - p.min[i])).join('×');
 
@@ -130,11 +123,12 @@ export class SidePanels {
     const printed = v.parts.filter((p) => p.role === 'print');
     const bought = v.parts.filter((p) => p.role === 'buy');
     const total = printed.reduce((n, p) => n + (v.counts.get(p.id) ?? 1), 0);
-    const grams = filamentGrams(v.parts, v.counts);
     const groups = new Map<PartGroup, PartMeta[]>();
     for (const p of printed) groups.set(p.group, [...(groups.get(p.group) ?? []), p]);
-    const out: HTMLElement[] = [
-      h('p', { class: 'pane-lead' }, `${total} деталей к печати, около ${Math.round(grams)} г ${cfg.print.material}. Стол ${cfg.print.bedX}×${cfg.print.bedY}×${cfg.print.bedZ} мм.`),
+    const w = v.stats.weight;
+    const out: (HTMLElement | null)[] = [
+      h('p', { class: 'pane-lead' }, `${total} деталей к печати${w ? `, около ${Math.round(w.print)} г пластика (${cfg.print.material}${v.parts.some((p) => p.role === 'print' && p.material === 'TPU') ? ' и TPU' : ''})` : ''}. Стол ${cfg.print.bedX}×${cfg.print.bedY}×${cfg.print.bedZ} мм.`),
+      w ? h('p', { class: 'pane-lead' }, `Готовая машина ≈ ${Math.round(w.total)} г: ${weightText(w)}.`) : null,
     ];
     for (const [g, list] of groups) {
       out.push(h('h3', { class: 'pane-h' }, GROUP_TITLE[g]));
@@ -144,7 +138,7 @@ export class SidePanels {
       out.push(h('h3', { class: 'pane-h' }, 'Покупные узлы в сборке'));
       for (const p of bought) out.push(this.partRow(p, v.counts.get(p.id) ?? 1, false));
     }
-    this.bodies.parts.replaceChildren(...out);
+    this.bodies.parts.replaceChildren(...out.filter((x) => x !== null));
     this.highlight(this.selected);
   }
 
@@ -232,8 +226,10 @@ export class SidePanels {
 
 export function statsStrip(host: HTMLElement, v: BuildView, cfg: Config) {
   const [L, W, H] = v.stats.overall.map((x) => Math.round(x));
-  const items: [string, string][] = [
+  const w = v.stats.weight;
+  const items: [string, string, string?][] = [
     ['Габарит', `${L}×${W}×${H} мм`],
+    ...(w ? [['Вес', `≈ ${Math.round(w.total)} г`, `Готовая машина: ${weightText(w)}`] as [string, string, string]] : []),
     ['Передача', `${v.stats.gearRatio.toFixed(1)} : 1`],
   ];
   if (v.stats.topSpeedKmh) items.push(['Скорость', `≈ ${v.stats.topSpeedKmh.toFixed(v.stats.topSpeedKmh < 10 ? 1 : 0)} км/ч`]);
@@ -247,8 +243,8 @@ export function statsStrip(host: HTMLElement, v: BuildView, cfg: Config) {
   else if (cfg.steering.kind === 'skid') items.push(['Разворот', cfg.type === 'screw' && cfg.augers.count === 2 ? 'на месте, на рыхлом' : 'на месте']);
   if (v.stats.trackLinks) items.push(['Траки', `${v.stats.trackLinks / 2} на борт`]);
   if (v.stats.beltTeeth) items.push(['Ремень', `${v.stats.beltTeeth} зубьев`]);
-  items.push(['Пластик', `≈ ${Math.round(filamentGrams(v.parts, v.counts))} г`]);
-  host.replaceChildren(...items.map(([k, val]) => h('div', { class: 'stat' }, h('span', { class: 'stat-k' }, k), h('span', { class: 'stat-v' }, val))));
+  if (w) items.push(['Пластик', `≈ ${Math.round(w.print)} г`]);
+  host.replaceChildren(...items.map(([k, val, title]) => h('div', { class: 'stat', ...(title ? { title } : {}) }, h('span', { class: 'stat-k' }, k), h('span', { class: 'stat-v' }, val))));
 }
 
 export function partCard(host: HTMLElement, p: PartMeta | undefined, qty: number, screws: string, onStl: (id: string) => void, onClose: () => void) {
@@ -265,6 +261,7 @@ export function partCard(host: HTMLElement, p: PartMeta | undefined, qty: number
     h('dl', {},
       h('dt', {}, 'Количество'), h('dd', {}, `${qty} шт.`),
       h('dt', {}, 'Габарит'), h('dd', {}, `${size(p)} мм`),
+      h('dt', {}, 'Вес'), h('dd', {}, `≈ ${grams(p.grams)}${qty > 1 ? `, все ${grams(p.grams * qty)}` : ''}`),
       p.role === 'print' ? [h('dt', {}, 'Объём'), h('dd', {}, `${(p.volume / 1000).toFixed(1)} см³`), h('dt', {}, 'Материал'), h('dd', {}, p.material ?? '—')] : null,
       p.spec ? [h('dt', {}, 'Спецификация'), h('dd', {}, p.spec)] : null,
       screws ? [h('dt', {}, 'Крепёж'), h('dd', {}, screws)] : null),

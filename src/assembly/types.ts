@@ -145,6 +145,17 @@ export interface Fixing {
   spins?: string;
 }
 
+/** What the vehicle weighs ready to drive, g (see weight.ts); `metal`: rods, screws, nuts, bearings, shocks. */
+export interface VehicleWeight {
+  total: number;
+  print: number;
+  battery: number;
+  motors: number;
+  servo: number;
+  boards: number;
+  metal: number;
+}
+
 export interface Assembly {
   parts: PartDef[];
   instances: Instance[];
@@ -168,6 +179,8 @@ export interface Assembly {
   /** the heads those screws are bought with (countersunk and headless ones aside) */
   screwHead?: ScrewHead;
   bom: BomItem[];
+  /** g of bought parts the preview does not draw: the bearings */
+  loose?: number;
   warnings: Warning[];
   dims: Dimension[];
   stats: {
@@ -178,5 +191,7 @@ export interface Assembly {
     trackLinks?: number;
     /** TPU belt teeth per side */
     beltTeeth?: number;
+    /** needs the meshes: the worker fills it in */
+    weight?: VehicleWeight;
   };
 }

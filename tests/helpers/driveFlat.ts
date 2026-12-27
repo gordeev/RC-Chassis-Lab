@@ -25,7 +25,8 @@ export function flatSuite(cars: Car[]) {
     const [x1, y1] = s.origin();
     const top = kmh(m.topSpeed);
     expect(x1 - x0).toBeGreaterThan(500);
-    expect(Math.abs(y1 - y0)).toBeLessThan(0.02 * (x1 - x0));
+    // (nobody steers, and a motor or a pack off the middle pulls a little to its side)
+    expect(Math.abs(y1 - y0)).toBeLessThan(0.03 * (x1 - x0));
     expect(s.info().speed).toBeGreaterThan(0.9 * top);
     expect(s.info().speed).toBeLessThan(1.06 * top);
 
@@ -58,7 +59,8 @@ export function flatSuite(cars: Car[]) {
       // on the spot (four screws: slower, their blades scrape)
       expect(yaw).toBeGreaterThan(m.crossed ? 4 : 6);
       expect(yaw).toBeLessThan(40);
-      expect(way / yaw).toBeLessThan(40);
+      // about a point well inside its wheels: which pair slips decides where
+      expect(way / yaw).toBeLessThan(Math.max(40, 0.4 * m.base));
     } else {
       // two screws turning against each other roll the vehicle sideways on a hard floor
       expect(way).toBeGreaterThan(200);

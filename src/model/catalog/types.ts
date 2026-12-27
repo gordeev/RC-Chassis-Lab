@@ -149,6 +149,8 @@ export interface BoardSpec {
   vin?: [number, number];
   /** battery/servo connector on the board, e.g. "PH2.0", "XH2.54" */
   connector?: string;
+  /** g; unknown: judged by its size (src/assembly/weight.ts) */
+  mass?: number;
   /** sizes are catalogue estimates, not measured from the real board */
   approx?: boolean;
   /** how far its pins stick out below the board, mm: the deck lifts it over them (none or 0: wires soldered on) */

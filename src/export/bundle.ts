@@ -14,6 +14,7 @@ import type { Assembly } from '../assembly/types';
 import type { Config } from '../model/config';
 import { bomToCsv, bomToMarkdown, mdCell, printedQty } from './bom';
 import { emitFreecadMacro } from './freecad';
+import { weightText } from '../assembly/weight';
 import { FINISH_HEX, fmt, ident } from './format';
 import { emitOpenScad } from './openscad';
 import { meshToStl, type MeshLike } from './stl';
@@ -66,6 +67,7 @@ function readme(cfg: Config, asm: Assembly, qty: Map<string, number>, meshes: Ma
   const st = asm.stats;
   out.push('## Характеристики', '');
   out.push(`- Габариты (L × W × H): ${st.overall.map(fmt).join(' × ')} мм`);
+  if (st.weight) out.push(`- Вес готовой машины: ≈ ${Math.round(st.weight.total)} г (${weightText(st.weight)})`);
   out.push(`- Передаточное число: ${fmt(st.gearRatio)}`);
   if (st.topSpeedKmh !== undefined) out.push(`- Макс. скорость: ${fmt(st.topSpeedKmh)} км/ч`);
   if (st.turnRadius !== undefined) out.push(`- Радиус разворота: ${fmt(st.turnRadius)} мм`);

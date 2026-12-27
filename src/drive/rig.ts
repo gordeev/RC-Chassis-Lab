@@ -15,13 +15,15 @@ export type V3 = [number, number, number];
 /** A part as the drive needs it: its definition with the mesh in its own frame. */
 export interface DrivePart extends Pick<PartDef, 'id' | 'name' | 'role' | 'group' | 'finish' | 'material'> {
   volume: number;
+  /** one of them on the scales, g (src/assembly/weight.ts) */
+  grams: number;
   min: V3;
   max: V3;
   positions: Float32Array;
   indices: Uint32Array;
 }
 
-export type DriveAsm = Pick<Assembly, 'instances' | 'steer' | 'kin' | 'linkage' | 'poses' | 'rolling' | 'stats'>;
+export type DriveAsm = Pick<Assembly, 'instances' | 'steer' | 'kin' | 'linkage' | 'poses' | 'rolling' | 'stats' | 'fixings' | 'screwHead' | 'loose'>;
 
 /** A bar between the frame (`a`) and the axle (`b`): it turns about `a`, and `stretch`es if it is a shock. */
 interface Swing { k: number; a: V3; b: V3; stretch: boolean }

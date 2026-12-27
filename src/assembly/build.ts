@@ -194,7 +194,7 @@ function addWheelSet(ctx: Ctx, base: Config, xs: number[], opts: { dBore?: Shaft
     }
   }
   if (c.wheels.hub === 'bearing' && !opts.dBore) {
-    ctx.buy('hardware', 'Подшипник', bearingLabel(wheelBearing(c)), xs.length * 4, undefined, 'в ступицы колёс');
+    ctx.bearings(wheelBearing(c), xs.length * 4, 'в ступицы колёс');
   }
   // the flat a thin axle gets by hand under the hub's D bore is not drawn on the rod
   if (hub && !hubPinned(c)) ctx.allow(hub, 'axle-rear', 'axle-front', 'stub-axle', 'axle-stub-front');
@@ -671,7 +671,7 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
     s.holes.push({ x: p[0], y: p[1], m: c.print.screw, seat: mm.baseT, note: 'моторама' });
   }
   s.keepouts.push(footKeepout(placeMount, mm.foot));
-  if (!sm) ctx.buy('hardware', 'Подшипник', bearingLabel(b), 1, undefined, 'в мотораме');
+  if (!sm) ctx.bearings(b, 1, 'в мотораме');
   // motor: local +Z (shaft) -> vehicle side*Y; face at the mount face plane
   const out = motorOutput(m);
   const yMotorFace = o.yFace - o.side * wall;
@@ -1034,7 +1034,7 @@ function buildBuggy(ctx: Ctx): void {
     for (const [hx, hy] of bb.holes) s.holes.push({ x: rearX + sy * hx, y: sy * bbY + sy * hy, m: c.print.screw, seat: bb.baseT, note: 'опоры подшипников' });
     blocks++;
   }
-  ctx.buy('hardware', 'Подшипник', bearingLabel(b), blocks, undefined, 'в опорах оси');
+  ctx.bearings(b, blocks, 'в опорах оси');
   const axleLen = 2 * (htR + gR.w / 2 + axleReach(builtWheels(c, true, true)));
   addAxleRod(ctx, 'rear', rearX, RR, axleLen, c.drive.axleD);
   if (c.drive.axle === 'diff') ctx.warn('info', 'Для багги на плите используется сплошная ось (spool); дифференциал доступен в мостах трака/краулера');
@@ -2356,7 +2356,7 @@ function buildSolidAxle(ctx: Ctx): void {
     ctx.place(topId, T().move(ax, 0, R), [0, 0, 0.6]);
     ctx.place(botId, T().rot(180, 0, 0).move(ax, 0, R), [0, 0, -0.6]);
     for (const [x, y] of housingScrews(geo, { steer, mounts, keep })) ctx.bolt([ax + x, y, R - HOUSING_EAR.low], [ax + x, y, R + HOUSING_EAR.top], 3, 'половины моста', { nut: 'plain', trap: true, note: 'половины мостов; гайки в гнёзда снизу' });
-    ctx.buy('hardware', 'Подшипник', bearingLabel(b), steer ? 3 : 5, undefined, `${label.toLowerCase()}`);
+    ctx.bearings(b, steer ? 3 : 5, `${label.toLowerCase()}`);
     if (steer) {
       // C-hub plates: the same flat part above and below each knuckle
       const cg = cHubGeom(geo, kingOff, gapF);
@@ -2553,7 +2553,7 @@ function buildSolidAxle(ctx: Ctx): void {
   ctx.place(tid, T().move(transX, 0, outZ).then(flip), [0, 0, 1]);
   // the gear guard under the tray hangs on the same screws
   for (const [hx, hy] of trans.holes) s.holes.push({ ...(motorFwd ? { x: transX - hx, y: -hy } : { x: transX + hx, y: hy }), m: c.print.screw, seat: 3, below: spurGuard ? 3 : 0, note: spurGuard ? 'редуктор и защита шестерни к площадке' : 'редуктор к площадке' });
-  ctx.buy('hardware', 'Подшипник', bearingLabel(b), 2, undefined, 'выходной вал редуктора');
+  ctx.bearings(b, 2, 'выходной вал редуктора');
   const m = c.motor;
   const out = motorOutput(m);
   // (its face holes above each other)
@@ -2588,7 +2588,7 @@ function buildSolidAxle(ctx: Ctx): void {
     ctx.place(idlerId, T().rot(0, 90, 0).move(gx, ig.y, outZ + ig.z).then(flip), [0, 0, 2]);
     // flush with both walls, 0.5 mm inside the outer faces (the motor face lies on the rear one)
     addAxleRod(ctx, 'trans-idler', transX, outZ + ig.z, trans.len - 1, ig.shaftD, iy, 'x');
-    ctx.buy('hardware', 'Подшипник', bearingLabel(ig.bearing), 2, undefined, 'промежуточная шестерня редуктора');
+    ctx.bearings(ig.bearing, 2, 'промежуточная шестерня редуктора');
     if (!gearRole) ctx.buy('drivetrain', 'Шестерня промежуточная', `m${d.module} ${ig.teeth}T, вал ${ig.shaftD}, ширина ${widthText(gw)}`, 1);
     ctx.warn('info', `Промежуточная шестерня ${ig.teeth}T поднимает мотор над карданом: передаточное число то же, выходной вал вращается в обратную сторону`);
   } else ctx.allow(pinId, spurId);
@@ -3863,7 +3863,7 @@ function buildScrew(ctx: Ctx): void {
   }
   const pockets = 2 * ends.length + (four ? 4 : 0);
   ctx.buy('hardware', 'Шайба регулировочная DIN 988', `${axM}×${axM === 3 ? 6 : 8}×${String(washer).replace('.', ',')}`, pockets, undefined, 'между гайкой и подшипником шнека');
-  ctx.buy('hardware', 'Подшипник', bearingLabel(b), pockets, undefined, 'в торцах шнеков');
+  ctx.bearings(b, pockets, 'в торцах шнеков');
 
   // ---- motors
   const mo = buyPart(ctx, 'motor', m.name, 'drive', motorMock(m), 'motor', motorSpecLine(c));
@@ -4120,7 +4120,7 @@ function buildAxleMotors(ctx: Ctx): void {
     const [lo, hi] = hookeRange(c.steering.maxAngle);
     ctx.warnKeyed('knuckle-joint-single', 'info', `Шарнир в кулаке — одиночная крестовина: на упоре ${c.steering.maxAngle}° колесо крутится неравномерно (${lo}…${hi} % скорости полуоси дважды за оборот)`, 'steering.maxAngle');
   }
-  ctx.buy('hardware', 'Подшипник', bearingLabel(b), 4, undefined, 'в балках мостов');
+  ctx.bearings(b, 4, 'в балках мостов');
 
   // ---- links: two per side of an axle, parallel, outside the side plates
   const linkLen = Math.hypot(wb / 2 + l.pin.x - l.hang.x, l.hang.low - R - l.pin.low);
@@ -4304,6 +4304,6 @@ export function buildAssembly(cfg: Config): Assembly {
   // height needs the meshes: the worker replaces this with the measured box
   ctx.stats.overall = [Math.round(L), Math.round(W), 0];
   ctx.buy('material', `Филамент ${cfg.print.material}`, 'см. объём деталей', 1, 'катушка');
-  return { parts: [...ctx.parts.values()], instances: ctx.instances, allow: ctx.allowed, explain: ctx.explained, steer: ctx.steer, linkage: ctx.linkage, ...(ctx.kin ? { kin: ctx.kin } : {}), ...(ctx.poses.length ? { poses: ctx.poses } : {}), ...(ctx.blocks.length ? { blocks: ctx.blocks } : {}), rolling: ctx.rolling, fixings: ctx.fixings, screwHead: ctx.cfg.print.screwHead, bom: ctx.bom, warnings: ctx.warnings, dims: ctx.dims, stats: ctx.stats };
+  return { parts: [...ctx.parts.values()], instances: ctx.instances, allow: ctx.allowed, explain: ctx.explained, steer: ctx.steer, linkage: ctx.linkage, ...(ctx.kin ? { kin: ctx.kin } : {}), ...(ctx.poses.length ? { poses: ctx.poses } : {}), ...(ctx.blocks.length ? { blocks: ctx.blocks } : {}), rolling: ctx.rolling, fixings: ctx.fixings, screwHead: ctx.cfg.print.screwHead, bom: ctx.bom, loose: ctx.loose, warnings: ctx.warnings, dims: ctx.dims, stats: ctx.stats };
 }
 

@@ -1,5 +1,6 @@
 import { wheelAngle } from '../assembly/check';
 import { solveSteer } from '../assembly/linkage';
+import { screwWeights } from '../assembly/weight';
 import { apply } from '../cad/transform';
 import { motorChannels } from '../model/catalog/boards';
 import { axleMotors, wheelsOf, wishboned, type Config } from '../model/config';
@@ -105,10 +106,6 @@ export interface DriveModel {
   rig: Rig;
 }
 
-const FILL = 0.5; // walls and infill of a printed part against its solid volume
-const DENSITY: Record<string, number> = { PLA: 1.24, PETG: 1.27, ABS: 1.04, ASA: 1.07, TPU: 1.21 };
-const BOUGHT: Record<string, number> = { steel: 7.8, alu: 2.7, brass: 8.5, pcb: 1.6, motor: 4, battery: 2.2, servo: 1.6, dark: 1.3, rubber: 1.2, tpu: 1.2 };
-
 /** Peak mechanical power of a motor of this kind, W: no catalog gives it, its mass tells it closely enough. */
 function motorPower(c: Config): number {
   const m = c.motor.mass;
@@ -136,17 +133,9 @@ export function buildDriveModel(cfg: Config, asm: DriveAsm, parts: Map<string, D
   for (const q of asm.instances) count.set(q.part, (count.get(q.part) ?? 0) + 1);
 
   // ---- mass of every instance, kg
-  const massOf = (p: DrivePart): number => {
-    const n = count.get(p.id) ?? 1;
-    if (p.role === 'print') return (p.volume * FILL * (DENSITY[p.material ?? 'PLA'] ?? 1.2)) / 1e6;
-    if (p.id === 'motor') return cfg.motor.mass / 1000;
-    if (p.id === 'servo') return cfg.servo.mass / 1000;
-    if (p.id === 'battery') return (cfg.battery.mass * (cfg.battery.kind === 'cyl' ? cfg.battery.series * cfg.battery.parallel : 1)) / 1000 / n;
-    return (p.volume * (BOUGHT[p.finish] ?? 1.3)) / 1e6;
-  };
   const items = asm.instances.map((q) => {
     const p = parts.get(q.part)!;
-    return { p, m: p ? massOf(p) : 0, at: p ? apply(q.m, mid(p)) : ([0, 0, 0] as V3), tf: q.m };
+    return { p, m: p ? p.grams / 1000 : 0, at: p ? apply(q.m, mid(p)) : ([0, 0, 0] as V3), tf: q.m };
   });
 
   // ---- wheels, tracks or drums
@@ -197,29 +186,37 @@ export function buildDriveModel(cfg: Config, asm: DriveAsm, parts: Map<string, D
   const suspended = { front: soft || (wishboned(cfg) && !!asm.poses?.length), rear: soft };
   const rig = buildRig(cfg, asm, parts, rollers, suspended, circles);
 
-  // ---- mass, centre of gravity, inertia (each part as a box)
+  // ---- mass, centre of gravity, inertia (each part as a box, each screw as a point)
+  const screws = screwWeights(asm).map((s) => ({ m: s.g / 1000, at: s.at }));
   let mass = 0;
   const cg: V3 = [0, 0, 0];
-  for (const q of items) {
+  for (const q of [...items, ...screws]) {
     mass += q.m;
     for (let i = 0; i < 3; i++) cg[i] += q.m * q.at[i];
   }
   mass = Math.max(mass, 0.02);
   for (let i = 0; i < 3; i++) cg[i] /= mass;
   const I = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const inertia = (m: number, at: V3, e: number[]) => {
+    const d = [at[0] - cg[0], at[1] - cg[1], at[2] - cg[2]];
+    const v = [e[0] + d[0] ** 2, e[1] + d[1] ** 2, e[2] + d[2] ** 2];
+    I[0] += m * (v[1] + v[2]);
+    I[4] += m * (v[0] + v[2]);
+    I[8] += m * (v[0] + v[1]);
+    I[1] -= m * d[0] * d[1];
+    I[2] -= m * d[0] * d[2];
+    I[5] -= m * d[1] * d[2];
+  };
   for (const q of items) {
     if (!q.p) continue;
     const s = q.p.max.map((v, i) => (v - q.p.min[i]) ** 2 / 12);
-    const e = [0, 1, 2].map((i) => q.tf[i] ** 2 * s[0] + q.tf[4 + i] ** 2 * s[1] + q.tf[8 + i] ** 2 * s[2]); // variance along the vehicle's axes
-    const d = [q.at[0] - cg[0], q.at[1] - cg[1], q.at[2] - cg[2]];
-    const v = [e[0] + d[0] ** 2, e[1] + d[1] ** 2, e[2] + d[2] ** 2];
-    I[0] += q.m * (v[1] + v[2]);
-    I[4] += q.m * (v[0] + v[2]);
-    I[8] += q.m * (v[0] + v[1]);
-    I[1] -= q.m * d[0] * d[1];
-    I[2] -= q.m * d[0] * d[2];
-    I[5] -= q.m * d[1] * d[2];
+    inertia(q.m, q.at, [0, 1, 2].map((i) => q.tf[i] ** 2 * s[0] + q.tf[4 + i] ** 2 * s[1] + q.tf[8 + i] ** 2 * s[2])); // variance along the vehicle's axes
   }
+  for (const q of screws) inertia(q.m, q.at, [0, 0, 0]);
+  // the bearings are not drawn: they sit all over the vehicle, so they only make it heavier
+  const more = 1 + (asm.loose ?? 0) / 1000 / mass;
+  mass *= more;
+  for (const i of [0, 1, 2, 4, 5, 8]) I[i] *= more;
   I[3] = I[1];
   I[6] = I[2];
   I[7] = I[5];

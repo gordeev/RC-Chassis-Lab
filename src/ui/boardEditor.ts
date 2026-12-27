@@ -1,3 +1,4 @@
+import { boardGrams } from '../assembly/weight';
 import type { BoardRole, BoardSpec } from '../model/catalog/types';
 import { cornerHoles, normalizeBoard } from '../model/boardSpec';
 import { h, svgEl } from './dom';
@@ -40,6 +41,7 @@ export class BoardEditor {
   private readonly W = num('Ширина', 5, 300);
   private readonly H = num('Высота с деталями', 1, 100);
   private readonly under = num('Высота ножек снизу', 0, 30);
+  private readonly mass = num('Вес платы', 0, 2000);
   private readonly holeD = h('select', { 'aria-label': 'Диаметр отверстий' }, ...HOLE_D.map((o) => h('option', { value: o.d }, o.label)));
   private readonly inset = num('Отступ от края', 1, 30);
   private readonly draw = document.createElementNS(SVG, 'svg');
@@ -70,6 +72,10 @@ export class BoardEditor {
     this.under.addEventListener('change', () => {
       this.b = { ...this.b, under: +this.under.value };
     });
+    this.mass.addEventListener('change', () => {
+      this.b = { ...this.b, mass: +this.mass.value || undefined };
+      this.render();
+    });
     this.holeD.addEventListener('change', () => {
       this.b.holeD = +this.holeD.value;
       if (!this.b.holeD) this.b.holes = [];
@@ -89,6 +95,7 @@ export class BoardEditor {
       h('div', { class: 'be-line' }, this.name, this.role),
       h('div', { class: 'be-line' }, h('span', { class: 'be-k' }, 'Размер'), this.L, h('span', {}, '×'), this.W, h('span', {}, '×'), this.H, h('span', { class: 'unit' }, 'мм')),
       h('div', { class: 'be-line', title: 'Сколько торчит под платой: припаянная вниз гребёнка около 9 мм, с надетыми проводами около 17. Площадка поднимет плату над ними' }, h('span', { class: 'be-k' }, 'Снизу'), this.under, h('span', { class: 'unit' }, 'мм (ножки, провода)')),
+      h('div', { class: 'be-line', title: 'Пусто — вес прикинут по размеру платы' }, h('span', { class: 'be-k' }, 'Вес'), this.mass, h('span', { class: 'unit' }, 'г')),
       h('div', { class: 'be-line' }, h('span', { class: 'be-k' }, 'Отверстия'), this.holeD),
       h('div', { class: 'be-line' }, corners, h('span', { class: 'be-k' }, 'отступ'), this.inset, h('span', { class: 'unit' }, 'мм'), clear),
       this.draw,
@@ -138,6 +145,8 @@ export class BoardEditor {
     this.W.value = String(b.w);
     this.H.value = String(b.h);
     this.under.value = String(b.under ?? 0);
+    this.mass.value = b.mass ? String(b.mass) : '';
+    this.mass.placeholder = `≈ ${Math.round(boardGrams({ ...b, mass: undefined }))}`;
     this.holeD.value = String(HOLE_D.some((o) => o.d === b.holeD) ? b.holeD : HOLE_D.reduce((a, o) => (Math.abs(o.d - b.holeD) < Math.abs(a.d - b.holeD) ? o : a)).d);
     // the drawing: board coordinates (x along l, y along w, from the lower-left corner), y flipped for SVG
     const pad = Math.max(b.l, b.w) * 0.06;
