@@ -323,6 +323,9 @@ export const SECTIONS: Section[] = [
       { kind: 'number', path: 'motor.holeSpacing', label: 'Шаг крепежа', unit: 'мм', min: 0, max: 50, step: 0.1 },
       { kind: 'number', path: 'motor.holeSpacing2', label: 'Шаг крепежа 2', unit: 'мм', min: 0, max: 50, step: 0.1 },
       { kind: 'select', path: 'motor.screw', label: 'Винты', options: [1.6, 2, 2.5, 3].map((m) => ({ value: m, label: `M${m}` })) },
+      { kind: 'number', path: 'motor.thread', label: 'Глубина резьбы', unit: 'мм', min: 1, max: 10, step: 0.1, hint: 'На сколько винт может войти в торец мотора: глубже обмотка или шестерни. Длина винтов считается по ней', show: (c) => c.motor.kind !== 'tt' },
+      { kind: 'number', path: 'motor.gearbox.mount.back', label: 'Отверстия от вала', unit: 'мм', min: 12, max: 30, step: 0.1, hint: 'От оси вала до двух сквозных отверстий редуктора TT. У разных продавцов 20,0–20,6: промерьте свой', show: (c) => c.motor.kind === 'tt' },
+      { kind: 'number', path: 'motor.gearbox.mount.apart', label: 'Между отверстиями', unit: 'мм', min: 10, max: 22, step: 0.1, hint: 'Между осями двух сквозных отверстий редуктора TT, обычно 17,5', show: (c) => c.motor.kind === 'tt' },
     ],
   },
   {

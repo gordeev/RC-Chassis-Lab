@@ -15,8 +15,8 @@ import {
 
 const MOTOR_IDS = ['130', '180', '280', '370', '380', '390', '540', '550', 'bl2845', 'bl3650', 'n20', 'n20-3v-171', 'tt'];
 const SERVO_IDS = ['sg90', 'mg90s', 'mini17', 'mg996r', 'ds3218'];
-const BATTERY_IDS = ['18650', '21700', '14500', '18350', 'aa', 'lipo-1s-600', 'lipo-2s-1000', 'lipo-2s-2200', 'lipo-3s-2200', 'lipo-2s-5000'];
-const BOARD_IDS = ['esc-brushed-30a', 'esc-brushed-micro', 'esc-bl-60a', 'rx-4ch', 'rx-micro', 'fc5tpro', 'fc5tpro-plus', 'nano', 'uno', 'esp32-devkit', 'l298n', 'tb6612', 'buck-lm2596', 'esp32-devkitc', 'esp32-devkit-v1', 'esp32-c3-supermini', 'xiao', 'pico', 'pi-zero', 'pi-4', 'pi-5'];
+const BATTERY_IDS = ['18650', '18650-p', '21700', '21700-p', '14500', '14500-p', '18350', '18350-p', 'aa', 'lipo-1s-600', 'lipo-2s-1000', 'lipo-2s-2200', 'lipo-3s-2200', 'lipo-2s-5000'];
+const BOARD_IDS = ['esc-brushed-30a', 'esc-brushed-micro', 'esc-bl-60a', 'rx-4ch', 'rx-micro', 'fc5tpro', 'fc5tpro-plus', 'nano', 'uno', 'esp32-devkit', 'l298n', 'tb6612', 'buck-lm2596', 'buck-lm2596-m', 'esp32-devkitc', 'esp32-devkit-v1', 'esp32-c3-supermini', 'xiao', 'pico', 'pi-zero', 'pi-4', 'pi-5'];
 const SPRING_IDS = ['mini-24', 'buggy-16', 'crawler-45', 'std-35-soft', 'std-35-med', 'long-50'];
 
 /** All numbers of a record with their field path. */
@@ -29,11 +29,11 @@ function numbers(value: unknown, path: string, out: { path: string; v: number }[
   return out;
 }
 
-/** Finite everywhere; non-negative except centre-relative gearbox mount coordinates. */
+/** Finite and non-negative everywhere. */
 function checkNumbers(label: string, spec: object) {
   for (const { path, v } of numbers(spec, '')) {
     expect(Number.isFinite(v), `${label}.${path}`).toBe(true);
-    if (!path.includes('mountHoles')) expect(v >= 0, `${label}.${path} = ${v}`).toBe(true);
+    expect(v >= 0, `${label}.${path} = ${v}`).toBe(true);
   }
 }
 
@@ -126,7 +126,7 @@ describe('component catalogs', () => {
   });
 
   it('getters find by id and return undefined for unknown ids', () => {
-    expect(getMotor('370')?.d).toBe(24.2);
+    expect(getMotor('370')?.d).toBe(24.4);
     expect(getMotor('nope')).toBeUndefined();
     expect(getServo('nope')).toBeUndefined();
     expect(getServo('mg996r')?.mass).toBe(55);
@@ -136,19 +136,19 @@ describe('component catalogs', () => {
     expect(getBoard('nope')).toBeUndefined();
     expect(getSpring('long-50')?.freeLen).toBe(50);
     expect(getSpring('nope')).toBeUndefined();
-    expect(getMotor('tt')?.gearbox?.mountHoles?.length).toBe(2);
+    expect(getMotor('tt')?.gearbox?.mount).toEqual({ back: 20.3, apart: 17.5, d: 3 });
   });
 
   it('cloneSpec returns a deep copy', () => {
     const motor = cloneSpec(getMotor('tt')!);
     motor.d = 1;
     motor.gearbox!.len = 1;
-    motor.gearbox!.mountHoles![0].z = 99;
+    motor.gearbox!.mount!.back = 99;
     const battery = cloneSpec(getBattery('18650')!);
     battery.capacity = 1;
     expect(getMotor('tt')!.d).toBe(20.4);
     expect(getMotor('tt')!.gearbox!.len).toBe(37);
-    expect(getMotor('tt')!.gearbox!.mountHoles![0].z).toBeCloseTo(5.5);
+    expect(getMotor('tt')!.gearbox!.mount!.back).toBeCloseTo(20.3);
     expect(getBattery('18650')!.capacity).toBe(3000);
   });
 });

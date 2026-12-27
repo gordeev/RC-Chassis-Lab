@@ -1,19 +1,13 @@
 import type { S3, V3 } from '../cad/csg';
 import { Tf } from '../cad/transform';
 import type { Config } from '../model/config';
-import { screwHead, screwSpec } from '../model/catalog/hardware';
+import { CSK_STOCK, SCREW_STOCK as STOCK, lockNutExtra, screwHead, screwSpec } from '../model/catalog/hardware';
 import type { MountHole } from '../parts/chassis';
 import type { SteerKin } from './linkage';
 import type { Assembly, Block, BomItem, Dimension, Explain, Fixing, Instance, PartDef, SteerGroup, Warning } from './types';
 
-/** A DIN 985 lock nut is this much taller than a plain one (DIN 934). */
-export const LOCK_NUT_EXTRA = 1.6;
-
 /** Key of the warning that a tank's hull stands out of its tracks: the checks do not say it again. */
 export const HULL_PROUD = 'proud:hull';
-
-const STOCK = [4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 25, 30, 35, 40, 45, 50, 60];
-const CSK_STOCK = [4, 5, 6, 8, 10, 12, 14, 16, 20, 25, 30, 35, 40, 45, 50];
 
 /** The stock length of a screw at least `len` long. */
 export function stockScrew(len: number): number {
@@ -115,7 +109,7 @@ export class Ctx {
     const stock = o.csk ? CSK_STOCK : STOCK;
     const up = (need: number) => stock.find((l) => l >= need - 0.5) ?? Math.ceil(need / 5) * 5;
     const len = o.len
-      ?? (o.nut ? up(grip + (o.trap ? 0 : sp.nutH + (o.nut === 'lock' ? LOCK_NUT_EXTRA : 0) + 0.5))
+      ?? (o.nut ? up(grip + (o.trap ? 0 : sp.nutH + (o.nut === 'lock' ? lockNutExtra(m) : 0) + 0.5))
         : [...stock].reverse().find((l) => l <= grip + 0.2) ?? stock[0]);
     const tip = o.nut ? a : ([0, 1, 2].map((i) => b[i] + ((a[i] - b[i]) * len) / grip) as unknown as V3);
     this.fixings.push({

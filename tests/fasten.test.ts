@@ -70,14 +70,14 @@ describe('checkFixings', () => {
   });
 
   it('a lid screwed on over the head comes off first', async () => {
-    const lid = move(diff(slab(40, 40, 3), move(hole(), 15, 15, 0)), 0, 0, 30);
-    const post = move(diff(cyl(4, 22), hole(1.3)), 15, 15, 8);
-    const lidScrew: Fixing = { a: [15, 15, 23], b: [15, 15, 33], m: 3, what: 'крышка', len: 10 };
+    const lid = move(diff(slab(40, 40, 3), move(hole(), 15, 15, 0)), 0, 0, 33);
+    const post = move(diff(cyl(4, 25), hole(1.3)), 15, 15, 8);
+    const lidScrew: Fixing = { a: [15, 15, 26], b: [15, 15, 36], m: 3, what: 'крышка', len: 10 };
     const r = await check({ ...plates(), post, lid }, [through, lidScrew]);
     expect(r.msgs).toEqual([]);
     // under the lid a key's short end still gets in from the side
     expect(r.screws[0].way).toBe('side');
-    const tight = await check({ ...plates(), post: move(diff(cyl(4, 6), hole(1.3)), 15, 15, 8), lid: move(lid, 0, 0, -16) }, [through, { ...lidScrew, a: [15, 15, 8], b: [15, 15, 17], len: 8 }]);
+    const tight = await check({ ...plates(), post: move(diff(cyl(4, 6), hole(1.3)), 15, 15, 8), lid: move(lid, 0, 0, -19) }, [through, { ...lidScrew, a: [15, 15, 8], b: [15, 15, 17], len: 8 }]);
     expect(tight.msgs).toEqual([]);
     expect(tight.screws[0].parts).toEqual(['lid']);
     expect(tight.screws[1].parts).toEqual([]);

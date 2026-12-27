@@ -1,5 +1,6 @@
 import { BEARING_KITS, SCREW_HEADS, bearing, bearingBore, wheelBearingFor, type ScrewHead } from './catalog/hardware';
 import type { BatterySpec, BearingSpec, BoardSpec, CustomBearingSize, LinearSpec, MotorSpec, ServoSpec, SpringSpec } from './catalog/types';
+import { cloneSpec, getBattery, getBoard, getLinear, getMotor, getServo } from './catalog';
 import { normalizeBoard } from './boardSpec';
 
 /**
@@ -302,6 +303,26 @@ function normalizeBearingCustom(v: unknown): CustomBearingSize {
 }
 
 /**
+ * A project keeps its components by value: one saved before a catalogue size was corrected would still print the
+ * wrong holes. Those picked from the catalogue and not edited since (they keep its id) take its sizes of today.
+ */
+function refreshSpecs(c: Config): void {
+  c.motor = cloneSpec(getMotor(c.motor.id)) ?? c.motor;
+  c.servo = cloneSpec(getServo(c.servo.id)) ?? c.servo;
+  c.linear = cloneSpec(getLinear(c.linear.id)) ?? c.linear;
+  // (an edited motor saved before these were known)
+  if (c.motor.kind === 'tt') { if (c.motor.gearbox && !c.motor.gearbox.mount) c.motor.gearbox.mount = cloneSpec(getMotor('tt')!.gearbox!.mount); }
+  else if (!(c.motor.thread! > 0)) c.motor.thread = 2;
+  const { series, parallel, up, rot } = c.battery;
+  const cell = getBattery(c.battery.id);
+  if (cell) c.battery = { ...cloneSpec(cell), series, parallel, ...(up ? { up } : {}), ...(rot ? { rot } : {}) };
+  if (Array.isArray(c.boards)) c.boards = c.boards.map((b) => {
+    const known = getBoard(b?.id);
+    return known ? { ...cloneSpec(known), ...(b.up ? { up: b.up } : {}), ...(b.rot ? { rot: b.rot } : {}) } : b;
+  });
+}
+
+/**
  * Merges `raw` over `base`, clamps ranges and enforces the cross-field rules
  * (tank => dual + skid, awd => shafts, ...). Always returns a valid Config.
  */
@@ -309,6 +330,7 @@ export function normalizeConfig(raw: unknown, base: Config): Config {
   const c = mergeDeep(structuredClone(base), raw);
   c.v = 1;
   if (typeof c.variant !== 'string') c.variant = '';
+  refreshSpecs(c);
 
   const b = c.body;
   b.wheelbase = clamp(b.wheelbase, 60, 600);

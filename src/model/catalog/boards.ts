@@ -3,11 +3,12 @@ import type { BoardSpec } from './types';
 /**
  * Bought electronic boards. Body l x w x h in mm, holes are mounting hole centres
  * from the board's lower-left corner (x along l, y along w); holeD 0 = no mounting holes.
+ * From the makers' drawings (Arduino, Raspberry Pi, Espressif, Seeed) and measured boards; `approx` = none was found.
  */
 export const BOARDS: BoardSpec[] = [
   { id: 'esc-brushed-30a', name: 'Коллекторный регулятор 30 А', role: 'esc', l: 46, w: 35, h: 16, holes: [], holeD: 0 },
   { id: 'esc-brushed-micro', name: 'Микро-регулятор 10 А', role: 'esc', l: 26, w: 16, h: 6, holes: [], holeD: 0 },
-  { id: 'esc-bl-60a', name: 'Бесколлекторный регулятор 60 А', role: 'esc', l: 48, w: 37, h: 30, holes: [], holeD: 0 },
+  { id: 'esc-bl-60a', name: 'Бесколлекторный регулятор 60 А', role: 'esc', l: 48.5, w: 38, h: 32, holes: [], holeD: 0 },
   { id: 'rx-4ch', name: 'Приёмник 4 канала', role: 'rx', l: 35, w: 22, h: 12, holes: [], holeD: 0 },
   { id: 'rx-micro', name: 'Приёмник микро', role: 'rx', l: 22, w: 12, h: 5, holes: [], holeD: 0 },
   // toy-car 2.4 GHz receivers with dual motor drivers on board: they replace ESC + controller
@@ -55,14 +56,15 @@ export const BOARDS: BoardSpec[] = [
     role: 'mcu',
     l: 43.2,
     w: 18,
-    h: 8,
+    h: 10.2,
     holes: [
-      { x: 1.27, y: 1.27 },
-      { x: 41.9, y: 1.27 },
-      { x: 1.27, y: 16.73 },
-      { x: 41.9, y: 16.73 },
+      { x: 1.28, y: 1.38 },
+      { x: 41.92, y: 1.38 },
+      { x: 1.28, y: 16.62 },
+      { x: 41.92, y: 16.62 },
     ],
     holeD: 1.8,
+    pins: true,
   },
   {
     id: 'uno',
@@ -79,7 +81,7 @@ export const BOARDS: BoardSpec[] = [
     ],
     holeD: 3.2,
   },
-  { id: 'esp32-devkit', name: 'ESP32 DevKit', role: 'mcu', l: 54.4, w: 27.9, h: 10, holes: [], holeD: 0 },
+  { id: 'esp32-devkit', name: 'ESP32 DevKit', role: 'mcu', l: 54.4, w: 27.9, h: 10, holes: [], holeD: 0, pins: true, over: 6.1 },
   {
     id: 'l298n',
     name: 'Драйвер L298N',
@@ -95,7 +97,7 @@ export const BOARDS: BoardSpec[] = [
     ],
     holeD: 3.0,
   },
-  { id: 'tb6612', name: 'Драйвер TB6612', role: 'driver', l: 20.3, w: 20.3, h: 4, holes: [], holeD: 0 },
+  { id: 'tb6612', name: 'Драйвер TB6612', role: 'driver', l: 20.3, w: 20.3, h: 4, holes: [], holeD: 0, pins: true },
   {
     id: 'buck-lm2596',
     name: 'Понижающий DC-DC',
@@ -104,15 +106,43 @@ export const BOARDS: BoardSpec[] = [
     w: 21,
     h: 14,
     holes: [
-      { x: 6.5, y: 15.5 },
-      { x: 36.5, y: 5.5 },
+      { x: 6.5, y: 18.4 },
+      { x: 36.5, y: 2.6 },
     ],
     holeD: 3.0,
   },
-  { id: 'esp32-devkitc', name: 'ESP32 DevKitC (38 pin)', role: 'mcu', l: 54.4, w: 27.9, h: 10, holes: [], holeD: 0 },
-  { id: 'esp32-devkit-v1', name: 'ESP32 DevKit V1 (30 pin)', role: 'mcu', l: 51, w: 28, h: 10, holes: [], holeD: 0 },
-  { id: 'esp32-c3-supermini', name: 'ESP32-C3 SuperMini', role: 'mcu', l: 22.5, w: 18, h: 4, holes: [], holeD: 0 },
-  { id: 'xiao', name: 'Seeed XIAO (ESP32-C3/S3, RP2040, nRF52840)', role: 'mcu', l: 21, w: 17.8, h: 5, holes: [], holeD: 0 },
+  {
+    id: 'buck-lm2596-m',
+    name: 'Понижающий DC-DC (отверстия зеркально)',
+    role: 'bec',
+    l: 43,
+    w: 21,
+    h: 14,
+    holes: [
+      { x: 6.5, y: 2.6 },
+      { x: 36.5, y: 18.4 },
+    ],
+    holeD: 3.0,
+  },
+  { id: 'esp32-devkitc', name: 'ESP32 DevKitC (38 pin)', role: 'mcu', l: 54.4, w: 27.9, h: 10, holes: [], holeD: 0, pins: true, over: 6.1 },
+  {
+    id: 'esp32-devkit-v1',
+    name: 'ESP32 DevKit V1 (30 pin)',
+    role: 'mcu',
+    l: 51.5,
+    w: 28.3,
+    h: 10,
+    holes: [
+      { x: 2.4, y: 2.45 },
+      { x: 49.1, y: 2.45 },
+      { x: 2.4, y: 25.85 },
+      { x: 49.1, y: 25.85 },
+    ],
+    holeD: 3.0,
+    pins: true,
+  },
+  { id: 'esp32-c3-supermini', name: 'ESP32-C3 SuperMini', role: 'mcu', l: 22.5, w: 18, h: 4, holes: [], holeD: 0, pins: true },
+  { id: 'xiao', name: 'Seeed XIAO (ESP32-C3/S3, RP2040, nRF52840)', role: 'mcu', l: 21, w: 17.8, h: 5, holes: [], holeD: 0, pins: true },
   {
     id: 'pico',
     name: 'Raspberry Pi Pico / Pico W / Pico 2',
@@ -127,6 +157,7 @@ export const BOARDS: BoardSpec[] = [
       { x: 49, y: 16.2 },
     ],
     holeD: 2.1,
+    pins: true,
   },
   {
     id: 'pi-zero',
@@ -149,7 +180,7 @@ export const BOARDS: BoardSpec[] = [
     role: 'mcu',
     l: 85,
     w: 56,
-    h: 17,
+    h: 17.6,
     holes: [
       { x: 3.5, y: 3.5 },
       { x: 61.5, y: 3.5 },

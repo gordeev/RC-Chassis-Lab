@@ -6,10 +6,9 @@
 import { buildBvh, segments2, touches, type Bvh } from '../cad/bvh';
 import { cyl, type S3 } from '../cad/csg';
 import { apply, type Mat4 } from '../cad/transform';
-import { screwHead, screwSpec, spannerR, type HeadSpec, type ScrewHead } from '../model/catalog/hardware';
+import { lockNutExtra, screwHead, screwSpec, spannerR, type HeadSpec, type ScrewHead } from '../model/catalog/hardware';
 import { alignZ } from '../parts/steering';
 import { problemId, type CheckOps, type ShapeInfo } from './check';
-import { LOCK_NUT_EXTRA } from './ctx';
 import { partParams } from './params';
 import type { Assembly, Fixing, Warning } from './types';
 
@@ -76,7 +75,7 @@ export function screwShape(f: Fixing, kind: ScrewHead): ScrewShape {
     dir,
     tip: add(f.b, dir, -f.len),
     head: screwHead(f.m, kind, f.grub ? 'grub' : f.csk ? 'csk' : 'head'),
-    nutH: f.nut ? sp.nutH + (f.nut === 'lock' ? LOCK_NUT_EXTRA : 0) : 0,
+    nutH: f.nut ? sp.nutH + (f.nut === 'lock' ? lockNutExtra(f.m) : 0) : 0,
   };
 }
 
@@ -119,7 +118,7 @@ export function checkFixings(
     const { dir: u, head, nutH, tip } = shapes[n];
     const own = f.drawn ?? [];
     const sp = screwSpec(f.m);
-    for (const [k, v] of volumes(add(f.a, u, 0.05), add(f.b, u, -0.05), 0.4, [...own, ...(f.into ?? [])])) if (v > 0.05) report(f, 'hole', `${NAMES.hole} «${names.get(asm.instances[k].part)}»`, asm.instances[k].part);
+    for (const [k, v] of volumes(add(f.a, u, 0.05), add(f.b, u, -0.05), 0.4, own)) if (v > 0.05) report(f, 'hole', `${NAMES.hole} «${names.get(asm.instances[k].part)}»`, asm.instances[k].part);
     if (head.h) for (const [k, v] of volumes(add(f.b, u, 0.05), add(f.b, u, head.h), head.d / 2 + 0.1, own)) if (v > 0.3) report(f, 'head', `${NAMES.head} «${names.get(asm.instances[k].part)}»`, asm.instances[k].part);
     if (f.nut && !f.trap) for (const [k, v] of volumes(add(f.a, u, -nutH), add(f.a, u, -0.05), f.rest ? sp.nutAF / 2 : sp.nutAF / Math.sqrt(3) + 0.1, own)) if (v > 0.3) report(f, 'nut', `${NAMES.nut} «${names.get(asm.instances[k].part)}»`, asm.instances[k].part);
     // a trapped nut lies in its pocket

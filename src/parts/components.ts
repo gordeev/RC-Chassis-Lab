@@ -10,7 +10,7 @@ import { box, cyl, diff, extrude, inter, move, poly, rect, rotate, union, cylX, 
 import { circleHull, flattedCircle } from '../cad/profiles';
 import { Tf, apply, identity, mul, rotZ, translation, type Mat4 } from '../cad/transform';
 import type { BatterySpec, BoardSpec, LinearSpec, MotorSpec, ServoSpec } from '../model/catalog/types';
-import { screwSpec } from '../model/catalog/hardware';
+import { CSK_STOCK, screwSpec } from '../model/catalog/hardware';
 import { boardAxes, dimOf, type Axes, type Dim } from '../model/orient';
 import { countersink, holeZ, screwClear, screwTap, slotZ, zipTieSlots } from './common';
 
@@ -24,17 +24,45 @@ function canBody(d: number, flat: number, len: number): S3 {
 /** A TT gearmotor's double-D output shaft, across the flats. */
 export const TT_FLATS = 3.7;
 
-export function motorMock(m: MotorSpec): S3 {
+/**
+ * What a TT gearmotor has besides its box, mm, the same within half a millimetre at DAGU, SunFounder, Yahboom, Adafruit
+ * and DFRobot: a tab in front of the box (its size and hole Ø), a locating pin on one face, the collar round the shaft,
+ * the hooks of the strap that holds the can (they stand out of both faces), the sleeve the can sits in. `*Back`: behind the shaft.
+ */
+export const TT = {
+  tab: { l: 5, w: 5, t: 3, d: 2.8 },
+  pin: { d: 4, h: 2, back: 11.1 },
+  collarD: 7.5,
+  hook: { out: 1.9, back: 26, l: 3 },
+  sleeve: { l: 11, thin: 2.2 },
+  /** the hole in the end of its shaft, for the wheel's screw */
+  bore: { d: 1.8, l: 9 },
+};
+
+/** The screws through them. */
+export const TT_SCREW = 3;
+
+/** The two through holes of a TT's gearbox (a hand-made spec without them: the usual ones). */
+export const ttHoles = (m: MotorSpec): { back: number; apart: number; d: number } => m.gearbox?.mount ?? { back: 20.3, apart: 17.5, d: 3 };
+
+/** `tab: false`: the TT's front tab cut off. `shaft: false`: the body alone. */
+export function motorMock(m: MotorSpec, o: { tab?: boolean; shaft?: boolean } = {}): S3 {
   const parts: S3[] = [];
   if (m.kind === 'tt' && m.gearbox) {
     const g = m.gearbox;
-    parts.push(canBody(m.d, m.flat, m.len));
-    parts.push(move(box(g.h, g.w, g.len, 'xy'), 0, 0, m.len));
     const zo = m.len + g.len - g.outX;
-    // double-D output shaft, flats facing local ±Z, through both gearbox faces
+    const { back, apart, d } = ttHoles(m);
+    parts.push(canBody(m.d, m.flat, m.len), move(box(g.h - TT.sleeve.thin, g.w, TT.sleeve.l, 'xy'), 0, 0, m.len - TT.sleeve.l));
+    parts.push(move(box(g.h + 2 * TT.hook.out, g.w, TT.hook.l, 'xy'), 0, 0, zo - TT.hook.back - TT.hook.l));
+    parts.push(diff(move(box(g.h, g.w, g.len, 'xy'), 0, 0, m.len), ...[-1, 1].map((s) => move(cylX(d / 2, g.h + 2, { center: true }), 0, (s * apart) / 2, zo - back))));
+    if (o.tab !== false) parts.push(diff(move(box(TT.tab.t, TT.tab.w, TT.tab.l + 0.1, 'xy'), 0, 0, m.len + g.len - 0.1), move(cylX(TT.tab.d / 2, 10, { center: true }), 0, 0, m.len + g.len + TT.tab.l / 2)));
+    parts.push(move(cylX(TT.pin.d / 2, TT.pin.h + 0.1), g.h / 2 - 0.1, 0, zo - TT.pin.back));
+    if (o.shaft === false) return union(...parts);
+    // double-D output shaft, flats facing local ±Z, through both gearbox faces, a hole in either end
     const shaft = inter(cylX(m.shaftD / 2, g.h + 2 * m.shaftLen + 0.01, { center: true }), box(g.h + 2 * m.shaftLen + 2, m.shaftD + 1, TT_FLATS, true));
-    parts.push(move(shaft, 0, 0, zo));
-    parts.push(move(cylX(3.2, g.h + 1, { center: true }), 0, 0, zo));
+    const end = g.h / 2 + m.shaftLen;
+    parts.push(move(diff(shaft, ...[-1, 1].map((s) => move(cylX(TT.bore.d / 2, TT.bore.l + 1), s > 0 ? end - TT.bore.l : -end - 1, 0, 0))), 0, 0, zo));
+    parts.push(move(cylX(TT.collarD / 2, g.h + 1, { center: true }), 0, 0, zo));
     return union(...parts);
   }
   const body = canBody(m.d, m.flat, m.len);
@@ -48,22 +76,58 @@ export function motorMock(m: MotorSpec): S3 {
     parts.push(move(box(m.flat || m.d, m.d, m.gearbox.len, 'xy'), 0, 0, z));
     z += m.gearbox.len;
   }
-  parts.push(move(cyl(m.bossD / 2, m.bossH), 0, 0, z));
-  z += m.bossH;
-  parts.push(move(cyl(m.shaftD / 2, m.shaftLen), 0, 0, z));
-  return union(...parts);
+  // the threads in its face, as deep as a screw may go
+  const depth = motorThread(m) + 0.2;
+  const bores = [...motorFaceHoles(m), ...motorFaceHoles({ ...m, holeSpacing: m.holeSpacing2 }).map(([x, y]): [number, number] => [-y, x])]
+    .map(([x, y]) => move(cyl(0.42 * m.screw, depth + 1), x, y, z - depth));
+  const solid = bores.length ? [diff(union(...parts), ...bores)] : parts;
+  if (m.bossH > 0) solid.push(move(cyl(m.bossD / 2, m.bossH), 0, 0, z));
+  if (o.shaft !== false) solid.push(move(cyl(m.shaftD / 2, m.bossH + m.shaftLen), 0, 0, z));
+  return union(...solid);
 }
 
-/** The threaded holes in a motor's face, from its axis in motor-local X, Y (a gearmotor's: along its wide side). */
+/** How far a screw may go into a motor's face: farther in are its windings or gears. */
+export const motorThread = (m: Pick<MotorSpec, 'thread'>): number => m.thread ?? 2;
+
+/**
+ * The threaded holes in a motor's face (the pair `holeSpacing` apart), from its axis in motor-local X, Y: across the wide
+ * side of a can with flats and of a gearmotor, along X of a round one.
+ */
 export function motorFaceHoles(m: MotorSpec): [number, number][] {
   if (!(m.holeSpacing > 0)) return [];
   const h = m.holeSpacing / 2;
-  return m.kind === 'n20' ? [[0, -h], [0, h]] : [[-h, 0], [h, 0]];
+  return motorHolesAcross(m) ? [[0, -h], [0, h]] : [[-h, 0], [h, 0]];
 }
+
+/** Whether a motor's face holes lie along its local Y (else X). */
+export const motorHolesAcross = (m: MotorSpec): boolean => m.flat > 0 && m.flat < m.d;
+
+/**
+ * The countersunk screws that hold a motor's face to a wall `w` thick: the longest stock one that stays within the
+ * thread, and how deep its head is sunk below the wall's face so that it still holds (`sink`, mostly 0).
+ */
+export function faceScrew(m: Pick<MotorSpec, 'thread' | 'screw'>, w: number): { len: number; sink: number } {
+  const thread = motorThread(m);
+  const len = [...CSK_STOCK].reverse().find((l) => l <= w + thread + 0.05) ?? CSK_STOCK[0];
+  return { len, sink: Math.max(0, Math.round(10 * (Math.min(thread, 0.8 * m.screw) - (len - w))) / 10) };
+}
+
+/** Radius a screwdriver needs along a motor screw: a small screw's driver is thicker than its head. */
+export const motorScrewAccessR = (screw: number): number => Math.max(screwSpec(screw).cskD + 0.8, 4.6) / 2;
+
+/** The hole for one of a motor's face screws through a wall from z = 0 (the motor's face) to z = `w` (the head's side). */
+export function faceScrewHole(m: Pick<MotorSpec, 'thread' | 'screw'>, w: number, tol: number): S3 {
+  const { sink } = faceScrew(m, w);
+  const hole = countersink(m.screw, tol, w - sink);
+  return sink > 0 ? union(hole, move(cyl(motorScrewAccessR(m.screw), sink + 0.01), 0, 0, w - sink)) : hole;
+}
+
+/** What a motor's face pokes through the wall it is screwed to: its boss, or the bare shaft of one without. */
+export const motorNoseD = (m: Pick<MotorSpec, 'bossD' | 'shaftD'>): number => Math.max(m.bossD, m.shaftD);
 
 /** Output shaft point in motor-local coordinates. */
 export function motorOutput(m: MotorSpec): { p: V3; axis: 'z' | 'x'; tip: number } {
-  if (m.kind === 'tt' && m.gearbox) return { p: [0, 0, m.len + m.gearbox.len - m.gearbox.outX], axis: 'x', tip: m.gearbox.w / 2 + m.shaftLen };
+  if (m.kind === 'tt' && m.gearbox) return { p: [0, 0, m.len + m.gearbox.len - m.gearbox.outX], axis: 'x', tip: m.gearbox.h / 2 + m.shaftLen };
   const gb = m.kind === 'n20' && m.gearbox ? m.gearbox.len : 0;
   return { p: [0, 0, m.len + gb + m.bossH], axis: 'z', tip: m.shaftLen };
 }
@@ -111,10 +175,9 @@ export function motorMount(m: MotorSpec, o: { axisZ: number; tol: number; wall: 
   face = move(face, 0, w, 0); // y ∈ [0, w]
   const cuts: S3[] = [];
   const axisHole = (d: number) => move(cylY(d / 2, 40, { center: true }), 0, 0, o.axisZ);
-  cuts.push(axisHole(m.bossD + 2 * o.tol + 0.6));
-  if (m.kind === 'tt' || m.kind === 'n20') cuts.push(axisHole(m.shaftD + 1 + o.tol));
+  cuts.push(axisHole(Math.max(m.bossD + 2 * o.tol + 0.6, m.shaftD + 1 + o.tol)));
   // countersunk on the gears' side: they (or the wheel) turn right over the heads
-  for (const [x, z] of motorFaceHoles(m)) cuts.push(move(rotate(countersink(m.screw, o.tol, 0), -90, 0, 0), x, w, o.axisZ + z));
+  for (const [x, z] of motorFaceHoles(m)) cuts.push(move(rotate(faceScrewHole(m, w, o.tol), -90, 0, 0), x, 0, o.axisZ + z));
   if (o.bearingAt && o.bearingD && o.bearingB) {
     const [bx, bz] = o.bearingAt;
     cuts.push(move(cylY((o.bearingD + o.tol) / 2, o.bearingB + 0.3), bx, w - o.bearingB - 0.29, bz));
@@ -184,18 +247,26 @@ export function sideShaftGears(m: MotorSpec, o: { turn: MotorTurn; tol: number; 
   return { C, teeth: Math.ceil((2 * C) / o.module - 0.01), dz };
 }
 
+/** Does the TT's front tab clear an axle `axleD` thick, `C` from the shaft and `dz` below it? It points at the axle unless the motor stands up. */
+export function ttTabClear(m: MotorSpec, turn: MotorTurn, C: number, dz: number, axleD: number): boolean {
+  if (turn === 'up') return true;
+  const x = Math.sqrt(Math.max(0, C * C - dz * dz)) - (m.gearbox!.outX + TT.tab.l);
+  return Math.hypot(Math.max(0, x), Math.max(0, dz - TT.tab.w / 2)) >= axleD / 2 + 0.5;
+}
+
 /**
  * Mount for a gearmotor whose shaft leaves the side of its gearbox (TT): a plate against that side, the shaft
- * through it, lips round the gearbox and two zip ties — no use of the holes in the gearbox, their places differ
- * between makers. The foot runs under the gearbox. Local frame as `motorMount`: plate at y ∈ [0, wall], gears
- * at +Y, the shaft at x = 0 and `axisZ` above the foot; the body points to +X, up or -X. Printed plate down.
+ * through it, lips round the gearbox; two countersunk screws through the plate and the gearbox's own holes
+ * (`motorHoles` in the plate's frame: x, height over the foot). The foot runs under the gearbox. Local frame as `motorMount`:
+ * plate at y ∈ [0, wall], gears at +Y, the shaft at x = 0 and `axisZ` above the foot; the body points to +X, up or -X.
+ * Printed plate down.
  */
-export function sideShaftMount(m: MotorSpec, o: { axisZ: number; turn: MotorTurn; tol: number; screw: number }): { node: S3; toMount: Tf; baseHoles: [number, number][]; baseT: number; foot: [number, number, number, number]; motorTf: Tf } {
+export function sideShaftMount(m: MotorSpec, o: { axisZ: number; turn: MotorTurn; tol: number; screw: number }): { node: S3; toMount: Tf; baseHoles: [number, number][]; baseT: number; foot: [number, number, number, number]; motorTf: Tf; motorHoles: [number, number][] } {
   const g = m.gearbox!;
   const { wall: w, lip, lipH, foot: ft } = SIDE_MOUNT;
   const half = g.w / 2 + o.tol;
   const u0 = -g.outX;
-  const u1 = g.len - g.outX;
+  const u1 = Math.min(g.len - g.outX, TT.hook.back - 0.4); // short of the strap's hooks
   // plate and lips are drawn in (u, v): u from the shaft along the body, v across it; then turned
   const deg = o.turn === 'front' ? 0 : o.turn === 'up' ? 90 : 180;
   const turned = (n: S3) => move(rotate(rotate(n, 0, 0, deg), 90, 0, 0), 0, 0, o.axisZ); // z -> -y (inboard)
@@ -212,22 +283,25 @@ export function sideShaftMount(m: MotorSpec, o: { axisZ: number; turn: MotorTurn
   const head = screwSpec(o.screw).headD;
   const hy = -Math.min(depth - head / 2 - 1.2, 3 + head / 2 + 3);
   const holes: [number, number][] = [[x0 + head / 2 + 2, hy], [x1 - head / 2 - 2, hy]];
-  // ties: through a slot on each side of the gearbox, sunk into the plate's gear side
-  const tieU = [u1 - 14.5, u1 - 5];
-  const ties = tieU.flatMap((u) => [
-    ...[-1, 1].map((s) => turned(uBox(u - 2.2, u + 2.2, s > 0 ? half - 0.2 : -half - 2, s > 0 ? half + 2 : -half + 0.2, -w - 1, lipH + 1))),
-    turned(uBox(u - 2.2, u + 2.2, -half - 2, half + 2, -w - 1, -w + 1.5)),
-  ]);
+  // the motor's screws, heads flush on the gear side (drawn frame: that side at z = -w)
+  const { back, apart } = ttHoles(m);
+  const uv = [-1, 1].map((s): [number, number] => [back, (s * apart) / 2]);
+  const at = (deg * Math.PI) / 180;
+  const motorHoles = uv.map(([u, v]): [number, number] => [u * Math.cos(at) - v * Math.sin(at), o.axisZ + u * Math.sin(at) + v * Math.cos(at)]);
+  const bores = uv.map(([u, v]) => turned(move(rotate(countersink(TT_SCREW, o.tol, 0), 180, 0, 0), u, v, -w)));
+  // a pocket for the pin (on this face or the other one, by the side the motor is on), a window for the tab that points into the foot
+  const pin = turned(move(cyl(TT.pin.d / 2 + 0.3, 10), TT.pin.back, 0, -TT.pin.h - 0.2));
+  const tab = o.turn === 'up' ? [move(box(TT.tab.w + 1, TT.tab.t + 1, 2 * ft + 2, true), 0, -g.h / 2, 0)] : [];
   const node = diff(
     union(plate, stem, foot, bead, ...lips),
-    move(cylY(m.shaftD / 2 + 1.4 + o.tol, 40, { center: true }), 0, 0, o.axisZ),
-    ...ties,
+    move(cylY(Math.max(TT.collarD, m.shaftD + 2) / 2 + 0.3 + o.tol, 40, { center: true }), 0, 0, o.axisZ),
+    ...bores, pin, ...tab,
     ...holes.map(([x, y]) => move(screwClear(o.screw, o.tol), x, y, 0)),
   );
   const out = motorOutput(m);
   const [rx, ry] = o.turn === 'up' ? [180, 0] : [0, o.turn === 'front' ? -90 : 90];
   const motorTf = Tf.of().move(0, 0, -out.p[2]).rot(0, 0, 90).rot(rx, ry, 0).move(0, -g.h / 2, o.axisZ);
-  return { node: move(rotate(node, -90, 0, 0), 0, 0, w), toMount: Tf.of().move(0, 0, -w).rot(90, 0, 0), baseHoles: holes, baseT: ft, foot: [x0, -depth, x1, w], motorTf };
+  return { node: move(rotate(node, -90, 0, 0), 0, 0, w), toMount: Tf.of().move(0, 0, -w).rot(90, 0, 0), baseHoles: holes, baseT: ft, foot: [x0, -depth, x1, w], motorTf, motorHoles };
 }
 
 // ------------------------------------------------------------------ servo
@@ -561,11 +635,17 @@ function batteryHolderInner(b: BatterySpec & { series: number; parallel: number 
 // ------------------------------------------------------------------ boards
 
 export function boardMock(b: BoardSpec): S3 {
-  const pcb = diff(box(b.l, b.w, 1.6, 'xy'), ...b.holes.map((h) => move(holeZ(b.holeD), h.x - b.l / 2, h.y - b.w / 2, 0)));
+  const over = b.over ?? 0;
+  const pcb = diff(move(box(b.l - over, b.w, 1.6, 'xy'), -over / 2, 0, 0), ...b.holes.map((h) => move(holeZ(b.holeD), h.x - b.l / 2, h.y - b.w / 2, 0)));
   const compH = Math.max(0.5, b.h - 1.6);
   const inset = b.holes.length ? Math.max(4, b.holeD + 2.5) : 1.5;
-  const comp = move(extrude(rect(Math.max(4, b.l - 2 * inset), Math.max(4, b.w - 2 * inset), 1), compH), 0, 0, 1.6);
-  return union(pcb, comp);
+  const right = over ? 0 : inset; // a module that reaches past the board's end
+  const comp = move(extrude(rect(Math.max(4, b.l - inset - right), Math.max(4, b.w - 2 * (over ? 5 : inset)), 1), compH), (inset - right) / 2, 0, 1.6);
+  const pins = b.under ? [-1, 1].map((s) => move(box(Math.max(4, b.l - over - 11), 0.7, b.under! + 0.1, 'xy'), -over / 2, s * (b.w / 2 - 1.4), -b.under!)) : [];
+  // nothing on the board round its holes: room for a screw's head above, a standoff below
+  const free = (r: number) => b.holes.map((h) => move(cyl(r, 200, { center: true }), h.x - b.l / 2, h.y - b.w / 2, 0));
+  const head = screwSpec(boardScrewM(b.holeD)).headD / 2 + 0.8;
+  return b.holes.length ? union(pcb, diff(comp, ...free(head)), ...pins.map((p) => diff(p, ...free(boardBossR(b) + 0.3)))) : union(pcb, comp, ...pins);
 }
 
 /** Screw size for a board's mounting holes (self-tapping into the printed standoffs). */
@@ -573,8 +653,17 @@ export function boardScrewM(holeD: number): number {
   return holeD >= 3.1 ? 3 : holeD >= 2.6 ? 2.5 : holeD >= 2.05 ? 2 : 1.6;
 }
 
-/** Standing-board bracket proportions (`boardStand`): upright, standoff, flange behind, gap under the board. */
-const STAND = { tU: 3, boss: 4, tF: 3, lift: 2, gT: 2.4, padH: 4 };
+/** The hole a board's screw taps in its standoff, and the standoff's radius: slim under small boards, whose pins begin right beside. */
+const boardTap = (b: BoardSpec): S3 => screwTap(boardScrewM(b.holeD), 60);
+const boardBossR = (b: BoardSpec): number => ({ 1.6: 1.65, 2: 2.25 } as Record<number, number>)[boardScrewM(b.holeD)] ?? b.holeD / 2 + 1.8;
+
+/** How high a board lies over the deck: on standoffs or in clips, its pins clear of the plate. */
+const boardLift = (b: BoardSpec): number => (b.holes.length ? Math.max(4, (b.under ?? 0) + 1) : b.under ? b.under + 0.6 : 0.4);
+
+/** Standing-board bracket proportions (`boardStand`): upright, flange behind, gap under the board. */
+const STAND = { tU: 3, tF: 3, lift: 2, gT: 2.4 };
+/** A standing board's back off its bracket. */
+const standBoss = (b: BoardSpec): number => Math.max(4, (b.under ?? 0) + 1);
 
 /** Flange depth behind the upright: room for the screw head clear of it. */
 const standFlange = (screw: number): number => screwSpec(screw).headD + 3.5;
@@ -618,15 +707,15 @@ function rotCols(cl: V3, cw: V3, ch: V3): Mat4 {
 const E: Record<'x' | 'y' | 'z', V3> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 
 /**
- * A board's footprint and placement before packing (centred at the deck origin). Flat: on standoffs (4 mm,
- * or clips 0.4 mm). Standing: on its bracket, the bracket's flange on two 4 mm deck bosses, the board's back
- * on 4 mm standoffs off the upright, components facing away from it.
+ * A board's footprint and placement before packing (centred at the deck origin). Flat: on standoffs or in clips
+ * (`boardLift`). Standing: on its bracket, the bracket's flange on two 4 mm deck bosses, the board's back
+ * on standoffs off the upright (`standBoss`), components facing away from it.
  */
 function orientBoard(b: BoardSpec, screw: number): Omit<DeckSlot, 'x' | 'y'> {
   const ax = boardAxes(b);
   const axisOf = (d: Dim): V3 => E[(['x', 'y', 'z'] as const)[ax.indexOf(d)]];
   if (ax[2] === 'h') {
-    const lift = b.holes.length ? 4 : 0.4;
+    const lift = boardLift(b);
     const tf = mul(translation(0, 0, lift), rotCols(axisOf('l'), axisOf('w'), E.z));
     return { board: b, ax, fx: dimOf(b, ax[0]), fy: dimOf(b, ax[1]), fz: lift + b.h, tf };
   }
@@ -637,7 +726,7 @@ function orientBoard(b: BoardSpec, screw: number): Omit<DeckSlot, 'x' | 'y'> {
   const up = dimOf(b, ax[2]);
   const fl = standFlange(screw);
   const W = standWidth(face, screw);
-  const back = STAND.tU + STAND.boss; // the board's back off the upright's rear face
+  const back = STAND.tU + standBoss(b); // the board's back off the upright's rear face
   const depth = fl + back + b.h;
   const y0 = -depth / 2 + fl; // the upright's rear face in a footprint centred on 0
   const z0 = 4; // the bracket base on the deck bosses
@@ -701,7 +790,7 @@ const postHeadR = (screw: number): number => screwSpec(screw).cskD / 2 + 0.4;
 /** The bosses the deck carries its boards on: x, y, radius. */
 const deckBosses = (slots: DeckSlot[], screw: number): V3[] => slots.flatMap((s) => (s.stand
   ? s.stand.screws.map(([x, y]): V3 => [x, y, screwSpec(screw).headD / 2 + 1])
-  : boardHoles(s).map(([x, y]): V3 => [x, y, s.board.holeD / 2 + 1.8])));
+  : boardHoles(s).map(([x, y]): V3 => [x, y, boardBossR(s.board)])));
 
 /** A deck post at (x, y) keeps its screw's head off what the boards stand on. */
 export const postClear = (slots: DeckSlot[], screw: number, x: number, y: number): boolean =>
@@ -755,20 +844,28 @@ export function electronicsDeck(slots: DeckSlot[], o: { l: number; w: number; to
       }
     } else if (b.holes.length) {
       for (const [x, y] of boardHoles(s)) {
-        add.push(move(cyl(b.holeD / 2 + 1.8, t + 4), x, y, 0));
-        cut.push(move(holeZ(Math.max(1.2, b.holeD - 0.6)), x, y, t));
+        add.push(move(cyl(boardBossR(b), t + boardLift(b)), x, y, 0));
+        cut.push(move(boardTap(b), x, y, t));
       }
     } else {
-      // four L-shaped corner clips
-      const hw = s.fx / 2 + o.tol;
-      const hh = s.fy / 2 + o.tol;
+      // four L-shaped clips at the corners of the board itself; with pins below it rests on a ledge in each
+      const p = apply(s.tf, [-b.l / 2, -b.w / 2, 0]);
+      const q = apply(s.tf, [b.l / 2 - (b.over ?? 0), b.w / 2, 0]);
+      const lift = boardLift(b);
+      const H = t + lift + 3.6;
+      const hw = Math.abs(q[0] - p[0]) / 2 + o.tol;
+      const hh = Math.abs(q[1] - p[1]) / 2 + o.tol;
       for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
-        const cx = s.x + sx * hw;
-        const cy = s.y + sy * hh;
+        const cx = (p[0] + q[0]) / 2 + sx * hw;
+        const cy = (p[1] + q[1]) / 2 + sy * hh;
         const kx = back(cx + sx * 0.8, cy + sy * 0.8, -sx, 0);
         const ky = back(cx + sx * 0.8, cy + sy * 0.8, 0, -sy);
-        add.push(move(box(6, 1.6, t + 4, 'xy'), cx - sx * (2.2 + kx), cy + sy * 0.8, 0));
-        add.push(move(box(1.6, 6, t + 4, 'xy'), cx + sx * 0.8, cy - sy * (2.2 + ky), 0));
+        // no higher than the board where a module hangs over its end
+        const low = b.over ? t + lift + 1.6 : H;
+        const [endX, endY] = [s.ax[0] === 'l' && sx > 0, s.ax[0] !== 'l' && sy > 0];
+        add.push(move(box(6, 1.6, endY ? low : H, 'xy'), cx - sx * (2.2 + kx), cy + sy * 0.8, 0));
+        add.push(move(box(1.6, 6, endX ? low : H, 'xy'), cx + sx * 0.8, cy - sy * (2.2 + ky), 0));
+        if (b.under && !kx && !ky) add.push(move(box(3, 3, t + lift, 'xy'), cx, cy, 0));
       }
       cut.push(move(zipTieSlots(s.fy + 6), s.x, s.y, 0));
     }
@@ -790,7 +887,8 @@ export function boardStand(b: BoardSpec, slot: StandSlot, o: { tol: number; scre
   const fl = standFlange(o.screw);
   const W = standWidth(slot.face, o.screw);
   const H = STAND.lift + slot.up;
-  const { tU, boss, tF, gT } = STAND;
+  const { tU, tF, gT } = STAND;
+  const boss = standBoss(b);
   const add: S3[] = [box(W, tU, H, 'x'), move(box(W, fl, tF, 'x'), 0, -fl, 0)];
   // gussets: triangles behind the upright (local x -> Y, y -> Z, extrusion -> X)
   const gH = Math.min(H, fl + tF + 6);
@@ -802,8 +900,8 @@ export function boardStand(b: BoardSpec, slot: StandSlot, o: { tol: number; scre
   if (b.holes.length) {
     for (const h of b.holes) {
       const p = apply(slot.board, [h.x - b.l / 2, h.y - b.w / 2, 0]);
-      add.push(move(cylY(b.holeD / 2 + 1.8, boss), p[0], tU, p[2]));
-      cut.push(move(cylY(Math.max(1.2, b.holeD - 0.6) / 2, tU + boss + 2), p[0], -1, p[2]));
+      add.push(move(cylY(boardBossR(b), boss), p[0], tU, p[2]));
+      cut.push(move(rotate(boardTap(b), 90, 0, 0), p[0], tU, p[2]));
     }
   } else {
     const front = tU + boss + 1.6 + o.tol; // the board's front face (PCB) with play

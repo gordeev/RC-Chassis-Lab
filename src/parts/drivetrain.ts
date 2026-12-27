@@ -8,8 +8,9 @@ import { boundsOf } from '../cad/bounds';
 import { Tf } from '../cad/transform';
 import { ensureCCW, gearOuterR, gearPitchR, involuteGear } from '../cad/profiles';
 import { bearingForShaft, screwSpec } from '../model/catalog/hardware';
-import type { BearingSpec } from '../model/catalog/types';
+import type { BearingSpec, MotorSpec } from '../model/catalog/types';
 import { countersink, holeZ, screwClear, screwTap, nutTrap, hexPrism } from './common';
+import { faceScrewHole, motorNoseD, motorScrewAccessR } from './components';
 
 /**
  * The hub of a printed gear with a set screw: the nut drops into a slot from the hub's end, `r0` from the axis, and
@@ -316,7 +317,7 @@ export function splitHalves(body: S3): { top: S3; bottom: S3 } {
 
 // ---------------------------------------------------------------- center transmission
 
-export interface MotorFace { d: number; bossD: number; holeSpacing: number; holeSpacing2: number; screw: number }
+export type MotorFace = Pick<MotorSpec, 'd' | 'bossD' | 'shaftD' | 'holeSpacing' | 'holeSpacing2' | 'screw' | 'thread'>;
 
 /** Motor screw axes in the wall plane (y, z) for a motor whose axis is at (0, cd). */
 export function motorScrewPoints(f: MotorFace, cd: number): [number, number][] {
@@ -330,9 +331,6 @@ export function motorScrewPoints(f: MotorFace, cd: number): [number, number][] {
   }
   return out;
 }
-
-/** Radius of the screwdriver / screw-head hole in the front wall, coaxial with a motor screw. */
-export const motorScrewAccessR = (screw: number): number => Math.max(screwSpec(screw).cskD + 0.8, 4.6) / 2; // (a small screw's driver is thicker than its head)
 
 /** Default case width: the spur, the motor can, or 26 mm. */
 export const transmissionWidth = (spurR: number, motorD: number): number => Math.max(spurR * 2 + 6, motorD + 6, 26);
@@ -364,7 +362,7 @@ export function transmissionLayout(o: { m: number; pinion: number; spur: number;
   const rI = (bi.D + o.tol) / 2; // idler bearing seat
   const hubI = IDLER_HUB_D / 2;
   const web = 1; // plastic left between two holes
-  const rBoss = (o.motorFace.bossD + 1) / 2;
+  const rBoss = (motorNoseD(o.motorFace) + 1) / 2;
   const access = motorScrewAccessR(o.motorFace.screw);
   const seatOut = (o.bearing.D + o.tol) / 2;
   // the motor axis: high enough, and the pinion now turns free of the spur
@@ -425,14 +423,14 @@ export function transmissionCase(o: { cd: number; spurR: number; gearW: number; 
     cuts.push(move(cylX((st.b.D - 2.5) / 2, len + 20, { center: true }), 0, st.y, st.z));
   }
   // motor face on the rear wall (x = -len/2), motor sits behind (x < -len/2)
-  cuts.push(move(cylX((o.motorFace.bossD + 1) / 2, wall * 3, { center: true }), -len / 2, 0, o.cd));
+  cuts.push(move(cylX((motorNoseD(o.motorFace) + 1) / 2, wall * 3, { center: true }), -len / 2, 0, o.cd));
   const motorScrews = motorScrewPoints(o.motorFace, o.cd);
   // the motor screws go in from inside the case: the front wall gets a hole coaxial with each
   // one (head Ø + 0.8), so a screwdriver reaches it and the screw passes in. Mount the motor
   // before the gears: they turn right over the countersunk heads.
   const access = motorScrewAccessR(o.motorFace.screw);
   for (const [y, z] of motorScrews) {
-    cuts.push(move(rotate(countersink(o.motorFace.screw, o.tol, 0), 0, 90, 0), wall - len / 2, y, z));
+    cuts.push(move(rotate(faceScrewHole(o.motorFace, wall, o.tol), 0, 90, 0), -len / 2, y, z));
     // a hole that would break into a bearing seat stays closed
     if (seats.every((st) => Math.hypot(y - st.y, z - st.z) > (st.b.D + o.tol) / 2 + 1 + access)) cuts.push(move(cylX(access, wall * 3, { center: true }), len / 2, y, z));
   }

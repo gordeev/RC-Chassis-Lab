@@ -35,7 +35,9 @@ describe('TT gearmotor on a buggy', () => {
   for (const [name, v, z] of [['drift 1:10', 'drift', 37], ['base', '', 20], ['prerunner', 'prerunner', 20]] as const) {
     for (const turn of TURNS) {
       it(`${name}, ${turn}: stands clear of everything, its body where asked`, async () => {
-        const long = turn === 'back' ? { body: { length: variantConfig('buggy', v).body.wheelbase + 175 } } : {};
+        const base = variantConfig('buggy', v).body.wheelbase;
+        // a tail for the motor behind the axle; a longer base for one between the drift car's axle and its battery
+        const long = turn === 'back' ? { body: { length: base + 175 } } : v === 'drift' && turn === 'front' ? { body: { wheelbase: base + 3 } } : {};
         const c = tt(v, { drive: { motorTurn: turn, pinion: z, spur: z }, ...long });
         const r = await runChecks(c);
         const notes = report(r.asm, r.res);

@@ -29,8 +29,8 @@ function hullEnds({ asm, meshes }: Awaited<ReturnType<typeof runChecks>>): [numb
 const about = (r: Awaited<ReturnType<typeof runChecks>>, re: RegExp) => [...r.asm.warnings, ...r.res.warnings].filter((w) => re.test(w.msg));
 
 describe('a tank meets an obstacle with its tracks', () => {
-  // the user's: 99 between the axles on a belt, and it stopped at the hull's nose
-  const users = { boards: [structuredClone(BOARDS.find((b) => b.id === 'fc5tpro-plus')!)], battery: cloneSpec(getBattery('18650')!), body: { wheelbase: 99, track: 129, clearance: 19, length: 242 }, tracks: { kind: 'belt', width: 20, pitch: 8, sprocketTeeth: 13, roadWheels: 2, roadWheelD: 22 } };
+  // the user's: 102 between the axles on a belt, and it stopped at the hull's nose
+  const users = { boards: [structuredClone(BOARDS.find((b) => b.id === 'fc5tpro-plus')!)], battery: cloneSpec(getBattery('18650')!), body: { wheelbase: 102, track: 129, clearance: 19, length: 242 }, tracks: { kind: 'belt', width: 20, pitch: 8, sprocketTeeth: 13, roadWheels: 2, roadWheelD: 22 } };
   it.each([
     ['the user’s', tank('', users)],
     ['standard', tank('')],

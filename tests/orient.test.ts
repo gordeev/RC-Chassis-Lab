@@ -68,7 +68,7 @@ describe('turning the battery pack', () => {
   });
 
   it('a cell pack turned about its length stacks its cells; it does not stand on end', () => {
-    const b = { ...presetConfig('buggy').battery, kind: 'cyl' as const, d: 18.4, len: 65, series: 2, parallel: 1 };
+    const b = { ...presetConfig('buggy').battery, id: 'custom', kind: 'cyl' as const, d: 18.4, len: 65, series: 2, parallel: 1 };
     expect(packLayout(b)).toMatchObject({ cols: 2, layers: 1 });
     expect(packLayout(turnPack(b, 'x'))).toMatchObject({ cols: 1, layers: 2 });
     expect(turnPack(b, 'y')).toBe(b);

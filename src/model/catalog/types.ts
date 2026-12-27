@@ -27,17 +27,20 @@ export interface MotorSpec {
   bossH: number;
   /** face-mount screw holes: centre-to-centre spacing (0 = no face holes) */
   holeSpacing: number;
-  /** a second pair of face holes at 90° with this spacing (0 = none), e.g. 540 has 25 mm / 19 mm pairs... */
+  /** a second pair of face holes at 90° with this spacing (0 = none), e.g. a 2845 brushless: 16 mm / 19 mm */
   holeSpacing2: number;
   /** nominal metric screw for the face holes: 2, 2.5, 3 */
   screw: number;
+  /** how far a screw may go into the face: the thread there, short of the windings or gears (2 when not known) */
+  thread?: number;
   /**
    * Gearbox for gearmotors (n20/tt). Box in front of the can.
    * n20: len along the motor axis, w x h cross-section, output shaft on the motor axis.
    * tt: len along the motor axis, w x h cross-section; output shaft perpendicular to the
-   *     motor axis (along the box width) at `outX` from the gearbox front end, on centre height.
+   *     motor axis (along h) at `outX` from the gearbox front end, on the middle of w. `mount`: its two
+   *     through holes, parallel to the shaft: how far behind it (toward the can), apart across w, Ø.
    */
-  gearbox?: { len: number; w: number; h: number; outX: number; ratio: number; mountHoles?: { x: number; z: number }[] };
+  gearbox?: { len: number; w: number; h: number; outX: number; ratio: number; mount?: { back: number; apart: number; d: number } };
   voltage: string; // e.g. "3–6 V", "7.4 V"
   /** unloaded rpm at nominal voltage, or kv for brushless */
   rpm?: number;
@@ -92,7 +95,7 @@ export interface ServoSpec {
   holeSpacingW: number;
   /** output spline centre distance from the nearest body end */
   shaftX: number;
-  /** height of the spline tip above body bottom */
+  /** where a horn's hub sits: its lower face above the body bottom (the spline's tip stands higher) */
   shaftTopZ: number;
   splineD: number;
   /** spline tooth count, e.g. 21 (SG90), 25 (MG996R) */
@@ -148,6 +151,12 @@ export interface BoardSpec {
   connector?: string;
   /** sizes are catalogue estimates, not measured from the real board */
   approx?: boolean;
+  /** how far its pins stick out below the board, mm: the deck lifts it over them (none or 0: wires soldered on) */
+  under?: number;
+  /** sold with pin headers, mostly soldered pointing down */
+  pins?: boolean;
+  /** how far a module (an antenna) reaches past the board's end at x = l, counted in `l` */
+  over?: number;
 }
 
 export interface SpringSpec {

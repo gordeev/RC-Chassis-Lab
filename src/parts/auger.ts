@@ -10,10 +10,14 @@ import { screwSpec } from '../model/catalog/hardware';
 import type { BearingSpec, MotorSpec } from '../model/catalog/types';
 import { AUGER_BEAM_T, AUGER_GAP, AUGER_POST_T } from '../model/config';
 import { countersink, holeZ, screwClear } from './common';
+import { TT, TT_SCREW, faceScrewHole, motorNoseD, ttHoles } from './components';
 import { dShape, type ShaftBore } from './wheels';
 
 /** What is left of the rear beam in front of a motor seated in its pocket. */
 export const AUGER_MOTOR_WALL = 2.4;
+
+/** The same for a motor beside the axle: a tall boss (540, 550) must end short of the pinion right before the beam. */
+export const augerFaceWall = (m: Pick<MotorSpec, 'bossH'>): number => Math.max(AUGER_MOTOR_WALL, m.bossH + 0.3 - AUGER_GAP);
 /** The beam's foot on the hull: length along X, thickness. */
 export const AUGER_FOOT = { len: 13, t: 4 };
 
@@ -127,7 +131,7 @@ export function auger(o: AugerOpts): S3 {
   if (dr.kind === 'tt') {
     // a floor with a hub round the flatted shaft
     cavity.push([0, 9], [7, 9], [7, 3], [Ri, 3]);
-    cuts.push(shaft(dr.bore, -1, 8.5));
+    cuts.push(rotate(shaft(dr.bore, -1, 8.5), 0, 0, 90)); // (its flats as the motor's lie, the can along the beam)
   } else if (dr.kind === 'coax') {
     // open at the rear for the motor's snout, then a cone in to a web with the hub
     const rs = Math.min(Ri, dr.snoutR + 1.2);
@@ -205,9 +209,9 @@ export interface AugerBeamOpts {
  * Cross beam, in print orientation: X across the vehicle, Y up from the hull's top (y = 0), Z the
  * thickness with the outer face on the bed (z = 0) and the drums past the inner one (z = T); its foot
  * lies on the hull inside, z ∈ [T, T + foot]. `holes`: the foot's hull screws as [distance from the inner
- * face, across]; `faceScrews`: the motor's as [across, up].
+ * face, across]; `faceScrews`: the motor's as [across, up], their heads `sink` deep in the inner face (an N20's snout: its end).
  */
-export function augerBeam(o: AugerBeamOpts): { node: S3; holes: [number, number][]; ties: number; faceScrews: V2[] } {
+export function augerBeam(o: AugerBeamOpts): { node: S3; holes: [number, number][]; faceScrews: V2[] } {
   const T = AUGER_BEAM_T;
   const { yA, zA, W, r, tol } = o;
   const foot = AUGER_FOOT;
@@ -229,10 +233,9 @@ export function augerBeam(o: AugerBeamOpts): { node: S3; holes: [number, number]
   parts.push(rib(-fw / 2 + 1.2), rib(fw / 2 - 1.2));
   const cuts: S3[] = [];
   const adds: S3[] = [];
-  let ties = 0;
   const faceScrews: V2[] = [];
   const ax = o.axM > 0 ? screwSpec(o.axM) : null;
-  const wallM = AUGER_MOTOR_WALL;
+  const wallM = kind === 'gear' && mot ? augerFaceWall(mot) : AUGER_MOTOR_WALL;
   const pd = T - wallM; // pocket depth from the outer face
   for (const s of [-1, 1] as const) {
     if (ax) {
@@ -240,16 +243,24 @@ export function augerBeam(o: AugerBeamOpts): { node: S3; holes: [number, number]
       cuts.push(move(holeZ(ax.clearance + tol, 60), s * yA, zA, 0), move(rotate(cyl(af / Math.sqrt(3), 20, { seg: 6 }), 0, 0, 90), s * yA, zA, T - ax.nutH - 0.2));
     }
     if (kind === 'tt' && mot && gb) {
-      // the gearbox seats in a pocket of the outer face, the can runs inboard along the beam under a tie
-      const y0 = yA + gb.outX + tol;
+      // the gearbox seats in a pocket of the outer face, two screws through its own holes, their heads flush in the
+      // inner face (the drum turns right before it); the can runs inboard along the beam in shallower pockets, a
+      // slot through for the strap's hooks
+      const across = (from: number, to: number, depth: number) => move(box(to - from, gb.w + 2 * tol, depth + 1, 'y'), s > 0 ? from : -to, zA, -1);
       const y1 = yA + gb.outX - gb.len - tol;
-      cuts.push(move(box(y0 - y1, gb.w + 2 * tol, pd + 1, 'y'), s > 0 ? y1 : -y0, zA, -1));
-      cuts.push(move(cyl(3.6 + tol, 60, { center: true }), s * yA, zA, 0));
-      const yt = yA - 38;
-      const zt = mot.d / 2 + 1.6;
-      for (const t of [-1, 1]) cuts.push(move(box(4, 2.2, 60, true), s * yt, zA + t * zt, 0));
-      cuts.push(move(box(4, 2 * zt, 3, 'xy'), s * yt, zA, T - 1.6));
-      ties++;
+      const can0 = yA + gb.outX - gb.len - mot.len - 1;
+      const thin = Math.min(gb.h - (mot.flat || mot.d), TT.sleeve.thin) / 2;
+      cuts.push(across(y1, yA + gb.outX + tol, pd), across(can0, y1 + 0.01, pd - thin + 0.3));
+      cuts.push(across(yA - TT.hook.back - TT.hook.l - 0.8, yA - TT.hook.back + 0.4, T + 1));
+      cuts.push(move(box(TT.tab.l + 1.6, TT.tab.w + 1, 40, 'y'), s > 0 ? yA + gb.outX : -yA - gb.outX - TT.tab.l - 1.6, zA, pd - gb.h / 2 - TT.tab.t / 2 - 0.5 - 40 + TT.tab.t + 1));
+      cuts.push(move(cyl(Math.max(TT.collarD, mot.shaftD + 2) / 2 + 0.3 + tol, 60, { center: true }), s * yA, zA, 0));
+      cuts.push(move(cyl(TT.pin.d / 2 + 0.3, 60, { center: true }), s * (yA - TT.pin.back), zA, 0));
+      const { back, apart } = ttHoles(mot);
+      for (const t of [-1, 1]) {
+        const p: V2 = [s * (yA - back), zA + (t * apart) / 2];
+        cuts.push(move(countersink(TT_SCREW, tol, T), p[0], p[1], 0));
+        faceScrews.push(p);
+      }
     }
     if (kind === 'coax' && mot && gb) {
       const sn = augerSnout(mot, tol);
@@ -258,20 +269,20 @@ export function augerBeam(o: AugerBeamOpts): { node: S3; holes: [number, number]
       const zEnd = T + sn.len;
       adds.push(move(cyl(sn.r, zEnd), s * yA, zA, 0));
       cuts.push(move(box(h, w, zEnd - wallM + 1, 'xy'), s * yA, zA, -1));
-      cuts.push(move(holeZ(Math.max(mot.bossD, mot.shaftD) + 1 + tol, 100), s * yA, zA, 0));
+      cuts.push(move(holeZ(motorNoseD(mot) + 1 + tol, 100), s * yA, zA, 0));
       for (const t of [-1, 1]) if (mot.holeSpacing > 0) {
-        cuts.push(move(countersink(mot.screw, tol, zEnd), s * yA + (t * mot.holeSpacing) / 2, zA, 0));
+        cuts.push(move(faceScrewHole(mot, wallM, tol), s * yA + (t * mot.holeSpacing) / 2, zA, zEnd - wallM));
         faceScrews.push([s * yA + (t * mot.holeSpacing) / 2, zA]);
       }
     }
     if (kind === 'gear' && mot && mAt) {
       const y = s * mAt.y;
-      cuts.push(move(cyl(mot.d / 2 + tol, pd + 1), y, mAt.z, -1), move(holeZ(mot.bossD + 1 + tol, 60), y, mAt.z, 0));
+      cuts.push(move(cyl(mot.d / 2 + tol, pd + 1), y, mAt.z, -1), move(holeZ(motorNoseD(mot) + 1 + tol, 60), y, mAt.z, 0));
       const pairs: [number, number][] = [[mot.holeSpacing, 0], [mot.holeSpacing2, 90]];
       for (const [spc, da] of pairs) if (spc > 0) for (const t of [-1, 1]) {
         const a = (((o.offset?.holesAt ?? 90) + da) * Math.PI) / 180;
         const p: V2 = [s * (mAt.y + (t * spc * Math.cos(a)) / 2), mAt.z + (t * spc * Math.sin(a)) / 2];
-        cuts.push(move(countersink(mot.screw, tol, T), p[0], p[1], 0));
+        cuts.push(move(faceScrewHole(mot, wallM, tol), p[0], p[1], pd));
         faceScrews.push(p);
       }
     }
@@ -283,7 +294,7 @@ export function augerBeam(o: AugerBeamOpts): { node: S3; holes: [number, number]
   const hy = hw - 12;
   const at: number[] = W >= 70 ? [-hy, 0, hy] : [-hy, hy];
   for (const y of at) cuts.push(move(rotate(screwClear(o.screw, tol, 40), 90, 0, 0), y, 0, T + hx));
-  return { node: diff(union(...parts, ...adds), ...cuts), holes: at.map((y) => [hx, y]), ties, faceScrews };
+  return { node: diff(union(...parts, ...adds), ...cuts), holes: at.map((y) => [hx, y]), faceScrews };
 }
 
 /** How far the foot of a post reaches in from the hull's edge. */

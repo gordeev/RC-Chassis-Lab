@@ -7,8 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { screwShape, type ScrewAccess } from '../assembly/fasten';
 import type { Fixing } from '../assembly/types';
-import { LOCK_NUT_EXTRA } from '../assembly/ctx';
-import { screwSpec, type ScrewHead } from '../model/catalog/hardware';
+import { lockNutExtra, screwSpec, type ScrewHead } from '../model/catalog/hardware';
 
 const FREE = new THREE.Color(0xc4ccd6);
 const LATER = new THREE.Color(0xa67cff);
@@ -74,10 +73,10 @@ function screwGeometry(f: Fixing, kind: ScrewHead, grip: number): THREE.BufferGe
     const sp = screwSpec(f.m);
     const e = sp.nutAF / Math.sqrt(3);
     const z0 = f.trap ? (f.nutAt ?? 0) - grip : -grip - nutH;
-    const body = f.nut === 'lock' ? nutH - LOCK_NUT_EXTRA : nutH;
+    const body = f.nut === 'lock' ? nutH - lockNutExtra(f.m) : nutH;
     parts.push(shade(rod(e, e, body, 6), 0.95, f.trap ? z0 : -grip - body));
     // a lock nut's nylon ring, on its far side
-    if (f.nut === 'lock') parts.push(shade(rod(sp.nutAF * 0.42, sp.nutAF * 0.47, LOCK_NUT_EXTRA, 20), [0.35, 0.55, 1], f.trap ? z0 + body : z0));
+    if (f.nut === 'lock') parts.push(shade(rod(sp.nutAF * 0.42, sp.nutAF * 0.47, lockNutExtra(f.m), 20), [0.35, 0.55, 1], f.trap ? z0 + body : z0));
   }
   const g = mergeGeometries(parts.map((p) => p));
   for (const p of parts) p.dispose();

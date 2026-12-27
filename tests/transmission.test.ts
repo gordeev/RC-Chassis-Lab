@@ -3,7 +3,8 @@ import { cylX, move } from '../src/cad/csg';
 import { ManifoldEvaluator, loadManifold } from '../src/cad/evalManifold';
 import { MOTORS } from '../src/model/catalog/motors';
 import { bearing } from '../src/model/catalog/hardware';
-import { gearPitchR, motorScrewAccessR, transmissionCase, transmissionLayout } from '../src/parts/drivetrain';
+import { motorScrewAccessR } from '../src/parts/components';
+import { gearPitchR, transmissionCase, transmissionLayout } from '../src/parts/drivetrain';
 
 const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
@@ -16,7 +17,7 @@ describe('transmission motor screws', () => {
     let checked = 0;
     for (const m of MOTORS) {
       if (m.kind === 'tt' || m.kind === 'n20' || (m.holeSpacing <= 0 && m.holeSpacing2 <= 0)) continue;
-      const tr = transmissionCase({ cd: 29, spurR: 25, gearW: 7, bearing: b, motorFace: { d: m.d, bossD: m.bossD, holeSpacing: m.holeSpacing, holeSpacing2: m.holeSpacing2, screw: m.screw }, tol: 0.2, screw: 3, baseDrop: b.D / 2 + 4 });
+      const tr = transmissionCase({ cd: 29, spurR: 25, gearW: 7, bearing: b, motorFace: m, tol: 0.2, screw: 3, baseDrop: b.D / 2 + 4 });
       expect(tr.motorScrews.length, m.name).toBeGreaterThan(0);
       const wall = Math.max(b.B + 2, 5);
       for (const [y, z] of tr.motorScrews) {
@@ -42,7 +43,7 @@ describe('transmission idler', () => {
     for (const mo of MOTORS) {
       if (mo.kind === 'tt' || (mo.kind === 'n20' && mo.gearbox)) continue;
       for (const [m, pinion, spur] of [[0.5, 13, 45], [0.8, 11, 48], [1, 9, 30]] as const) {
-        const face = { d: mo.d, bossD: mo.bossD, holeSpacing: mo.holeSpacing, holeSpacing2: mo.holeSpacing2, screw: mo.screw };
+        const face = mo;
         const minCd = mo.d / 2 + 7.3; // can radius + printed yoke Ø5 + 1
         const hubR = { pinion: Math.max(mo.shaftD + 6, 8) / 2, spur: Math.max(5.2 + 6, 5.2 * 2.2) / 2 };
         const o = { m, pinion, spur, minCd, motorFace: face, bearing: b, tol, maxW: 59, hubR };

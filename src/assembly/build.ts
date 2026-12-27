@@ -9,9 +9,9 @@ import { gearCenterDistance, gearOuterR, gearRootR } from '../cad/profiles';
 import { Tf, apply, mul, type Mat4 } from '../cad/transform';
 import { getMotor } from '../model/catalog';
 import { motorChannels } from '../model/catalog/boards';
-import { bearingLabel, screwHead, screwSpec } from '../model/catalog/hardware';
+import { bearingLabel, lockNutExtra, screwHead, screwSpec } from '../model/catalog/hardware';
 import { AUGER_BEAM_T, AUGER_GAP, AUGER_POST_T, augerHull, augerLength, axleBearing, axleMotors, gearSizes, sideShaftMotor, tankSideShaft, trackOf, wheelsOf, wishboned, type Config } from '../model/config';
-import { Ctx, HULL_PROUD, LOCK_NUT_EXTRA, stockScrew, stockWithin } from './ctx';
+import { Ctx, HULL_PROUD, stockScrew, stockWithin } from './ctx';
 import { rotationAbout, steerPose } from './check';
 import type { MotorSpec, ServoSpec, SpringSpec } from '../model/catalog/types';
 import type { Assembly, Finish, PartDef } from './types';
@@ -24,14 +24,14 @@ import { BUMPER_SKIN, bumper, bumperBack, chassisPlate, crossMember, frameRail, 
 import { KEY, buttSplit, cutPlan, dovetailSpan, dovetailSplit, maxPieceLen, railSplice, spliceScrews } from '../parts/split';
 import {
   batteryHolder, batteryMock, boardMock, boardScrewM, boardStand, collarMock, collarSize, deckPost, deckRoom, electronicsDeck, hornMock, hornSweepHalfW, linearCradle, linearMid, linearMock, linearSliderMock, linearTravel, motorFaceHoles, motorMock, motorMount, motorOutput, nutMock, packBoards, packLayout, postClear, shiftSlots, screwMock, servoCradleSide, servoMock, servoBridge, servoMount, axleServoSeat, earHoles,
-  SIDE_MOUNT, TT_FLATS, sideShaftGears, sideShaftMount, sideShaftReach,
+  SIDE_MOUNT, TT, TT_FLATS, TT_SCREW, faceScrew, motorHolesAcross, ttHoles, ttTabClear, sideShaftGears, sideShaftMount, sideShaftReach,
 } from '../parts/components';
 import { grubHub, HOUSING_EAR, axleHousing, axleHousingGeom, housingScrews, bearingBlock, bevelGear, cHubGeom, cHubPlate, cHubPlatePlaces, driveshaft, jointMock, jointRadius, pinionAt, pumpkinSquash, pumpkinTop, rodMock, splitHalves, spurGear, sumpHalfLen, transmissionCase, transmissionLayout, transmissionSump, ujBlock, ujCentreYoke, ujHeadLen, ujMiddle, ujShaftYoke, uJoint, type AxleHousingGeom } from '../parts/drivetrain';
 import { HORN_LINK_R, hornLink, alignX, alignZ, DRAG_EYE_R, FRONT_BEAM_W, frontBeam, HORN_EXT_T, HORN_EYE_R, hornExtension, knuckle, knuckleArm, knucklePrint, knuckleRadius, knuckleReach, knuckleStubStart, link, rodEndMock } from '../parts/steering';
 import { SHOCK_FOOT, coilMock, leafSpring, linkHanger, printedShockBody, railBracket, shockMock, shockRodMock, springHanger, HANGER_DX } from '../parts/suspension';
 import { AXLE_NUT, TENSIONER, beltKnuckleR, beltPath, beltSpec, idlerSlider, roadWheel, sidePlate, splitBelt, springCalc, sprocket, sprocketPitchR, tensionStop, tensionerDepth, trackBelt, trackLink, type BeltSpec, type Circle2 } from '../parts/tracks';
 import { SHOCK_NECK, TOWER_T, WISH_IN_Y, WISH_MIN_ARM, WISH_PIN_BASE, WISH_PIN_IN, WISH_PIN_OUT, WISH_RISE, WISH_TAB, alongArm, bumpSteer, shockStroke, wishArm, wishBulkhead, wishGeom, wishHub, wishMirror, wishMoves, wishPinIn, wishPinZ, wishPose, wishTower } from '../parts/wishbone';
-import { AUGER_FOOT, AUGER_MOTOR_WALL, auger, augerBeam, augerBeamR, augerMinD, augerMinL, augerMirror, augerPost, augerSnout, type AugerDrive } from '../parts/auger';
+import { AUGER_FOOT, AUGER_MOTOR_WALL, auger, augerFaceWall, augerBeam, augerBeamR, augerMinD, augerMinL, augerMirror, augerPost, augerSnout, type AugerDrive } from '../parts/auger';
 import { countersink, holeZ, nutTrap, screwTap } from '../parts/common';
 import { MICRO_BRACKET_T, MICRO_COVER_SCREW, MICRO_COVER_T, MICRO_FLOOR_T, MICRO_FORK, MICRO_LINK_T, MICRO_TAB_T, MICRO_TAB_Z, MICRO_TIE_W, TAB_OVER_HORN, microBeam, microBracketScrews, microCover, microCoverScrews, microFloor, microLayout, microLinkBracket, microSidePlate, type MicroPlateHole } from '../parts/microaxle';
 import { BEAD_RING_T, beadlockRing, collarSeatDepth, hexHub, hubFlat, hubNeed, hubPinned, rim, rimOpen, rimPrint, tire, wheelBearing, wheelGeom, type ShaftBore } from '../parts/wheels';
@@ -328,7 +328,8 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
       ctx.warn('info', `Платы на площадке электроники повёрнуты на 90°: так площадка встаёт ${P.sideBySide ? 'рядом с аккумулятором' : 'над аккумулятором'}`);
     } else if (turned.pL < P.pL) P = turned; // the error then names the shorter of the two
   }
-  const { deck, deckL, deckW, onRail, comp, towersFallback, sideBySide, dl, dw, pL, pW } = P;
+  const { deck, deckL, deckW, onRail, comp, towersFallback, sideBySide, dl, dw, pW } = P;
+  let { pL } = P;
   // a deck that does not fit is reported below and not built: the battery keeps to its own room
   const stackL = !sideBySide && c.boards.length && P.fits ? pL : 0;
   // longer than the span (the few mm it may be): over both ends alike, not all of it on the neighbour behind
@@ -393,13 +394,19 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
   // the holder's corner columns (vehicle frame, the holder may lie across) under the deck holes
   const towersV: [number, number][] = towers ? [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => [bx + sx * (lx / 2 + 1), sy * (ly / 2 + 1)]) : [];
   const dxAuto = !sideBySide ? bx : anchor === 'end' ? bx - lx / 2 - 8 - deckL / 2 : x0 + lx + 8 + deckL / 2;
-  // posts on the rails keep off the screws there: in from the deck's corners as far as that takes
-  const onRailX = (sx: number): number => {
-    const x = sx * (pL / 2 - 4);
-    const d = steps(20, 0, 0.5).reverse().find((k) => byHand.rail!.clear(dxAuto + x - sx * k) && [1, -1].every((sy) => postClear(deck.slots, c.print.screw, x - sx * k, sy * (pW / 2 - 4))));
-    return x - sx * (d ?? 0);
+  // posts on the rails keep off the screws and cross members there: in from the deck's corners as far as that takes,
+  // or out, the deck so much longer
+  const onRailX = (sx: number, l: number): number | undefined => {
+    const x = sx * (l / 2 - 4);
+    return steps(20, 0, 0.5).reverse().map((k) => x - sx * k)
+      .find((q) => byHand.rail!.clear(dxAuto + q) && [1, -1].every((sy) => postClear(deck.slots, c.print.screw, q, sy * (pW / 2 - 4))));
   };
-  const [px0, px1] = onRail && !hand && !towers ? [onRailX(-1), onRailX(1)] : [-pL / 2 + 4, pL / 2 - 4];
+  let [px0, px1] = [-pL / 2 + 4, pL / 2 - 4];
+  if (onRail && !hand && !towers) {
+    const grown = steps(Math.min(sideBySide ? 6 : 16, Math.max(0, span + 8 - pL)), 0, 0.5).reverse().find((g) => [-1, 1].every((sx) => onRailX(sx, pL + g) !== undefined)) ?? 0;
+    pL += grown;
+    [px0, px1] = [onRailX(-1, pL) ?? px0, onRailX(1, pL) ?? px1];
+  }
   const posts: [number, number][] = towers
     ? towersV.map(([x, y]) => [x - towers.dx, y])
     : [[px0, -pW / 2 + 4], [px1, -pW / 2 + 4], [px1, pW / 2 - 4], [px0, pW / 2 - 4]];
@@ -408,7 +415,7 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
   const mid: [number, number] = spot ? [(spot.plate.x0 + spot.plate.x1) / 2, (spot.plate.y0 + spot.plate.y1) / 2] : [0, 0];
   const slots = spot ? shiftSlots(deck.slots, spot.x - mid[0], spot.y - mid[1]) : deck.slots;
   const deckPosts: [number, number][] = spot ? spot.posts.map(([x, y]) => [x - mid[0], y - mid[1]]) : posts;
-  const deckNode = electronicsDeck(slots, { l: spot ? spot.plate.x1 - spot.plate.x0 - 8 : dl, w: spot ? spot.plate.y1 - spot.plate.y0 - 8 : dw, tol: c.print.tol, screw: c.print.screw, posts: deckPosts });
+  const deckNode = electronicsDeck(slots, { l: spot ? spot.plate.x1 - spot.plate.x0 - 8 : Math.max(dl, pL - 8), w: spot ? spot.plate.y1 - spot.plate.y0 - 8 : dw, tol: c.print.tol, screw: c.print.screw, posts: deckPosts });
   const did = printPart(ctx, 'electronics-deck', 'Площадка электроники', 'electronics', deckNode, { note: 'Платы на стойках/клипсах, кабели через прорези' });
   let dx: number;
   let dz: number;
@@ -459,6 +466,11 @@ function addPayload(ctx: Ctx, s: Surface, x0: number, x1: number, z: number, max
     }
   }
   if (spot ? postH === POST_LOW : sideBySide) s.keepouts.push(spot ? { x: dx, y: dy, w: spot.plate.x1 - spot.plate.x0, h: spot.plate.y1 - spot.plate.y0 } : { x: dx, y: 0, w: deckL, h: deckW });
+  if (c.battery.kind === 'flat' && c.battery.id !== 'custom') ctx.warn('info', `${c.battery.name}: у каждого производителя свои размеры, здесь ${c.battery.l}×${c.battery.w}×${c.battery.h} мм. Промерьте свой до печати держателя`, 'battery');
+  const guess = c.boards.filter((bd) => bd.approx && bd.holes.length);
+  if (guess.length) ctx.warn('warn', `${[...new Set(guess.map((bd) => bd.name))].join(', ')}: чертежа производителя нет, отверстия примерные. До печати промерьте свою плату и поправьте её размеры (карандаш в списке плат)`, 'boards');
+  const pins = c.boards.filter((bd) => bd.pins && !bd.under);
+  if (pins.length) ctx.warn('info', `${[...new Set(pins.map((bd) => bd.name))].join(', ')}: место считано без ножек снизу. Гребёнка припаяна вниз — укажите её высоту в правке платы («Снизу»): голые ножки около 9 мм, с надетыми проводами около 17`, 'boards');
   const onDeck = T().move(dx, dy, dz + 2.4); // deck frame (z = 0 at its top) to the vehicle
   for (const slot of slots) {
     const bd = slot.board;
@@ -652,7 +664,7 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
   const mm = sm ?? motorMount(m, { axisZ, tol, wall, screw: c.print.screw, bearingD: b.D, bearingB: b.B, bearingAt: [bearingLocalX, o.az - o.baseZ], screwsX: o.plateX && (o.side > 0 ? [o.plateX[0] - mx, o.plateX[1] - mx] : [mx - o.plateX[1], mx - o.plateX[0]]) });
   const rotZ = o.side > 0 ? 0 : 180;
   const placeMount = T().rot(0, 0, rotZ).move(mx, o.yFace - o.side * wall, o.baseZ);
-  const mid = printPart(ctx, `motor-mount-${o.tag}`, `Моторама ${m.name}${o.tag ? ' (' + o.tag + ')' : ''}`, 'mounts', mm.node, { note: sm ? 'Печать щекой вниз. Редуктор ложится между бортиками боком к щеке, бобышкой на корпусе — наружу; держат две стяжки через прорези' : 'Печать плитой вниз: нагрузка от оси и мотора вдоль слоёв. Межосевое задаётся этой деталью' });
+  const mid = printPart(ctx, `motor-mount-${o.tag}`, `Моторама ${m.name}${o.tag ? ' (' + o.tag + ')' : ''}`, 'mounts', mm.node, { note: sm ? 'Печать щекой вниз. Редуктор ложится между бортиками боком к щеке; два винта M3 с потайной головкой — сквозь щеку и родные отверстия редуктора, гайки с другой стороны. Прикрутить до шестерён' : 'Печать плитой вниз: нагрузка от оси и мотора вдоль слоёв. Межосевое задаётся этой деталью' });
   ctx.place(mid, mm.toMount.then(placeMount), [0, 0, 0.8]);
   for (const [hx, hy] of mm.baseHoles) {
     const p = placeMount.point([hx, hy, 0]);
@@ -660,14 +672,16 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
   }
   s.keepouts.push(footKeepout(placeMount, mm.foot));
   if (!sm) ctx.buy('hardware', 'Подшипник', bearingLabel(b), 1, undefined, 'в мотораме');
-  else ctx.buy('material', 'Стяжка нейлоновая', '3,6×150 мм', 2, undefined, 'мотор к мотораме');
   // motor: local +Z (shaft) -> vehicle side*Y; face at the mount face plane
   const out = motorOutput(m);
   const yMotorFace = o.yFace - o.side * wall;
   const motorTf = sm ? sm.motorTf.then(placeMount) : (o.side > 0 ? T().rot(-90, 0, 0) : T().rot(90, 0, 0)).move(mx, yMotorFace - o.side * (out.p[2] - m.bossH), mz);
-  const mo = buyPart(ctx, `motor`, m.name, 'drive', motorMock(m), 'motor', motorSpecLine(c));
+  const tab = !sm || ttTabClear(m, d.motorTurn, C, dz, d.axleD);
+  if (!tab) ctx.warn('info', `Ушко спереди у ${m.name} упирается в ось: откусите его (оно ничего не держит) — или шестерни крупнее`, 'drive.spur', 'drive.pinion', 'drive.module', 'drive.motorTurn');
+  const mo = buyPart(ctx, `motor`, m.name, 'drive', motorMock(m, { tab }), 'motor', motorSpecLine(c));
   ctx.place(mo, motorTf, [0, -o.side * 1.4, 0.6]);
-  if (!sm) motorBolts(ctx, m, wall, o.az - o.baseZ + dz, placeMount);
+  if (sm) for (const [x, z] of sm.motorHoles) ttBolt(ctx, placeMount.point([x, -m.gearbox!.h, z]), placeMount.point([x, wall, z]), 'мотор к мотораме');
+  else motorBolts(ctx, m, wall, o.az - o.baseZ + dz, placeMount);
   // gears: pinion on the motor shaft, spur on the axle, both just outboard of the face plate
   const gy = o.yFace + o.side * 1.2;
   // small gears: the pinion goes without a hub where it would meet the spur's
@@ -718,11 +732,20 @@ function addSideDrive(ctx: Ctx, s: Surface, o: { ax: number; az: number; baseZ: 
 
 /** A motor's face screws through the plate of its mount (`motorMount`, its axis `axisZ` over the base): from the gears' side. */
 function motorBolts(ctx: Ctx, m: MotorSpec, wall: number, axisZ: number, mount: Tf): void {
-  for (const [x, z] of motorFaceHoles(m)) ctx.bolt(mount.point([x, -MOTOR_THREAD, axisZ + z]), mount.point([x, wall, axisZ + z]), m.screw, 'мотор к мотораме', { csk: true, into: ['motor'] });
+  for (const [x, z] of motorFaceHoles(m)) faceBolt(ctx, m, wall, (y) => mount.point([x, y, axisZ + z]), 'мотор к мотораме');
 }
 
-/** How deep a screw may go into a motor's face: farther in are its windings. */
-const MOTOR_THREAD = 3.5;
+/** A screw into a motor's face through a wall `w` thick; `at`: the point `y` before the motor's face on its axis. */
+function faceBolt(ctx: Ctx, m: MotorSpec, w: number, at: (y: number) => V3, what: string, note?: string): void {
+  const { len, sink } = faceScrew(m, w);
+  if (m.screw === 2.5) note = `${note ? `${note}; ` : ''}в моторе бывает и резьба M2.6 (шаг тот же)`;
+  ctx.bolt(at(w - sink - len), at(w - sink), m.screw, what, { csk: true, len, into: ['motor'], ...(note ? { note } : {}) });
+}
+
+/** A screw through a TT's gearbox and what it stands on: from the head's face `b` to the gearbox's far face `a`, a lock nut there. */
+function ttBolt(ctx: Ctx, a: V3, b: V3, what: string): void {
+  ctx.bolt(a, b, TT_SCREW, what, { csk: true, nut: 'lock', note: 'сквозь родные отверстия мотор-редуктора TT' });
+}
 
 /**
  * A servo's screws through its ears into the part that carries it: `tf` places the servo, `depth` is how deep the
@@ -745,11 +768,6 @@ function spurGrub(ctx: Ctx, bore: number, z: number, tf: Tf, id: string): void {
   ctx.bolt(tf.point([bore / 2, 0, z]), tf.point([bore / 2 + 4, 0, z]), 3, 'шестерня на оси', { grub: true, nut: 'plain', trap: true, nutAt: 1.6, len: 4, spins: id });
 }
 
-/**
- * Cradle under a TT gear motor placed with `mtf`: finds where the gearbox
- * really is (any orientation), seats it in a pocket and bolts to the surface at zTop.
- * Returns the x-range taken by gearbox + can.
- */
 /**
  * Gearmotor with a coaxial output (N20) driving its wheel directly: the motor
  * lies in a mount under the wheel axis and its D-shaft goes into the wheel hub.
@@ -788,8 +806,14 @@ function footKeepout(tf: Tf, f: [number, number, number, number]): Keepout {
   return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, w: Math.abs(b[0] - a[0]), h: Math.abs(b[1] - a[1]) };
 }
 
+/** A TT cradle's walls: the outer one takes the screws' countersunk heads, the inner one the nuts, `floor` thick under them. */
+const TT_WALL = { out: 2.4, in: 3.8, floor: 1.2, low: 6 };
+
 /**
- * `slim`: a can pointing forward keeps only its own width free, so that something may stand right beside it.
+ * Cradle under a TT gearmotor placed with `mtf`, its body lying along the vehicle: a floor under the gearbox, low walls
+ * round it and two posts at its through holes, with a screw through both posts and each hole, the nuts let into the inner
+ * post. The posts end short of the strap's hooks behind and of the pin in front, so the motor drops in from above.
+ * Returns the x-range taken by gearbox + can. `slim`: a can pointing forward keeps only its own width free, so that something may stand right beside it.
  * `wallY`: half the room between walls beside the cradle.
  */
 function addTTCradle(ctx: Ctx, s: Surface, mtf: Tf, zTop: number, plateX?: [number, number], slim = false, wallY = Infinity): { x0: number; x1: number; yIn: number } {
@@ -803,17 +827,21 @@ function addTTCradle(ctx: Ctx, s: Surface, mtf: Tf, zTop: number, plateX?: [numb
     return out;
   };
   const gbPts = corners(-gb.h / 2, gb.h / 2, -gb.w / 2, gb.w / 2, m.len, m.len + gb.len);
-  const allPts = [...gbPts, ...corners(-m.d / 2, m.d / 2, -m.d / 2, m.d / 2, 0, m.len)];
+  const hookX = gb.h / 2 + TT.hook.out;
+  const canPts = corners(-hookX, hookX, -gb.w / 2, gb.w / 2, 0, m.len);
+  const allPts = [...gbPts, ...canPts];
   const ext = (pts: number[][], k: number) => [Math.min(...pts.map((p) => p[k])), Math.max(...pts.map((p) => p[k]))];
   const [gx0, gx1] = ext(gbPts, 0);
   const [gy0, gy1] = ext(gbPts, 1);
   const [gz0] = ext(gbPts, 2);
   const [ax0, ax1] = ext(allPts, 0);
-  const canPts = corners(-m.d / 2, m.d / 2, -m.d / 2, m.d / 2, 0, m.len);
   const [cx0, cx1] = ext(canPts, 0);
   const [cz0] = ext(canPts, 2);
   const L = gx1 - gx0;
   const Wc = gy1 - gy0;
+  const side = gy0 + gy1 >= 0 ? 1 : -1; // the car's outside
+  const halfO = Wc / 2 + tol + TT_WALL.out;
+  const halfI = Wc / 2 + tol + TT_WALL.in;
   // floor under the gearbox if there is room, else the gearbox rests on the plate between the walls
   const cradleH = gz0 - zTop >= 2 ? gz0 - zTop : Math.max(0, gz0 - zTop - 0.3);
   const ox = gx0 - 5; // cradle start (vehicle x)
@@ -831,17 +859,18 @@ function addTTCradle(ctx: Ctx, s: Surface, mtf: Tf, zTop: number, plateX?: [numb
   const headR = sp.headD / 2 + 0.2;
   // past the body's sides a flange stretch goes round the screw
   const onPlate = (h: { x: number; y: number }) => onX(h.x) && Math.abs(toV(h.x, h.y)[1]) + headR + 2.2 <= wallY;
-  const halfB = (Wc + 8) / 2; // the body's half width
-  const canCut = Math.max(-1, cz0 - zTop - 0.3); // the can's pocket floor
-  const cskTop = Math.min(3, canCut);
-  const canY = (m.d + 2 * tol + 1) / 2 + headR + 0.5;
-  type Screw = { x: number; y: number; csk: boolean; top?: number }; // top: the countersink's face, the flange by default
+  // the pockets' floors under the sleeve and under the thinner can behind it, `sleeve0` where it begins
+  const canCut = Math.max(-1, cz0 - zTop - 0.3);
+  const canCut2 = canCut + Math.max(0, gb.w - m.d) / 2;
+  const sleeve0 = 5 - TT.sleeve.l - 0.5;
+  const canY = Math.max(m.flat || m.d, gb.h) / 2 + tol + 0.5 + headR + 0.5; // beside the sleeve, past the strap's hooks
+  type Screw = { x: number; y: number; csk: boolean; top?: number }; // top: the countersink's face
   const gbX = L + 10 + headR + 0.5;
   const gb1: Screw = { x: gbX, y: 0, csk: false };
   const options: Screw[][] = [
-    ...(cskTop >= sp.cskH + 0.6 ? [[gb1, { x: -sp.cskD / 2 - 0.6, y: 0, csk: true }]] : []),
+    ...[[-0.6, canCut], [sleeve0 - 0.6, canCut2]].map(([x, z]) => ({ x: x - sp.cskD / 2, y: 0, csk: true, top: Math.min(3, z) })).filter((h) => h.top >= sp.cskH + 0.6).map((h) => [gb1, h]),
     [gb1, ...[-canY, canY].map((y) => ({ x: -headR - 0.5, y, csk: false }))],
-    [-1, 1].map((sy) => ({ x: gbX, y: sy * (halfB - 4.5), csk: false })),
+    [-1, 1].map((sy) => ({ x: gbX, y: sy * (Math.min(halfO, halfI) - 3.1), csk: false })),
   ];
   // the gearbox's end at the plate's edge or past it: that screw goes under the gearbox, countersunk in the
   // cradle's floor, as far out as the plate reaches
@@ -857,32 +886,54 @@ function addTTCradle(ctx: Ctx, s: Surface, mtf: Tf, zTop: number, plateX?: [numb
   if (screws.length < 2) ctx.warn('warn', 'Ложемент мотор-редуктора не помещается на плите целиком: винтов меньше двух', 'body.length');
   const fl0 = Math.min(-0.01, ...screws.filter((h) => h.x < 0).map((h) => h.x - 5.5));
   const fl1 = screws.some((h) => h.x > L + 10) ? gbX + 5 : L + 10;
+  // the car's outside in the cradle's frame, and its two halves in y
+  const outY = canPlus ? -side : side;
+  const [yLo, yHi] = outY > 0 ? [-halfI, halfO] : [-halfO, halfI];
+  const slab = (x0: number, x1: number, h: number) => move(box(x1 - x0, yHi - yLo, h), x0, yLo, 0);
   // wings: a flange stretch past the body's sides round the screws beside it
-  const wings = screws.filter((h) => Math.abs(h.y) > halfB - 1).map((h) => move(box(2 * headR + 7, Math.abs(h.y) + headR + 2 - (halfB - 1), 3, 'x'), h.x, h.y > 0 ? halfB - 1 : -(Math.abs(h.y) + headR + 2), 0));
-  const side = cy >= 0 ? 1 : -1; // the car's outside
-  const nutSide = canPlus ? side : -side;
+  const wings = screws.filter((h) => Math.abs(h.y) + headR + 2 > (h.y > 0 ? yHi : -yLo)).map((h) => {
+    const from = (h.y > 0 ? yHi : -yLo) - 1;
+    return move(box(2 * headR + 7, Math.abs(h.y) + headR + 2 - from, 3, 'x'), h.x, h.y > 0 ? from : -(Math.abs(h.y) + headR + 2), 0);
+  });
+  // the shaft in the cradle's frame and the posts behind it
+  const sh = mtf.point(motorOutput(m).p);
+  const shX = toLocal(sh[0]);
+  const shZ = sh[2] - zTop;
+  const { back, apart } = ttHoles(m);
+  const nut = screwSpec(TT_SCREW);
+  const post = [shX - TT.hook.back + 0.6, shX - TT.pin.back - TT.pin.d / 2 - 0.4];
+  const holeZs = [-1, 1].map((k) => shZ + (k * apart) / 2);
+  const topZ = holeZs[1] + nut.nutAF / 2 + 1.8;
+  const across = (n: S3) => rotate(n, outY > 0 ? -90 : 90, 0, 0); // drawn along +Z from the middle: to the outside
+  const nutAt = -(Wc / 2 + tol + TT_WALL.floor); // the pockets' floor
+  const pocket = (dx: number) => move(rotate(nutTrap(TT_SCREW, tol, 0, 20), 180, 0, 0), dx, 0, nutAt);
+  const screwCut = across(union(
+    cyl((nut.clearance + tol) / 2, 80, { center: true }),
+    countersink(TT_SCREW, tol, halfO),
+    pocket(-0.3), pocket(0.3), move(box(0.6, nut.nutAF + tol + 0.15, 20, 'xy'), 0, 0, nutAt - 20),
+  ));
   const cradle = diff(
     union(
-      box(L + 10, Wc + 8, cradleH + 6, 'y'),
-      move(box(fl1 - fl0, Wc + 8, 3, 'y'), fl0, 0, 0),
+      slab(0, L + 10, cradleH + TT_WALL.low),
+      slab(fl0, fl1, 3),
+      slab(post[0], post[1], topZ),
       ...wings,
     ),
-    move(box(L + 1, Wc + 2 * tol, 40, 'y'), 4.5, 0, cradleH >= 2 ? cradleH : -1),
-    // the motor can hangs off one end of the gearbox
-    move(box(cx1 - cx0 + 1, m.d + 2 * tol + 1, 60, 'y'), canL0 - 0.5, 0, canCut),
-    move(rotate(cyl(1.6, 40, { center: true }), 90, 0, 0), L * 0.55, 0, cradleH + 3),
-    // the clamp screw's nut, let into the inner wall: the head outside, two motors' screws would meet in the middle
-    move(rotate(nutTrap(3, tol, 0, 1), nutSide > 0 ? 90 : -90, 0, 0), L * 0.55, nutSide * ((Wc + 8) / 2 + 1), cradleH + 3),
-    ...screws.map((h) => move(h.csk ? countersink(c.print.screw, tol, h.top ?? cskTop) : cyl((sp.clearance + tol) / 2, 20, { center: true }), h.x, h.y, 0)),
+    move(box(L + 1, Wc + 2 * tol, 60, 'y'), 4.5, 0, cradleH >= 2 ? cradleH : -1),
+    // the can hangs off one end of the gearbox, its strap's hooks wider than it
+    move(box(5 - sleeve0, 60, 60, 'y'), sleeve0, 0, canCut),
+    move(box(sleeve0 - canL0 + 0.6, 60, 60, 'y'), canL0 - 0.5, 0, canCut2),
+    ...holeZs.map((z) => move(screwCut, shX - back, 0, z)),
+    ...screws.map((h) => move(h.csk ? countersink(c.print.screw, tol, h.top!) : cyl((sp.clearance + tol) / 2, 20, { center: true }), h.x, h.y, 0)),
   );
-  const cid = printPart(ctx, 'tt-cradle', 'Ложемент мотор-редуктора', 'mounts', cradle, { note: 'Мотор фиксируется винтом M3 сквозь корпус редуктора' });
+  const cid = printPart(ctx, 'tt-cradle', 'Ложемент мотор-редуктора', 'mounts', cradle, { note: 'Печать лапой на стол. Гайки M3 — в пазы внутренней стойки, мотор вставить сверху; два винта M3 с потайной головкой — снаружи сквозь стойки и родные отверстия редуктора' });
   ctx.place(cid, canPlus ? T().rot(0, 0, 180).move(ox + L + 10, cy, zTop) : T().move(ox, cy, zTop), [0, 0, 0.6]);
   for (const h of screws) {
     const [x, y] = toV(h.x, h.y);
-    s.holes.push({ x, y, m: c.print.screw, seat: h.csk ? h.top ?? cskTop : 3, csk: h.csk, note: 'ложемент мотор-редуктора' });
+    s.holes.push({ x, y, m: c.print.screw, seat: h.csk ? h.top! : 3, csk: h.csk, note: 'ложемент мотор-редуктора' });
   }
   // footprint: body, flange, wings
-  const ys = [halfB, -halfB, ...screws.map((h) => h.y + Math.sign(h.y) * (headR + 2))];
+  const ys = [yLo, yHi, ...screws.map((h) => h.y + Math.sign(h.y) * (headR + 2))];
   const [ly0, ly1] = [Math.min(...ys), Math.max(...ys)];
   const [e0, e1] = [toV(fl0, 0)[0], toV(fl1, 0)[0]];
   const [vy0, vy1] = [toV(0, ly0)[1], toV(0, ly1)[1]].sort((a, b) => a - b);
@@ -891,9 +942,10 @@ function addTTCradle(ctx: Ctx, s: Surface, mtf: Tf, zTop: number, plateX?: [numb
   const foot = slim ? Math.max(gx1 + 5, e0, e1) : kx1;
   s.keepouts.push({ x: (kx0 + foot) / 2, y: (vy0 + vy1) / 2, w: foot - kx0, h: vy1 - vy0 + 4 });
   if (foot < kx1) s.keepouts.push({ x: (foot + kx1) / 2, y: cy, w: kx1 - foot, h: m.d });
-  const px = L * 0.55;
-  const pin = (k: number): V3 => [toV(px, 0)[0], cy + (k * (Wc + 8)) / 2, zTop + cradleH + 3];
-  ctx.bolt(pin(-side), pin(side), 3, 'мотор-редуктор в ложементе', { nut: 'plain', trap: true, into: ['motor'], note: 'сквозь корпус мотор-редуктора' });
+  for (const z of holeZs) {
+    const at = (y: number): V3 => [toV(shX - back, 0)[0], cy + side * y, zTop + z];
+    ctx.bolt(at(-halfI), at(halfO), TT_SCREW, 'мотор-редуктор в ложементе', { csk: true, nut: 'plain', trap: true, nutAt: 0.2, note: 'сквозь родные отверстия мотор-редуктора TT' });
+  }
   return { x0: Math.min(ax0, e0, e1), x1: Math.max(ax1, e0, e1), yIn: Math.min(Math.abs(vy0), Math.abs(vy1)) };
 }
 
@@ -1724,7 +1776,7 @@ function addWishbones(ctx: Ctx, s: Surface, o: { x: number; z: number; zTop: num
   ctx.allow(pinIn, ...threaded); // the thread cut in the rear wall / rear ear
   ctx.allow(pinOut, ...threaded);
   for (const z of bh.bolts) ctx.bolt(V(g.towerX - 14, 0, z), V(g.towerX, 0, z), 3, 'стойка к блоку', { csk: true, note: 'стойка амортизаторов к блоку' });
-  const kpL = stockScrew(o.gap + 2 * WISH_TAB + screwSpec(3).nutH + LOCK_NUT_EXTRA + 0.5);
+  const kpL = stockScrew(o.gap + 2 * WISH_TAB + screwSpec(3).nutH + lockNutExtra(3) + 0.5);
   const kpId = buyPart(ctx, 'wish-kingpin', `Шкворень M3×${kpL}`, 'suspension', screwMock(3, kpL), 'steel');
   const kpNut = buyPart(ctx, 'wish-kingpin-nut', 'Гайка шкворня M3', 'suspension', nutMock(3), 'steel');
   ctx.allow(kpId, kpNut);
@@ -2220,7 +2272,7 @@ function buildSolidAxle(ctx: Ctx): void {
   const spurR = gearOuterR(d.module, d.spur);
   const gw = gearSizes(c).spurW;
   const baseDrop = b.D / 2 + 4;
-  const motorFace = { d: c.motor.d, bossD: c.motor.bossD, holeSpacing: c.motor.holeSpacing, holeSpacing2: c.motor.holeSpacing2, screw: c.motor.screw };
+  const motorFace = c.motor;
   // 4×4: the motor hangs over the rear output shaft, its can must clear the driveshaft yoke there;
   // when pinion + spur leave it lower, an idler between them lifts it (same ratio)
   const yokeR = c.make.driveshafts === 'print' ? uJoint(d.axleD).hubR : Math.hypot(0.9 * Math.max(5, d.axleD + 1), 0.65 * Math.max(5, d.axleD + 1) + 1.1);
@@ -2504,13 +2556,14 @@ function buildSolidAxle(ctx: Ctx): void {
   ctx.buy('hardware', 'Подшипник', bearingLabel(b), 2, undefined, 'выходной вал редуктора');
   const m = c.motor;
   const out = motorOutput(m);
-  const motorTf = T().rot(0, 90, 0).move(transX - trans.len / 2 - (out.p[2] - m.bossH), 0, outZ + C);
+  // (its face holes above each other)
+  const motorTf = T().rot(0, 0, motorHolesAcross(m) ? 90 : 0).rot(0, 90, 0).move(transX - trans.len / 2 - (out.p[2] - m.bossH), 0, outZ + C);
   const mo = buyPart(ctx, 'motor', m.name, 'drive', motorMock(m), 'motor', motorSpecLine(c));
   ctx.place(mo, motorTf.then(flip), [motorFwd ? 1 : -1, 0, 0.6]);
+  if (m.kind === 'tt') ctx.warn('error', `${m.name} не ставится в раздатку: его вал выходит сбоку. Нужен мотор с валом по оси — 370, 540, N20 и подобные`, 'motor');
   ctx.buy('electronics', 'Мотор', motorSpecLine(c), 1);
   // from inside the case, before the gears go in
-  const inX = transX - trans.len / 2 + trans.wall;
-  for (const [y, z] of trans.motorScrews) ctx.bolt(flip.point([inX - trans.wall - MOTOR_THREAD, y, outZ + z]), flip.point([inX, y, outZ + z]), m.screw, 'мотор к редуктору', { csk: true, into: ['motor'] });
+  for (const [y, z] of trans.motorScrews) faceBolt(ctx, m, trans.wall, (x) => flip.point([transX - trans.len / 2 + x, y, outZ + z]), 'мотор к редуктору');
   const pin = spurGear({ m: d.module, z: d.pinion, width: gw, bore: m.shaftD + tol * 0.5, hubLen: 4, hubD: pinHubD });
   const spur = spurGear({ m: d.module, z: d.spur, width: gw, bore: d.axleD + tol, hubLen: 5, hubD: spurHubD, setScrew: true, lighten: true });
   const gx = transX - trans.len / 2 + trans.wall + 3;
@@ -3821,7 +3874,8 @@ function buildScrew(ctx: Ctx): void {
 
   // ---- motors
   const mo = buyPart(ctx, 'motor', m.name, 'drive', motorMock(m), 'motor', motorSpecLine(c));
-  const seatX = -L / 2 + AUGER_BEAM_T - AUGER_MOTOR_WALL; // the bottom of the beam's motor pocket
+  const faceWall = tt || coax ? AUGER_MOTOR_WALL : augerFaceWall(m);
+  const seatX = -L / 2 + AUGER_BEAM_T - faceWall; // the bottom of the beam's motor pocket
   for (const f of halves) for (const sy of [-1, 1] as const) {
     const out3: V3 = [f * 1.4, 0, 0];
     if (tt) {
@@ -3833,27 +3887,34 @@ function buildScrew(ctx: Ctx): void {
       const xf = -xIn + augerSnout(m, tol).len - AUGER_MOTOR_WALL; // its face against the snout's end wall
       ctx.place(mo, turned(T().rot(0, 90, 0).move(xf - m.len - m.gearbox!.len, sy * yA, Rt), f), out3);
     } else {
-      ctx.place(mo, turned(T().rot(0, 90, 0).move(seatX - m.len, sy * (yA - offs!.dy), Rt + offs!.dz), f), out3);
+      // turned so that its face holes meet the beam's
+      const a = (offs!.holesAt * Math.PI) / 180;
+      const spin = (Math.atan2(Math.sin(a), sy * Math.cos(a)) * 180) / Math.PI + (motorHolesAcross(m) ? 0 : 90);
+      ctx.place(mo, turned(T().rot(0, 0, spin).rot(0, 90, 0).move(seatX - m.len, sy * (yA - offs!.dy), Rt + offs!.dz), f), out3);
     }
   }
+  // a hull plate that reaches up to the gearboxes: notched round them
+  if (tt && Rt - m.gearbox!.w / 2 < zTop + 0.3) for (const f of halves) for (const sy of [-1, 1]) {
+    const y0 = Math.max(0, yA + m.gearbox!.outX - m.gearbox!.len - m.len - 1);
+    if (y0 < W / 2) s.extraCuts.push(move(box(10, W / 2 + 1 - y0, 200), f > 0 ? L / 2 - AUGER_BEAM_T - 0.3 : -L / 2 + AUGER_BEAM_T + 0.3 - 10, sy > 0 ? y0 : -W / 2 - 1, -100));
+  }
   ctx.buy('electronics', 'Мотор', motorSpecLine(c), a.count);
-  ctx.allow('auger-beam-rear', mo); // seated in its pocket, the shaft through the wall
-  ctx.allow('auger-l', mo);
+  ctx.allow('auger-l', mo); // the shaft in the drum's bore
   ctx.allow('auger-r', mo);
   if (tt) {
-    ctx.buy('material', 'Стяжка нейлоновая', '3,6×150 мм', rear.ties * a.count, undefined, 'моторы к балке');
+    for (const f of halves) for (const [y, z] of rear.faceScrews) ttBolt(ctx, [-f * (seatX - m.gearbox!.h), f * y, zTop + z], [-f * -xIn, f * y, zTop + z], 'мотор к балке');
     const reach = m.shaftLen - AUGER_MOTOR_WALL - AUGER_GAP;
     if (reach < 4) ctx.warn('error', `Вал ${m.name} (${m.shaftLen} мм) почти не входит в шнек (${reach.toFixed(1)} мм)`, 'motor');
   } else if (coax) {
     // from inside the drum through the snout's end wall into the gearbox
     const xEnd = -xIn + augerSnout(m, tol).len;
-    for (const f of halves) for (const [y, z] of rear.faceScrews) ctx.bolt([-f * (xEnd - AUGER_MOTOR_WALL - MOTOR_THREAD), f * y, zTop + z], [-f * xEnd, f * y, zTop + z], m.screw, 'мотор к балке', { csk: true, into: ['motor'], note: 'моторы к балке: изнутри шнека, до его установки' });
+    for (const f of halves) for (const [y, z] of rear.faceScrews) faceBolt(ctx, m, AUGER_MOTOR_WALL, (x) => [-f * (xEnd - AUGER_MOTOR_WALL + x), f * y, zTop + z], 'мотор к балке', 'моторы к балке: изнутри шнека, до его установки');
   } else {
     if (!(m.holeSpacing > 0)) ctx.warn('error', `У мотора ${m.name} нет отверстий в торце: к балке шнеков его не привернуть — возьмите 280, 370, 540 или мотор-редуктор`, 'motor');
-    for (const f of halves) for (const [y, z] of rear.faceScrews) ctx.bolt([-f * (seatX - MOTOR_THREAD), f * y, zTop + z], [f * xIn, f * y, zTop + z], m.screw, 'мотор к балке', { csk: true, into: ['motor'] });
+    for (const f of halves) for (const [y, z] of rear.faceScrews) faceBolt(ctx, m, faceWall, (x) => [-f * (seatX + x), f * y, zTop + z], 'мотор к балке');
     // the pinion runs in the drum-to-beam gap on the gear at the drum's end
     const px = -xIn + AUGER_GAP;
-    const have = m.bossH + m.shaftLen - AUGER_MOTOR_WALL - AUGER_GAP;
+    const have = m.bossH + m.shaftLen - faceWall - AUGER_GAP;
     const pw = Math.min(gw, Math.max(3, have));
     if (have < Math.min(4, gw)) ctx.warn('warn', `Вал ${m.name} короток: пиньон держится на ${Math.max(0, have).toFixed(1)} мм`, 'motor');
     const pin = spurGear({ m: c.drive.module, z: c.drive.pinion, width: pw, bore: m.shaftD + tol * 0.5 });

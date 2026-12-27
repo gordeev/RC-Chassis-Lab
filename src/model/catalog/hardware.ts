@@ -5,8 +5,8 @@ import type { BearingSpec, CustomBearingSize, ScrewSpec } from './types';
  *
  * Screws are DIN 912 socket cap heads (`cskD`/`cskH`: the DIN 7991 countersunk head). Hole diameters are for printed plastic:
  * `clearance` is a slide hole, `tap` is drilled to self-tap, `insertD` is the
- * hole for a heat-set insert. Bearings are open radial miniature ball bearings
- * (bore d x outer D x width B), the sizes RC chassis actually fit.
+ * hole for a heat-set insert. Bearings are radial miniature ball bearings with shields (ZZ / 2RS: bore d x
+ * outer D x width B; an open one is often narrower), the sizes RC chassis actually fit.
  */
 
 /** M1.6 … M4, ascending by nominal diameter. */
@@ -17,6 +17,10 @@ export const SCREWS: ScrewSpec[] = [
   { m: 3, clearance: 3.4, tap: 2.6, headD: 5.5, headH: 3.0, cskD: 6.0, cskH: 1.7, nutAF: 5.5, nutH: 2.4, insertD: 4.0, insertL: 5 },
   { m: 4, clearance: 4.5, tap: 3.5, headD: 7.0, headH: 4.0, cskD: 8.0, cskH: 2.3, nutAF: 7.0, nutH: 3.2, insertD: 5.6, insertL: 6 },
 ];
+
+/** Lengths screws are sold in, mm: with a head (DIN 912 and the like), countersunk (from under the head's face). */
+export const SCREW_STOCK = [4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 25, 30, 35, 40, 45, 50, 60];
+export const CSK_STOCK = [4, 5, 6, 8, 10, 12, 14, 16, 20, 25, 30, 35, 40, 45, 50];
 
 /** Grouped by bore (1 … 7), light series first within a bore. Bores 1…2 take bicycle spokes as axles. */
 export const BEARINGS: BearingSpec[] = [
@@ -105,8 +109,11 @@ const KEYS: Record<'cap' | 'button' | 'csk' | 'grub', Record<number, number>> = 
   grub: { 1.6: 0.7, 2: 0.9, 2.5: 1.3, 3: 1.5, 4: 2 },
 };
 const CROSS: Record<number, 0 | 1 | 2> = { 1.6: 0, 2: 1, 2.5: 1, 3: 1, 4: 2 };
-/** hex key arms by size (DIN 911) */
-const KEY_ARMS: Record<number, [number, number]> = { 0.7: [6, 33], 0.9: [10, 33], 1.3: [13, 41], 1.5: [14, 46], 2: [16, 52], 2.5: [18, 58], 3: [20, 66] };
+/** hex key arms by size (ISO 2936, the longest) */
+const KEY_ARMS: Record<number, [number, number]> = { 0.7: [7, 33], 0.9: [11, 33], 1.3: [13, 41], 1.5: [15.5, 46.5], 2: [18, 52], 2.5: [20.5, 58.5], 3: [23, 66] };
+
+/** How much taller a self-locking nut (DIN 985) is than a plain one. */
+export const lockNutExtra = (m: number): number => (m >= 4 ? 1.8 : 1.6);
 
 /** The head of a screw M`m`: as chosen, or countersunk / headless where the joint needs it so. */
 export function screwHead(m: number, kind: ScrewHead, form: 'head' | 'csk' | 'grub' = 'head'): HeadSpec {

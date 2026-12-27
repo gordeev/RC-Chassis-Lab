@@ -60,8 +60,9 @@ describe('test drive: the proving ground', () => {
     const st = ground.stations[9], z = st.zones.find((q) => q.label === 'бассейн')!;
     const s = new DriveSim(model, ground);
     s.place(...Terrain.world(st, z.u0 - 60, 0), Math.atan2(st.dir[1], st.dir[0]));
-    // (one screw reaches the far bank first and turns it: the driver holds the line)
-    for (let t = 0; t < 40 && !s.info().passed.includes('бассейн'); t += 0.02) run(s, 0.02, { throttle: 1, steer: holdLine(s, st, z) });
+    // (one screw reaches the far bank first and turns it: the driver holds the line, gently — on the hard bank
+    // screws turned the same way roll it off sideways)
+    for (let t = 0; t < 40 && !s.info().passed.includes('бассейн'); t += 0.02) run(s, 0.02, { throttle: 1, steer: Math.max(-0.3, Math.min(0.3, holdLine(s, st, z))) });
     expect(s.info().passed).toContain('бассейн');
   });
 

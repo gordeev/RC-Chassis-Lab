@@ -12,7 +12,7 @@ const r2 = (v: number) => Math.round(v * 100) / 100;
  */
 export function normalizeBoard(raw: BoardSpec): BoardSpec {
   const b = (raw ?? {}) as Partial<BoardSpec> & Record<string, unknown>;
-  const { rot, up, ...rest } = b;
+  const { rot, up, under, over, ...rest } = b;
   const l = r2(num(b.l, 50, 5, 300));
   const w = r2(num(b.w, 30, 5, 300));
   const holeD = r2(num(b.holeD, 0, 0, 6));
@@ -29,6 +29,8 @@ export function normalizeBoard(raw: BoardSpec): BoardSpec {
     h: r2(num(b.h, 12, 1, 100)),
     holes,
     holeD,
+    ...(num(under, 0, 0, 30) > 0 ? { under: r2(num(under, 0, 0, 30)) } : {}),
+    ...(num(over, 0, 0, l / 2) > 0 ? { over: r2(num(over, 0, 0, l / 2)) } : {}),
     ...(rot === 90 ? { rot: 90 as const } : {}),
     ...(up === 'w' || up === 'l' ? { up } : {}),
   };

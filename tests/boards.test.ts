@@ -48,12 +48,12 @@ describe('board catalog', () => {
   it('the new boards carry the catalogue geometry', () => {
     const dims = Object.fromEntries(BOARDS.map((b) => [b.id, [b.l, b.w, b.h, b.holeD]]));
     expect(dims['esp32-devkitc']).toEqual([54.4, 27.9, 10, 0]);
-    expect(dims['esp32-devkit-v1']).toEqual([51, 28, 10, 0]);
+    expect(dims['esp32-devkit-v1']).toEqual([51.5, 28.3, 10, 3]);
     expect(dims['esp32-c3-supermini']).toEqual([22.5, 18, 4, 0]);
     expect(dims['xiao']).toEqual([21, 17.8, 5, 0]);
     expect(dims['pico']).toEqual([51, 21, 4, 2.1]);
     expect(dims['pi-zero']).toEqual([65, 30, 5, 2.75]);
-    expect(dims['pi-4']).toEqual([85, 56, 17, 2.75]);
+    expect(dims['pi-4']).toEqual([85, 56, 17.6, 2.75]);
     expect(dims['pi-5']).toEqual([85, 56, 19, 2.75]);
 
     expect(getBoard('pico')!.holes).toEqual([

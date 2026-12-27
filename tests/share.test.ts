@@ -97,7 +97,7 @@ function makeBaseConfig(): Config {
       holeSpacing: 0,
       holeSpacing2: 0,
       screw: 2.5,
-      gearbox: { len: 16, w: 24, h: 10, outX: 8, ratio: 75, mountHoles: [{ x: -8, z: -3 }, { x: -8, z: 3 }] },
+      gearbox: { len: 16, w: 24, h: 10, outX: 8, ratio: 75, mount: { back: 8, apart: 6, d: 2.2 } },
       voltage: '3–6 V',
       rpm: 200,
       mass: 40,
